@@ -62,3 +62,6 @@ export-state.json
 embeddeddolt/
 *.corrupt.backup/
 issues.jsonl.backup
+
+# Machine-local JSONL import fingerprint
+.auto-import-issues.jsonl
