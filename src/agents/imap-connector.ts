@@ -166,6 +166,7 @@ export class ImapEmailConnector implements EmailConnector {
 
     try {
       const status = await this.client.status(mailboxFolder, { messages: true });
+      if (!status) throw new Error('Unable to read mailbox status');
       const total = status.messages || 0;
       const start = Math.max(1, total - limit + 1);
 
