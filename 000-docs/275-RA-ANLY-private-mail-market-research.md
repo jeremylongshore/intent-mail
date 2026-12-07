@@ -11,7 +11,7 @@ The owner primarily accesses a development server remotely. A home desktop is a 
 
 “Best in market” is an ambition, not an established property. The proposed advantage is the combined quality of coverage, custody, retrieval, agent controls and operator experience. MCP, local SQLite, generic IMAP and read-only tool modes already exist elsewhere. A hands-on build-versus-integration decision is required before assuming another custom stack is the best investment.
 
-The executable programme is **`intent-mail-3lb`**. Beads is the sole authority for work state, dependencies and completion. This document records evidence and decisions, not a second task tracker. Run `bd show intent-mail-3lb`, `bd ready --json` and `bd dep tree intent-mail-3lb` to inspect live work.
+The executable programme is **`intent-mail-3lb`**. Beads is the sole authority for work state, dependencies and completion. This document records evidence and decisions, not a second task tracker. Run `bd show intent-mail-3lb`, `bd ready --json` and `bd children intent-mail-3lb` to inspect live work.
 
 Workstream navigation (identifiers only; consult Beads for current state):
 
@@ -45,6 +45,10 @@ Workstream navigation (identifiers only; consult Beads for current state):
 | [`src/agents/email-connector.ts`](../src/agents/email-connector.ts) can fall back to mock mail. | Make demo mode explicit; empty, disconnected and failed states must remain honest. |
 
 The earlier `.8` text assumed that a new archive automatically reached offsite backups. The infrastructure assessment did not prove that. Its acceptance now requires explicit configured coverage; separate backup and restore work establishes protection. Likewise, recall numbers from another system were removed as rationale for `.10`: IntentMail needs its own evaluation.
+
+**Existing, publication-time finding:** GitHub's push response reported 42 dependency alerts (4 critical, 21 high, 16 moderate, 1 low). These are reported severities, not verified runtime exploitability. The programme includes a dedicated dependency triage/remediation task that blocks archive release and requires advisory/path/reachability evidence, bounded fixes and regenerated validation. See the repository's [dependency alerts](https://github.com/jeremylongshore/intent-mail/security/dependabot) for current state.
+
+A same-session `npm audit --json` reported 35 findings (2 critical, 10 high, 22 moderate, 1 low) on the unchanged dependency lockfile. Critical package records were the transitive `cross-spawn` and `proxy-addr`; `puppeteer` was a direct high-severity record. `intent-mail-suj` preserves this evidence and requires reconciling advisory identities, dependency paths and snapshot/scope differences. Neither raw count is a production exploit count, and no dependency fix was applied during planning.
 
 ## Market evidence
 
