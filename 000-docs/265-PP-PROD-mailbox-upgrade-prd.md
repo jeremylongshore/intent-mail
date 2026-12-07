@@ -67,6 +67,8 @@ blueprint:
   updatedAt: "2026-12-07T21:00:00.000Z"
 ---
 
+> **2026-12-07 supersession notice:** Scope update: the owner subsequently requested a complete multi-account competitive programme. Document 275 and Beads programme `intent-mail-3lb` govern expanded planning, including optional Gmail/Graph authorization. This earlier MXroute PRD remains a design input; it does not prohibit the newly requested research/backlog or enable accounts automatically. See [current research](275-RA-ANLY-private-mail-market-research.md).
+
 # Product Requirements Document: IntentMail Upgrade
 
 > [!IMPORTANT]

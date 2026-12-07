@@ -1,5 +1,7 @@
 # IntentMail upgrade documentation
 
+**2026-12-07 update:** [Current market research and expanded product direction](275-RA-ANLY-private-mail-market-research.md) records the refreshed primary-source comparison and proposed evidence gates. The executable programme is `intent-mail-3lb`; Beads is the sole task authority. Documents 264–274 below are dated design inputs, not a parallel tracker or current PR status report.
+
 Draft suite for the agreed local-mailbox upgrade. Written 7 Dec 2026 (afternoon America/Chicago) from the schema-backed templates in [jeremylongshore/intent-blueprint-docs](https://github.com/jeremylongshore/intent-blueprint-docs) catalog version 3.0.0 (schema 1.0.0). Each file below is one filled template. None of these files is an approval.
 
 Filed flat in `000-docs/` under Document Filing System v4.4. Sequence numbers 263–274 sit after 262, which is already used in `completed-docs/intent-mail/000-docs/`.
@@ -26,8 +28,8 @@ Stable IDs (`OBJ-`, `REQ-`, `ADR-`, `RISK-`, `CTRL-`, `STORY-`, `AC-`, `TASK-`, 
 
 | Template | Why it was not filled |
 |---|---|
-| 04 Task processing | No new delivery method. GitHub #160 and #161 stay the tracker. This suite does not file or edit issues. |
-| 05 Market research | No market study was supplied. Shares and revenue would be invented. |
+| 04 Task processing | Historical suite did not file issues. Beads now owns execution; GitHub #160 and #161 retain their existing references. |
+| 05 Market research | Not supplied for the original suite. Document 275 now adds dated primary-source product research; market share and revenue remain unasserted. |
 | 08 Personas | No interview sample. The journey names the operator and the agent without inventing a person. |
 | 12 QA gate | No release candidate and no gate evidence. |
 | 15 Brainstorming | The upgrade is already agreed. Rejected options are in the decision record. |

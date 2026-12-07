@@ -39,6 +39,8 @@ blueprint:
   updatedAt: "2026-12-07T21:00:00.000Z"
 ---
 
+> **2026-12-07 supersession notice:** Historical workbook, not the live task tracker. Beads programme `intent-mail-3lb` now contains the executable work; e23.6–e23.10 are present and preserved in the active Dolt database. PR #176 has been fixed and merged. Document 275 supersedes the planning/status assumptions below. Do not update the tables below as task state. See [current research](275-RA-ANLY-private-mail-market-research.md).
+
 # Task Generation: IntentMail Upgrade
 
 > [!IMPORTANT]

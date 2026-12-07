@@ -34,6 +34,8 @@ blueprint:
   updatedAt: "2026-12-07T21:00:00.000Z"
 ---
 
+> **2026-12-07 supersession notice:** Superseded market snapshot: use document 275 for the refreshed primary-source comparison. In particular, the November 26 Himalaya/Neverest release documents a shared local store and search, and multiple competitors document MCP. The combination-uniqueness claim below is historical and is not adopted. See [current research](275-RA-ANLY-private-mail-market-research.md).
+
 # Competitor Analysis: IntentMail Upgrade
 
 > [!IMPORTANT]
