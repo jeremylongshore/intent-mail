@@ -1,5 +1,7 @@
 # Sync admission, deadlines and recovery
 
+**Subsequent implementation:** [Guide 296](296-DR-GUID-account-failure-recovery.md) supplies the durable account failure policy and recovery controls described as remaining below. Historical validation counts in this guide refer to its original milestone; current acceptance status is in Beads.
+
 Bead `intent-mail-32o` remains **in development**. Schema v16 implements durable account ownership and a shared active-sync ceiling. [Schema v17 admission and daemon work](293-DR-GUID-fair-sync-queue-and-daemon.md) adds queueing and lifecycle coordination; [schema v18](294-DR-GUID-failed-message-quarantine.md) adds failed-item quarantine.
 
 ## Implemented boundary

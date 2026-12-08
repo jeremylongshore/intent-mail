@@ -95,7 +95,8 @@ type Fetched = Parsed | { id: string; absent: 'deleted' | 'excluded' };
 
 /** Durable Gmail backfill, reconciliation and history replay; all provider operations are reads. */
 export class GmailSync {
-  constructor(private client: GmailClient, private accountId: number) {}
+  private client!: GmailClient;
+  constructor(private source: GmailClient | (() => Promise<GmailClient>), private accountId: number) {}
 
   private active(): void {
     assertSyncLease(this.accountId);
@@ -211,7 +212,16 @@ export class GmailSync {
   }
 
   async run(options: GmailSyncOptions = {}): Promise<GmailSyncResult> {
-    return runAccountSync(this.accountId, () => this.runPages(options), options);
+    const { maxMessages = 1000, maxPages = 10 } = options;
+    if (!Number.isSafeInteger(maxMessages) || maxMessages < 1 || maxMessages > 100000 ||
+        !Number.isSafeInteger(maxPages) || maxPages < 1 || maxPages > 100) fail('INVALID_LIMIT');
+    return runAccountSync(this.accountId, async () => {
+      this.active();
+      const client = typeof this.source === 'function' ? await this.source() : this.source;
+      this.active();
+      this.client = client;
+      return this.runPages(options);
+    }, options);
   }
   private async runPages({ maxMessages = 1000, maxPages = 10, forceInitial = false, includeSpamTrash }: GmailSyncOptions): Promise<GmailSyncResult> {
     if (!Number.isSafeInteger(maxMessages) || maxMessages < 1 || maxMessages > 100000 ||
@@ -313,4 +323,4 @@ export class GmailSync {
   async deltaSync(_startHistoryId?: string): Promise<GmailSyncResult> { return this.run(); }
   async sync(_lastHistoryId?: string): Promise<GmailSyncResult> { return this.run(); }
 }
-export function createGmailSync(client: GmailClient, accountId: number): GmailSync { return new GmailSync(client, accountId); }
+export function createGmailSync(client: GmailClient | (() => Promise<GmailClient>), accountId: number): GmailSync { return new GmailSync(client, accountId); }

@@ -10,6 +10,7 @@ const oldMask = process.umask();
 process.env.INTENTMAIL_DB_PATH = join(directory, 'mail.db');
 process.env.TEST_SYNC_PASSWORD = 'synthetic-password';
 const { approveFixtureAccount } = await import('../../tests/helpers/account-permissions.js');
+const { resumeAccountSync, getSyncSchedule } = await import('../sync/schedule.js');
 const { initDatabase, closeDatabase, getDatabase } = await import('../storage/database.js');
 const { listSyncFailures, retrySyncItem } = await import('../sync/quarantine.js');
 const { runMigrations } = await import('../storage/migrations.js');
@@ -40,6 +41,37 @@ function emails(accountId: number) {
 }
 
 describe('read-only incremental IMAP archive', () => {
+  it('persists a real TLS login rejection, isolates healthy accounts and resumes on profile repair', async () => {
+    const broken = await setup(); const healthy = await setup();
+    broken.server.rejectLogin(); healthy.server.append('INBOX', 'healthy during authentication failure');
+    await expect(syncImapAccount(broken.account.id)).rejects.toMatchObject({ code: 'IMAP_AUTH_REQUIRED' });
+    expect(getSyncSchedule(broken.account.id)).toMatchObject({ status: 'blocked', failureCode: 'AUTH_REQUIRED' });
+    const count = broken.server.commands.length;
+    closeDatabase(); await initDatabase();
+    await expect(syncImapAccount(broken.account.id)).rejects.toMatchObject({ code: 'SYNC_BLOCKED' });
+    expect(broken.server.commands).toHaveLength(count);
+    expect((await syncImapAccount(healthy.account.id)).messagesAdded).toBe(1);
+    broken.server.rejectLogin(false);
+    // Saving a repaired profile increments its durable configuration revision.
+    saveImapProfile(broken.account.id, broken.connection, { pageSize: 25 });
+    expect((await syncImapAccount(broken.account.id)).caughtUp).toBe(true);
+    expect(JSON.stringify(getSyncSchedule(broken.account.id))).not.toContain('CANARY');
+  });
+
+  it('requires explicit resume after repairing an external IMAP secret in place', async () => {
+    const { server, account, connection } = await setup();
+    const name = 'INTENTMAIL_SYNTHETIC_REPAIRED_SECRET'; delete process.env[name];
+    saveImapProfile(account.id, { ...connection, password: { kind: 'env', name } });
+    await expect(syncImapAccount(account.id)).rejects.toMatchObject({ code: 'SECRET_UNAVAILABLE' });
+    expect(server.commands).toHaveLength(0);
+    process.env[name] = 'synthetic-repaired';
+    try {
+      await expect(syncImapAccount(account.id)).rejects.toMatchObject({ code: 'SYNC_BLOCKED' });
+      resumeAccountSync(account.id);
+      expect((await syncImapAccount(account.id)).caughtUp).toBe(true);
+    } finally { delete process.env[name]; }
+  });
+
   it('discovers localized, nested and nonselectable folders and reports explicit exclusions', async () => {
     const { server, account } = await setup({ folderSelection: { exclude: ['Junk'] } });
     server.boxes.delete('Sent');
@@ -98,7 +130,7 @@ describe('read-only incremental IMAP archive', () => {
     expect(result.coverage).toContainEqual(expect.objectContaining({ folderId: 'INBOX', status: 'failed' }));
     expect(result.coverage).toContainEqual(expect.objectContaining({ folderId: 'Sent', status: 'complete' }));
     expect(getAccountById(account.id)?.syncState?.lastSyncAt).toBeUndefined();
-    server.boxes.get('INBOX')!.deny = false;
+    server.boxes.get('INBOX')!.deny = false; resumeAccountSync(account.id);
     expect((await syncImapAccount(account.id)).caughtUp).toBe(true);
   });
 
@@ -110,7 +142,7 @@ describe('read-only incremental IMAP archive', () => {
     expect((await syncImapAccount(account.id)).caughtUp).toBe(false);
     expect(getFolderCursor(account.id, 'INBOX')).toEqual(before);
     expect(getDatabase().prepare('SELECT provider_flags FROM message_sources WHERE account_id=?').get(account.id)).toEqual({ provider_flags: '[]' });
-    getDatabase().exec('DROP TRIGGER reject_metadata');
+    getDatabase().exec('DROP TRIGGER reject_metadata'); resumeAccountSync(account.id);
     expect((await syncImapAccount(account.id)).flagsChanged).toBe(1);
   });
 
@@ -234,7 +266,7 @@ describe('read-only incremental IMAP archive', () => {
     getDatabase().exec(`CREATE TRIGGER reject_fixture BEFORE INSERT ON emails WHEN NEW.subject='reject row' BEGIN SELECT RAISE(ABORT,'synthetic failure'); END`);
     expect((await syncImapAccount(account.id)).coverage).toContainEqual(expect.objectContaining({ folderId: 'INBOX', status: 'failed', reason: 'PROVIDER_OR_STORAGE_FAILURE' }));
     expect(emails(account.id)).toHaveLength(0); expect(getFolderCursor(account.id, 'INBOX')).toBeNull();
-    getDatabase().exec('DROP TRIGGER reject_fixture');
+    getDatabase().exec('DROP TRIGGER reject_fixture'); resumeAccountSync(account.id);
     expect((await syncImapAccount(account.id)).messagesAdded).toBe(2);
     expect(emails(account.id)).toHaveLength(2);
   });
@@ -245,9 +277,10 @@ describe('read-only incremental IMAP archive', () => {
     const newer = server.append('INBOX', 'later'); server.failNextFetch(newer.uid);
     expect((await syncImapAccount(account.id)).coverage).toContainEqual(expect.objectContaining({ folderId: 'INBOX', status: 'failed' }));
     expect(getFolderCursor(account.id, 'INBOX')).toEqual(cursor);
-    server.removeBeforeFetch(newer.uid);
+    server.removeBeforeFetch(newer.uid); resumeAccountSync(account.id);
     expect((await syncImapAccount(account.id)).coverage).toContainEqual(expect.objectContaining({ reason: 'MESSAGE_DISAPPEARED' }));
     expect(getFolderCursor(account.id, 'INBOX')).toEqual(cursor);
+    resumeAccountSync(account.id);
     expect((await syncImapAccount(account.id)).caughtUp).toBe(true);
     expect(emails(account.id)).toHaveLength(1);
   });
@@ -258,7 +291,7 @@ describe('read-only incremental IMAP archive', () => {
     server.append('Sent', 'healthy');
     expect(await syncImapAccount(account.id)).toMatchObject({ caughtUp: false, messagesAdded: 1 });
     const first = listSyncFailures(account.id).items[0]; expect(first).toMatchObject({ remoteId: '1', status: 'blocked' });
-    const count = server.commands.length;
+    const count = server.commands.length; resumeAccountSync(account.id);
     expect((await syncImapAccount(account.id)).coverage).toContainEqual(expect.objectContaining({ folderId: 'INBOX', reason: 'SYNC_ITEM_QUARANTINED' }));
     expect(server.commands.slice(count).some(c => c.args.includes('BODY.PEEK['))).toBe(false);
     closeDatabase(); await initDatabase();
@@ -280,7 +313,7 @@ describe('read-only incremental IMAP archive', () => {
     server.append('Sent', 'too large', new Date(), rawMessage('too large', 'x'.repeat(2048)));
     await syncImapAccount(account.id);
     const failure = listSyncFailures(account.id).items[0];
-    server.boxes.delete('Sent');
+    server.boxes.delete('Sent'); resumeAccountSync(account.id);
     const results: boolean[] = [];
     const collector = startImapCollector(account.id, result => results.push(result.caughtUp));
     try {

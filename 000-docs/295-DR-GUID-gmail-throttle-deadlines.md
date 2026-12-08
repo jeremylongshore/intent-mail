@@ -1,5 +1,7 @@
 # Gmail throttle deadlines and bounded transport retries
 
+**Subsequent implementation:** [Guide 296](296-DR-GUID-account-failure-recovery.md) supplies the durable account failure policy and recovery controls described as remaining below. Historical validation counts in this guide refer to its original milestone; current acceptance status is in Beads.
+
 **Existing implementation:** Gmail requests now use an owned retry boundary around the actual SDK transport, with nested Gaxios retries disabled. **In development:** Bead `intent-mail-32o` still requires durable account failure backoff and permanent-failure recovery. A request retry budget does not complete that scheduler workstream.
 
 ## Transport contract

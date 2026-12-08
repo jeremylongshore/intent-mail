@@ -1,26 +1,9 @@
 import { parseRetryAfter, RetryDeferredError } from '../shared/retry.js';
+import { httpFailureStatus, isGmailThrottle, type ProviderFailure } from '../shared/provider-failure.js';
 
-interface GmailFailure extends Error {
-  status?: number; code?: string | number;
-  response?: { status?: number; headers?: unknown; data?: { error?: { errors?: Array<{ reason?: string }> } } };
-  error?: unknown; cause?: unknown;
-}
 const networkCodes = new Set(['ECONNRESET', 'ETIMEDOUT', 'ECONNREFUSED', 'EAI_AGAIN', 'ENOTFOUND', 'EPIPE', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_SOCKET']);
-export function gmailFailureStatus(error: unknown): number | undefined {
-  if (!(error instanceof Error)) return undefined;
-  const e = error as GmailFailure;
-  return e.response?.status ?? e.status ?? (typeof e.code === 'number' ? e.code : undefined);
-}
-/** Google distinguishes rate limits from permission failures within HTTP 403. */
-export function isGmailThrottle(error: unknown): boolean {
-  const status = gmailFailureStatus(error);
-  if (status === 429) return true;
-  const reasons = (error as GmailFailure | undefined)?.response?.data?.error?.errors;
-  return status === 403 && Array.isArray(reasons) && reasons.length > 0 &&
-    reasons.every(reason => ['rateLimitExceeded', 'userRateLimitExceeded'].includes(reason?.reason ?? ''));
-}
 function retryHeader(error: unknown): string | undefined {
-  const headers = (error as GmailFailure | undefined)?.response?.headers;
+  const headers = (error as ProviderFailure | undefined)?.response?.headers;
   if (!headers || typeof headers !== 'object') return undefined;
   if ('get' in headers && typeof headers.get === 'function') return headers.get('retry-after') ?? undefined;
   const key = Object.keys(headers).find(k => k.toLowerCase() === 'retry-after');
@@ -29,7 +12,7 @@ function retryHeader(error: unknown): string | undefined {
 }
 function networkFailure(error: unknown, depth = 0): boolean {
   if (!(error instanceof Error) || depth > 3) return false;
-  const e = error as GmailFailure;
+  const e = error as ProviderFailure;
   return (typeof e.code === 'string' && networkCodes.has(e.code)) || networkFailure(e.error ?? e.cause, depth + 1);
 }
 function raceAbort<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -73,7 +56,7 @@ export async function boundedGmailRequest<T>(dispatch: (signal: AbortSignal) => 
       let failure: unknown;
       try { const result = await raceAbort(dispatch(signal), signal); guard(); return result; }
       catch (error) { signal.throwIfAborted(); failure = error; }
-      const status = gmailFailureStatus(failure);
+      const status = httpFailureStatus(failure);
       const transient = isGmailThrottle(failure) || (status !== undefined && status >= 500 && status <= 599);
       // Preserve Retry-After even on the final response; the scheduler must not start early.
       const retryAfter = transient ? parseRetryAfter(retryHeader(failure)) : undefined;

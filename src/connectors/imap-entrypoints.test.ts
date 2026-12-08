@@ -15,6 +15,7 @@ const { issueAccessGrant, revokeAccessGrant, withAccessToken } = await import('.
 const { readContentPolicy } = await import('../security/content-policy.js');
 const { mailSyncTool } = await import('../mcp/tools/mail-sync.js');
 const { getFolderCursor } = await import('../storage/services/folder-state.js');
+const { resumeAccountSync } = await import('../sync/schedule.js');
 let cert: ReturnType<typeof testTls>;
 let server: Awaited<ReturnType<typeof imapServer>>;
 let id: number;
@@ -75,9 +76,10 @@ describe('IMAP CLI and MCP', () => {
       }
       expect(failed).toMatchObject({ success: false, caughtUp: false,
         coverage: expect.arrayContaining([expect.objectContaining({ folderId: 'Sent', status: 'failed' })]) });
+      resumeAccountSync(id); // Explicitly retry the same failure through the one-shot CLI.
       for (let i = 0; i < 10; i++) { await runImapSync(id); if (process.exitCode === 1) break; }
       expect(process.exitCode).toBe(1);
-    } finally { process.exitCode = previousExit; output.mockRestore(); server.boxes.get('Sent')!.deny = false; await initDatabase(); }
+    } finally { process.exitCode = previousExit; output.mockRestore(); server.boxes.get('Sent')!.deny = false; await initDatabase(); resumeAccountSync(id); }
   });
   it('rejects unsafe profile files and invalid limits without connecting', async () => {
     const unsafe = join(directory, 'unsafe.json'); writeFileSync(unsafe, '{}', { mode: 0o644 });

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import type { GraphMessage, GraphMailFolder } from './client.js';
 const root = mkdtempSync(join(tmpdir(), 'intentmail-graph-sync-'));
 const mask = process.umask(); process.env.INTENTMAIL_DB_PATH = join(root, 'mail.db'); process.env.INTENTMAIL_MASTER_KEY = 'c'.repeat(64);
+const { resumeAccountSync } = await import('../../sync/schedule.js');
 const { initDatabase, closeDatabase, getDatabase } = await import('../../storage/database.js');
 const { listSyncFailures, retrySyncItem } = await import('../../sync/quarantine.js');
 const { runMigrations } = await import('../../storage/migrations.js');
@@ -105,6 +106,7 @@ describe('folder-scoped Graph archive qualification', () => {
     const checkpoint = f.cursor(); const failure = listSyncFailures(f.account.id).items[0];
     expect(failure).toMatchObject({ remoteId: 'bad', epoch: 'immutable', reason: 'INVALID_MESSAGE_DATE', status: 'blocked' });
     const count = f.state.calls.length;
+    resumeAccountSync(f.account.id); // Account resume preserves failed-item quarantine.
     await expect(f.run()).rejects.toMatchObject({ code: 'SYNC_ITEM_QUARANTINED' });
     expect(f.cursor()).toEqual(checkpoint);
     expect(f.state.calls.slice(count).some(c => c.path.endsWith('/messages/bad'))).toBe(false);
@@ -114,7 +116,7 @@ describe('folder-scoped Graph archive qualification', () => {
       BEGIN SELECT RAISE(ABORT,'synthetic rollback'); END;`);
     await expect(f.run()).rejects.toThrow('synthetic rollback');
     expect(listSyncFailures(f.account.id).items[0].status).toBe('retry'); expect(f.cursor()).toEqual(checkpoint);
-    getDatabase().exec('DROP TRIGGER fail_quarantine_graph');
+    getDatabase().exec('DROP TRIGGER fail_quarantine_graph'); resumeAccountSync(f.account.id);
     expect(await f.finish()).toMatchObject({ caughtUp: true }); expect(listSyncFailures(f.account.id).items).toEqual([]);
     const gone = message('gone'); gone.receivedDateTime = 'invalid'; f.state.messages.set('gone', gone);
     await expect(f.run()).rejects.toThrow('INVALID_MESSAGE_DATE');
@@ -188,14 +190,14 @@ describe('folder-scoped Graph archive qualification', () => {
     getDatabase().exec("CREATE TRIGGER fail_graph_page BEFORE INSERT ON emails WHEN NEW.provider_message_id='bad' BEGIN SELECT RAISE(ABORT,'synthetic failure'); END;");
     await expect(f.run()).rejects.toThrow(); expect(f.email('good')).toBeNull(); expect(f.cursor()?.cursor).toMatchObject({ phase: 'next', pending: { ids: ['good', 'bad'] } });
     expect(getAccountById(f.account.id)?.syncState?.lastSyncAt).toBeUndefined();
-    getDatabase().exec('DROP TRIGGER fail_graph_page'); await f.finish();
+    getDatabase().exec('DROP TRIGGER fail_graph_page'); resumeAccountSync(f.account.id); await f.finish();
     expect(getDatabase().prepare('SELECT COUNT(*) n FROM message_sources WHERE account_id=?').get(f.account.id)).toEqual({ n: 2 });
   });
   it('does not swallow attachment failures and preserves attachment identity/cache paths on replay', async () => {
     const f = fixture([message('one')]); f.state.attachments.set('one', [{ id: 'att', name: 'fixture.txt', contentType: 'text/plain', size: 7, isInline: true }]);
     let fail = true; f.state.hook = async path => path.endsWith('/attachments') && fail ? reply(403, { error: { message: 'must not be logged' } }) : undefined;
     await expect(f.run()).rejects.toThrow('Graph request failed (403)'); expect(f.email('one')).toBeNull();
-    fail = false; await f.finish(); const attachment = getAttachmentsByEmailId(f.email('one')!.id)[0];
+    fail = false; resumeAccountSync(f.account.id); await f.finish(); const attachment = getAttachmentsByEmailId(f.email('one')!.id)[0];
     getDatabase().prepare('UPDATE attachments SET local_path=? WHERE id=?').run(join(root, 'cache'), attachment.id);
     await f.finish(); expect(f.email('one')?.hasAttachments).toBe(true);
     expect(getAttachmentsByEmailId(f.email('one')!.id)[0]).toMatchObject({ id: attachment.id, localPath: join(root, 'cache') });
@@ -220,6 +222,7 @@ describe('folder-scoped Graph archive qualification', () => {
     await expect(f.run()).rejects.toThrow('LEGACY_ID_CONFLICT'); expect(f.email('old-one')).not.toBeNull(); expect(f.email('old-two')).not.toBeNull(); expect(f.email('same')).toBeNull();
     expect(f.job().state.migrationAfter).toBe(0);
     f.state.hook = async path => path.endsWith('/translateExchangeIds') ? reply(200, { value: [] }) : undefined;
+    resumeAccountSync(f.account.id);
     await expect(f.run()).rejects.toThrow('ID_TRANSLATION_INCOMPLETE'); expect(f.job().state.migrationAfter).toBe(0);
   });
   it('rejects off-host, wrong-account and wrong-folder continuations while accepting documented OData key syntax', async () => {

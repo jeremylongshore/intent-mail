@@ -1,5 +1,7 @@
 # Bounded provider retries
 
+**Subsequent implementation:** [Guide 296](296-DR-GUID-account-failure-recovery.md) supplies the durable account failure policy and recovery controls described as remaining below. Historical validation counts in this guide refer to its original milestone; current acceptance status is in Beads.
+
 Bead: `intent-mail-32o` (**in development**). This document describes the implemented HTTP retry boundary. It does not certify the durable multi-account scheduler; its remaining scope is tracked in Beads.
 
 ## Implemented contract

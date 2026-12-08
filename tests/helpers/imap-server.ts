@@ -22,6 +22,7 @@ export async function imapServer(credentials: { key: Buffer; cert: Buffer }, sup
   const boxes = new Map<string, TestMailbox>([['INBOX', { epoch: 1, next: 1, messages: [] }], ['Sent', { epoch: 2, next: 1, messages: [] }]]);
   const commands: Array<{ verb: string; folder?: string; args: string }> = [];
   const peers = new Set<{ socket: tls.TLSSocket; folder?: string; idleTag?: string }>();
+  let denyLogin = false;
   let failUid: number | undefined;
   let removeUid: number | undefined;
   const server = tls.createServer(credentials, socket => {
@@ -44,7 +45,7 @@ export async function imapServer(credentials: { key: Buffer; cert: Buffer }, sup
         const ok = () => socket.write(`${tag} OK done\r\n`);
         switch (verb) {
           case 'CAPABILITY': socket.write(`* CAPABILITY IMAP4rev1 NAMESPACE${supportsIdle ? ' IDLE' : ''}\r\n`); ok(); break;
-          case 'LOGIN': ok(); break;
+          case 'LOGIN': if (denyLogin) socket.write(`${tag} NO [AUTHENTICATIONFAILED] synthetic CANARY credential diagnostic\r\n`); else ok(); break;
           case 'NAMESPACE': socket.write('* NAMESPACE (("" "/")) NIL NIL\r\n'); ok(); break;
           case 'LIST':
             for (const [path, box] of boxes) socket.write(`* LIST (\\HasNoChildren ${[...(box.flags ?? []), box.specialUse ?? (path === 'Sent' ? '\\Sent' : '')].join(' ')}) "/" "${path}"\r\n`);
@@ -94,6 +95,7 @@ export async function imapServer(credentials: { key: Buffer; cert: Buffer }, sup
   server.on('tlsClientError', () => undefined);
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   return {
+    rejectLogin: (deny = true) => { denyLogin = deny; },
     port: (server.address() as AddressInfo).port, boxes, commands, connections: () => peers.size,
     failNextFetch: (uid: number) => { failUid = uid; }, removeBeforeFetch: (uid: number) => { removeUid = uid; },
     append: (folder: string, subject: string, date = new Date(), raw?: Buffer) => {

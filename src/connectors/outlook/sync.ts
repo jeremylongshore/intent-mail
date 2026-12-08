@@ -54,7 +54,8 @@ function parseMessage(message: GraphMessage, accountId: number): EmailUpsertInpu
 
 /** Folder discovery, identity conversion and page writes are resumable and revision-checked. */
 export class OutlookSync {
-  constructor(private client: OutlookClient, private accountId: number) {}
+  private client!: OutlookClient;
+  constructor(private source: OutlookClient | (() => Promise<OutlookClient>), private accountId: number) {}
   private active(): void { assertSyncLease(this.accountId); requireIngestionPolicy(this.accountId); if (!getAccountById(this.accountId)?.isActive) fail('ACCOUNT_INACTIVE'); }
   private newCycle(state: GraphJob, reset = false): GraphJob {
     return { ...state, cycle: randomUUID(), phase: 'discover', queue: [{ parentId: null }], seen: [], folders: [], index: 0, reset };
@@ -213,7 +214,16 @@ export class OutlookSync {
       reconcile: { afterId: 0, untilId: until.id } }, [], false);
   }
   async run(options: GraphSyncOptions = {}): Promise<GraphSyncResult> {
-    return runAccountSync(this.accountId, () => this.runPages(options), options);
+    const { maxMessages = 1000, maxPages = 10 } = options;
+    if (!Number.isSafeInteger(maxMessages) || maxMessages < 1 || maxMessages > 100000 ||
+        !Number.isSafeInteger(maxPages) || maxPages < 1 || maxPages > 100) fail('INVALID_LIMIT');
+    return runAccountSync(this.accountId, async () => {
+      this.active();
+      const client = typeof this.source === 'function' ? await this.source() : this.source;
+      this.active();
+      this.client = client;
+      return this.runPages(options);
+    }, options);
   }
   private async runPages({ maxMessages = 1000, maxPages = 10, forceInitial = false }: GraphSyncOptions): Promise<GraphSyncResult> {
     if (!Number.isSafeInteger(maxMessages) || maxMessages < 1 || maxMessages > 100000 || !Number.isSafeInteger(maxPages) || maxPages < 1 || maxPages > 100) fail('INVALID_LIMIT');
@@ -306,4 +316,4 @@ export class OutlookSync {
   async initialSync(maxMessages = 1000): Promise<GraphSyncResult> { return this.run({ maxMessages }); }
   async deltaSync(_legacyDeltaLink?: string): Promise<GraphSyncResult> { return this.run(); }
 }
-export function createOutlookSync(client: OutlookClient, accountId: number): OutlookSync { return new OutlookSync(client, accountId); }
+export function createOutlookSync(client: OutlookClient | (() => Promise<OutlookClient>), accountId: number): OutlookSync { return new OutlookSync(client, accountId); }

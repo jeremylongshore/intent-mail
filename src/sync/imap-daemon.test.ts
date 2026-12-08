@@ -7,8 +7,8 @@ import { AccountBackend, EmailProvider } from '../types/account.js';
 const mocks = vi.hoisted(() => ({ client: vi.fn(), gmailDelta: vi.fn(), graphDelta: vi.fn(),
   expiring: vi.fn(), push: vi.fn(), watch: vi.fn(), received: vi.fn(), processed: vi.fn(), collector: vi.fn() }));
 vi.mock('../connectors/provider-client.js', () => ({ getProviderClientForAccount: mocks.client }));
-vi.mock('../connectors/gmail/index.js', () => ({ createGmailSync: () => ({ run: mocks.gmailDelta }) }));
-vi.mock('../connectors/outlook/sync.js', () => ({ createOutlookSync: () => ({ run: mocks.graphDelta }) }));
+vi.mock('../connectors/gmail/index.js', () => ({ createGmailSync: (factory: () => Promise<unknown>) => ({ run: async (...args: unknown[]) => { await factory(); return mocks.gmailDelta(...args); } }) }));
+vi.mock('../connectors/outlook/sync.js', () => ({ createOutlookSync: (factory: () => Promise<unknown>) => ({ run: async (...args: unknown[]) => { await factory(); return mocks.graphDelta(...args); } }) }));
 vi.mock('./watch-manager.js', () => ({ getAccountsWithExpiringWatches: mocks.expiring, getAccountsWithPushEnabled: mocks.push,
   startWatch: mocks.watch, logPushNotification: mocks.received, markPushNotificationProcessed: mocks.processed }));
 vi.mock('./imap-collector.js', () => ({ startImapCollector: mocks.collector }));

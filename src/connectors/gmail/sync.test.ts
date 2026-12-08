@@ -9,6 +9,7 @@ const mask = process.umask(); process.env.INTENTMAIL_DB_PATH = join(root, 'mail.
 const { GmailOAuth } = await import('./oauth.js');
 const { GmailClient } = await import('./client.js');
 const { GmailSync, GMAIL_MAILBOX_FOLDER } = await import('./sync.js');
+const { resumeAccountSync } = await import('../../sync/schedule.js');
 const { initDatabase, closeDatabase, getDatabase } = await import('../../storage/database.js');
 const { listSyncFailures, retrySyncItem } = await import('../../sync/quarantine.js');
 const { runMigrations } = await import('../../storage/migrations.js');
@@ -140,7 +141,7 @@ describe('durable read-only Gmail sync through the real SDK client', () => {
     await expect(f.run()).rejects.toThrow();
     expect(f.email('good')).toBeNull(); expect(f.cursor().cursor).toMatchObject({ phase: 'backfill', historyId: '100' });
     expect(getAccountById(f.account.id)?.syncState?.lastHistoryId).toBeUndefined();
-    getDatabase().exec('DROP TRIGGER fail_gmail_page'); expect(await f.run()).toMatchObject({ caughtUp: true, messagesAdded: 2 });
+    getDatabase().exec('DROP TRIGGER fail_gmail_page'); resumeAccountSync(f.account.id); expect(await f.run()).toMatchObject({ caughtUp: true, messagesAdded: 2 });
     expect(getDatabase().prepare('SELECT COUNT(*) n FROM message_sources WHERE account_id=?').get(f.account.id)).toEqual({ n: 4 });
   });
   it('retries a failed backfill identity even if it disappeared from the provider listing', async () => {
@@ -159,12 +160,13 @@ describe('durable read-only Gmail sync through the real SDK client', () => {
     f.state.history = () => ({ historyId: '200', history: [{ id: '180', messagesAdded: [{ message: { id: 'two', threadId: 'two' } }] }] });
     f.state.messages.set('two', message('two')); f.state.onGet = () => { throw Object.assign(new Error('synthetic transient'), { code: 503 }); };
     await expect(f.run()).rejects.toThrow('synthetic transient'); expect(f.cursor().cursor).toMatchObject({ historyId: '100', pending: { ids: ['two'] } });
-    f.state.onGet = undefined; f.state.messages.get('two')!.internalDate = 'bad';
+    f.state.onGet = undefined; f.state.messages.get('two')!.internalDate = 'bad'; resumeAccountSync(f.account.id);
     await expect(f.run()).rejects.toThrow('INVALID_MESSAGE_DATE'); expect(f.email('two')).toBeNull();
     f.state.messages.get('two')!.internalDate = '1796700000000';
     const failure = listSyncFailures(f.account.id).items[0];
     expect(failure).toMatchObject({ remoteId: 'two', reason: 'INVALID_MESSAGE_DATE', status: 'blocked', attempts: 1 });
     const calls = f.state.calls.length;
+    resumeAccountSync(f.account.id); // Account resume never acknowledges a quarantined message.
     await expect(f.run()).rejects.toMatchObject({ code: 'SYNC_ITEM_QUARANTINED' });
     expect(f.state.calls.slice(calls).some(c => c.path.endsWith('/messages/two'))).toBe(false);
     retrySyncItem(f.account.id, failure.id);
@@ -253,7 +255,7 @@ describe('durable read-only Gmail sync through the real SDK client', () => {
     const f = fixture([message('one')]); await f.run(); const before = f.cursor();
     f.state.history = () => ({ historyId: '', history: [] });
     await expect(f.run()).rejects.toThrow('INVALID_HISTORY_ID'); expect(f.cursor()).toEqual(before);
-    f.state.history = () => ({ historyId: '50', history: [] });
+    f.state.history = () => ({ historyId: '50', history: [] }); resumeAccountSync(f.account.id);
     await expect(f.run()).rejects.toThrow('INVALID_HISTORY_PAGE'); expect(f.cursor()).toEqual(before);
   });
   it('archives unlabeled mail and external MIME text bodies with their declared charset', async () => {
@@ -268,7 +270,7 @@ describe('durable read-only Gmail sync through the real SDK client', () => {
   it('keeps the checkpoint retryable when a separate MIME body is missing or truncated', async () => {
     const m = message('body'); m.payload!.body = { size: 4, attachmentId: 'part' }; const f = fixture([m]);
     await expect(f.run()).rejects.toThrow('synthetic missing'); expect(f.email(m.id)).toBeNull();
-    f.state.bodies.set('body:part', { size: 4, data: 'YQ' });
+    f.state.bodies.set('body:part', { size: 4, data: 'YQ' }); resumeAccountSync(f.account.id);
     await expect(f.run()).rejects.toThrow('TRUNCATED_MESSAGE_BODY'); expect(f.email(m.id)).toBeNull();
     f.state.bodies.set('body:part', { size: 4, data: Buffer.from('mail').toString('base64url') });
     retrySyncItem(f.account.id, listSyncFailures(f.account.id).items[0].id);
@@ -302,6 +304,26 @@ describe('durable read-only Gmail sync through the real SDK client', () => {
       expect(await processPushNotification(f.account.email, '999999999999')).toMatchObject({ success: true });
       expect(await pollNonPushAccounts()).toMatchObject({ polled: 0, errors: [] });
       expect(f.state.calls.filter(c => c.path.endsWith('/history')).every(c => c.params.startHistoryId === '100')).toBe(true);
+      // A failed ready mailbox must poll again even if no additional notification arrives.
+      let failHistory = true;
+      f.state.history = () => {
+        if (failHistory) throw Object.assign(new Error('synthetic unavailable'), { response: { status: 503, headers: new Headers({ 'retry-after': '3600' }) } });
+        return { historyId: '100', history: [] };
+      };
+      expect(await processPushNotification(f.account.email, '100')).toMatchObject({ success: false });
+      const count = f.state.calls.length;
+      expect(await pollNonPushAccounts()).toMatchObject({ polled: 0 });
+      expect(f.state.calls).toHaveLength(count); // Admission rejects before factory/SDK dispatch.
+      failHistory = false;
+      const { getSyncSchedule } = await import('../../sync/schedule.js');
+      const now = vi.spyOn(Date, 'now').mockReturnValue(getSyncSchedule(f.account.id).nextAttemptAt! + 1);
+      try {
+        expect(await pollNonPushAccounts()).toMatchObject({ polled: 1, errors: [] });
+        expect(await pollNonPushAccounts()).toMatchObject({ polled: 0, errors: [] });
+        resumeAccountSync(f.account.id);
+        expect(await pollNonPushAccounts()).toMatchObject({ polled: 1, errors: [] });
+        expect(await pollNonPushAccounts()).toMatchObject({ polled: 0, errors: [] });
+      } finally { now.mockRestore(); }
     } finally { spy.mockRestore(); vi.unstubAllEnvs(); }
   });
 });

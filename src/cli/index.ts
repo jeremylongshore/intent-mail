@@ -78,6 +78,16 @@ sync.command('retry <accountId> <failureId>').description('Queue one failed item
     const { syncFailures } = await import('./commands/sync-failures.js');
     await syncFailures(Number(accountId), {}, Number(failureId));
   });
+sync.command('schedule <accountId>').description('Inspect account sync failures and retry deadlines')
+  .action(async (accountId: string) => {
+    const { syncSchedule } = await import('./commands/sync-schedule.js');
+    await syncSchedule(Number(accountId));
+  });
+sync.command('resume <accountId>').description('Resume after account repair, preserving provider throttles')
+  .action(async (accountId: string) => {
+    const { syncSchedule } = await import('./commands/sync-schedule.js');
+    await syncSchedule(Number(accountId), true);
+  });
 const keys = program.command('keys').description('Provision and rotate archive encryption keys as the local OS owner');
 program.command('runtime-check <accountId>').description('Validate unattended collector credentials without reading provider mail')
   .action(async (accountId: string) => {

@@ -126,8 +126,7 @@ export const mailSyncTool = secureTool({
       if (account.provider === EmailProvider.GMAIL) {
         // Gmail sync flow
 
-        const client = (await getProviderClientForAccount(account.id, 'read')).gmail!;
-        const sync = createGmailSync(client, account.id);
+        const sync = createGmailSync(async () => (await getProviderClientForAccount(account.id, 'read')).gmail!, account.id);
 
         result = await sync.run({ maxMessages: input.maxMessages, forceInitial: input.forceInitial,
           includeSpamTrash: input.includeSpamTrash });
@@ -135,8 +134,7 @@ export const mailSyncTool = secureTool({
       } else if (account.provider === EmailProvider.OUTLOOK) {
         // Outlook sync flow
 
-        const client = (await getProviderClientForAccount(account.id)).outlook!;
-        const sync = createOutlookSync(client, account.id);
+        const sync = createOutlookSync(async () => (await getProviderClientForAccount(account.id)).outlook!, account.id);
 
         result = await sync.run({ maxMessages: input.maxMessages, forceInitial: input.forceInitial });
         syncType = result.syncType;

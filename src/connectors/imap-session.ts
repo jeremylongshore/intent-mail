@@ -1,7 +1,13 @@
 import { ImapFlow } from 'imapflow';
-import { resolveImapSecret, validateImapConfig, type ImapConfig } from './imap-config.js';
+import { ImapConfigurationError, resolveImapSecret, validateImapConfig, type ImapConfig } from './imap-config.js';
 import { AccessDeniedError, hasAccessContext, requireAccess, requireAccount } from '../security/access.js';
 import { SecretUnavailableError } from '../security/secret-source.js';
+
+export class ImapConnectionError extends Error {
+  constructor(readonly code: 'IMAP_AUTH_REQUIRED' | 'IMAP_CONNECTION_FAILED') {
+    super('IMAP connection failed; check configuration, credentials and TLS trust');
+  }
+}
 
 /** Shared TLS connection boundary. Never return provider/secret subprocess error details. */
 export async function connectImapSession(input: ImapConfig, signal?: AbortSignal): Promise<ImapFlow> {
@@ -30,9 +36,9 @@ export async function connectImapSession(input: ImapConfig, signal?: AbortSignal
   } catch (error) {
     client?.close();
     signal?.throwIfAborted();
-    if (error instanceof AccessDeniedError || error instanceof SecretUnavailableError) throw error;
-    // eslint-disable-next-line preserve-caught-error -- provider causes can contain credentials; expose only a redacted diagnostic
-    throw new Error('IMAP connection failed; check configuration, credentials and TLS trust');
+    if (error instanceof AccessDeniedError || error instanceof SecretUnavailableError || error instanceof ImapConfigurationError) throw error;
+    // Provider causes can contain credentials; expose only a redacted diagnostic.
+    throw new ImapConnectionError(error instanceof Error && 'authenticationFailed' in error && error.authenticationFailed === true ? 'IMAP_AUTH_REQUIRED' : 'IMAP_CONNECTION_FAILED');
   } finally {
     signal?.removeEventListener('abort', abort);
     if (client?.options.auth && 'pass' in client.options.auth) client.options.auth.pass = undefined;

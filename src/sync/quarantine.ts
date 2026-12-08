@@ -1,7 +1,8 @@
 import { getDatabase } from '../storage/database.js';
 import { AccessDeniedError } from '../security/access.js';
 import { guardAccount, guardStorageCapability } from '../security/storage-scope.js';
-import { assertSyncLease } from './account-lease.js';
+import { resetSyncFailure } from './failure-policy.js';
+import { assertSyncLease, recordSyncTurnFailure } from './account-lease.js';
 
 /** Only deterministic item failures enter quarantine; never save provider error text. */
 const reasons = new Set(['INCOMPLETE_MESSAGE', 'INVALID_MESSAGE_DATE', 'INVALID_MESSAGE_CHARSET',
@@ -45,6 +46,7 @@ export async function readSyncItem<T>(item: SyncItem, read: () => Promise<T>, re
           reason=excluded.reason,status='blocked',attempts=attempts+1,last_failed_at=excluded.last_failed_at,
           resolved_at=NULL,resolution=NULL`).run(...key(item), code, now, now);
       }).immediate();
+      recordSyncTurnFailure(new SyncItemQuarantinedError());
     }
     throw error;
   }
@@ -88,6 +90,7 @@ export function retrySyncItem(accountId: number, id: number): QuarantinedItem {
     const row = db.prepare(`SELECT ${columns} FROM sync_quarantine WHERE account_id=? AND id=?`).get(accountId, id) as QuarantinedItem | undefined;
     if (!row) throw new AccessDeniedError(); // Foreign and nonexistent IDs are indistinguishable.
     if (row.status === 'blocked') db.prepare("UPDATE sync_quarantine SET status='retry' WHERE account_id=? AND id=?").run(accountId, id);
+    if (row.status !== 'resolved') resetSyncFailure(accountId, true);
     return { ...row, status: row.status === 'blocked' ? 'retry' : row.status };
   }).immediate();
 }

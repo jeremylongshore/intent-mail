@@ -1,5 +1,7 @@
 # Fair sync admission and daemon lifecycle
 
+**Subsequent implementation:** [Guide 296](296-DR-GUID-account-failure-recovery.md) supplies the durable account failure policy and recovery controls described as remaining below. Historical validation counts in this guide refer to its original milestone; current acceptance status is in Beads.
+
 Bead `intent-mail-32o` remains **in development**. Schema v17 adds fair admission for waiting account callers and a separate IMAP IDLE budget to the [account leases](292-DR-GUID-sync-leases-and-fencing.md). [Schema v18](294-DR-GUID-failed-message-quarantine.md) adds failed-item quarantine and explicit retry. Retry classification and durable account failure backoff are still required before the scheduler workstream is complete.
 
 ## Account admission

@@ -91,14 +91,11 @@ export async function processPushNotification(
   const logId = logPushNotification(account.id, historyId, messageData);
 
   try {
-    // Factory loads the account, refreshes an expired token AND persists it,
-    // and returns a ready Gmail client (fixes the token-drift the old manual
-    // OAuth dance had: it never wrote refreshed tokens back).
-    const client = await getProviderClientForAccount(account.id);
-    if (!client.gmail) {
-      throw new Error(`Account ${accountEmail} is not a Gmail account`);
-    }
-    const sync = createGmailSync(client.gmail, account.id);
+    const sync = createGmailSync(async () => {
+      const client = await getProviderClientForAccount(account.id);
+      if (!client.gmail) throw new Error('Expected Gmail account');
+      return client.gmail;
+    }, account.id);
 
     // Notifications only wake the collector; its durable mailbox cursor owns progress.
     const result = await sync.run();
@@ -198,11 +195,13 @@ export async function pollNonPushAccounts(signal?: AbortSignal): Promise<{
   // Incomplete backfills/history pages keep polling even with push enabled.
   // A notification receipt never certifies that a bounded run caught up.
   const accounts = (db.prepare(`
-    SELECT a.*, json_extract(c.cursor_json, '$.phase') AS gmail_phase FROM accounts a
+    SELECT a.*, json_extract(c.cursor_json, '$.phase') AS gmail_phase,
+      EXISTS(SELECT 1 FROM sync_quarantine q WHERE q.account_id=a.id AND q.status='retry') AS retry_pending,
+      EXISTS(SELECT 1 FROM sync_schedule s WHERE s.account_id=a.id AND (s.failure_count>0 OR s.resume_requested=1)) AS failure_pending FROM accounts a
     LEFT JOIN sync_cursors c ON c.account_id=a.id AND c.folder_id='gmail:mailbox'
     WHERE a.is_active = 1 AND a.provider = ? AND a.backend = 'gmail-api'
-  `).all(EmailProvider.GMAIL) as Array<AccountRow & { gmail_phase?: string }>)
-    .filter(a => a.access_token && a.refresh_token && (!pushEnabledIds.has(a.id) || a.gmail_phase !== 'ready'));
+  `).all(EmailProvider.GMAIL) as Array<AccountRow & { gmail_phase?: string; retry_pending: number; failure_pending: number }>)
+    .filter(a => a.access_token && a.refresh_token && (!pushEnabledIds.has(a.id) || a.gmail_phase !== 'ready' || a.retry_pending === 1 || a.failure_pending === 1));
 
   // Most recently active mailboxes first, so they refresh before idle ones
   // when a cycle can't finish every account within the interval.
@@ -218,12 +217,12 @@ export async function pollNonPushAccounts(signal?: AbortSignal): Promise<{
   // calls; per-request 429/5xx backoff lives in the Gmail client itself.
   const results = await mapWithConcurrency(prioritized, async (account) => {
     signal?.throwIfAborted();
-    // Factory refreshes + persists tokens (fixes the prior token drift).
-    const client = await getProviderClientForAccount(account.id);
-    signal?.throwIfAborted();
-    if (!client.gmail) return 0;
-
-    const sync = createGmailSync(client.gmail, account.id);
+    const sync = createGmailSync(async () => {
+      const client = await getProviderClientForAccount(account.id);
+      signal?.throwIfAborted();
+      if (!client.gmail) throw new Error('Expected Gmail account');
+      return client.gmail;
+    }, account.id);
     const result = await sync.run({ signal });
 
     return result.messagesAdded + result.labelsChanged;
@@ -276,12 +275,12 @@ export async function pollOutlookAccounts(signal?: AbortSignal): Promise<{
 
   const results = await mapWithConcurrency(prioritized, async (account) => {
     signal?.throwIfAborted();
-    // Factory handles token refresh + persistence (incl. on-401).
-    const client = await getProviderClientForAccount(account.id);
-    signal?.throwIfAborted();
-    if (!client.outlook) return 0;
-
-    const sync = createOutlookSync(client.outlook, account.id);
+    const sync = createOutlookSync(async () => {
+      const client = await getProviderClientForAccount(account.id);
+      signal?.throwIfAborted();
+      if (!client.outlook) throw new Error('Expected Outlook account');
+      return client.outlook;
+    }, account.id);
     const result = await sync.run({ signal });
 
     return result.messagesAdded + result.labelsChanged;

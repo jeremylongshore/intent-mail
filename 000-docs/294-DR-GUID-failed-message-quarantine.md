@@ -1,5 +1,7 @@
 # Failed-message quarantine and explicit retry
 
+**Subsequent implementation:** [Guide 296](296-DR-GUID-account-failure-recovery.md) supplies the durable account failure policy and recovery controls described as remaining below. Historical validation counts in this guide refer to its original milestone; current acceptance status is in Beads.
+
 **Existing implementation:** schema v18 records deterministic message failures for Gmail, Microsoft Graph and IMAP. **In development:** the complete scheduler in Bead `intent-mail-32o` still needs durable account failure backoff and permanent-failure classification. [Guide 295](295-DR-GUID-gmail-throttle-deadlines.md) covers Gmail throttle extraction. This guide does not certify the full scheduler or operational soak.
 
 ## Failure boundary

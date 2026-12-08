@@ -8,6 +8,7 @@ import { join } from 'node:path';
 const root = mkdtempSync(join(tmpdir(), 'intentmail-lease-'));
 const mask = process.umask();
 process.env.INTENTMAIL_DB_PATH = join(root, 'mail.db');
+const { resumeAccountSync } = await import('./schedule.js');
 const { initDatabase, getDatabase, closeDatabase } = await import('../storage/database.js');
 const { runMigrations } = await import('../storage/migrations.js');
 const { createAccount } = await import('../storage/services/account-storage.js');
@@ -113,6 +114,8 @@ describe('durable sync admission and fencing', () => {
       late = gate.then(() => { assertSyncLease(id); });
       return late;
     }, { maxElapsedMs: 30 })).rejects.toMatchObject({ name: 'TimeoutError' });
+    await expect(runAccountSync(id, async () => 'replacement')).rejects.toMatchObject({ code: 'SYNC_DEFERRED' });
+    resumeAccountSync(id);
     expect(await runAccountSync(id, async () => 'replacement')).toBe('replacement');
     resume(); await expect(late).rejects.toMatchObject({ name: 'TimeoutError' });
   });
@@ -145,6 +148,8 @@ describe('durable sync admission and fencing', () => {
       while (Date.now() < end) { /* Synthetic synchronous parser. */ }
       return 'late';
     }, { maxElapsedMs: 1 })).rejects.toMatchObject({ name: 'TimeoutError' });
+    await expect(runAccountSync(id, async () => 'recovered')).rejects.toMatchObject({ code: 'SYNC_DEFERRED' });
+    resumeAccountSync(id);
     expect(await runAccountSync(id, async () => 'recovered')).toBe('recovered');
   });
   it('preserves FIFO admission across processes and prevents a hot account cutting ahead', async () => {

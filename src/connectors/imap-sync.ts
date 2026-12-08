@@ -4,7 +4,7 @@ import { AccessDeniedError } from '../security/access.js';
 import type { ImapFlow, FetchMessageObject, ListResponse } from 'imapflow';
 import { simpleParser, type AddressObject } from 'mailparser';
 import { createHash, randomUUID } from 'node:crypto';
-import { connectImapSession } from './imap-session.js';
+import { connectImapSession, ImapConnectionError } from './imap-session.js';
 import { getImapProfile, type ImapProfile } from '../storage/services/imap-profile.js';
 import { getAccountById, updateSyncState } from '../storage/services/account-storage.js';
 import { getDatabase } from '../storage/database.js';
@@ -14,7 +14,7 @@ import { getEmailByProviderMessageId, upsertEmail, updateEmailFlags } from '../s
 import { upsertAttachmentsForEmail } from '../storage/services/attachment-storage.js';
 import { EmailFlag, type EmailAddress, type EmailUpsertInput } from '../types/email.js';
 import type { FolderCursor } from '../types/sync-state.js';
-import { assertSyncLease, currentSyncSignal, runAccountSync, SyncAdmissionError, type SyncTurnOptions } from '../sync/account-lease.js';
+import { recordSyncTurnFailure, assertSyncLease, currentSyncSignal, runAccountSync, SyncAdmissionError, type SyncTurnOptions } from '../sync/account-lease.js';
 import { SecretUnavailableError } from '../security/secret-source.js';
 
 type ImapCursor = Extract<FolderCursor, { kind: 'imap' }>;
@@ -271,6 +271,7 @@ async function syncImapPages(client: ImapFlow, profile: ImapProfile,
       active(profile.accountId, signal);
       if (error instanceof AccessDeniedError || error instanceof DisclosureDeniedError || error instanceof SyncAdmissionError ||
           (error instanceof Error && 'code' in error && error.code === 'CURSOR_CONFLICT')) throw error;
+      recordSyncTurnFailure(error);
       const code = error instanceof ImapSyncError || error instanceof SyncItemQuarantinedError ? error.code : 'PROVIDER_OR_STORAGE_FAILURE';
       commitImapJob(profile.accountId, job.revision, advance(job.state, true, true), () => status(profile.accountId, folderId, 'failed', code));
       if (!client.usable) break;
@@ -304,7 +305,8 @@ async function syncConnectedAccount(accountId: number, options: { maxMessages?: 
     return await syncImapPages(client, profile, options);
   } catch (error) {
     if (error instanceof ImapSyncError || error instanceof DisclosureDeniedError || error instanceof AccessDeniedError ||
-        error instanceof SyncAdmissionError || error instanceof SecretUnavailableError || options.signal.aborted) throw error;
+        error instanceof SyncAdmissionError || error instanceof SecretUnavailableError || error instanceof ImapConnectionError ||
+        (error instanceof Error && 'code' in error && error.code === 'IMAP_CONFIGURATION_INVALID') || options.signal.aborted) throw error;
     return fail('PROVIDER_OR_STORAGE_FAILURE');
   } finally {
     try { if (client?.usable && !options.signal.aborted) await client.logout(); } catch { /* Close regardless of logout acknowledgement. */ }

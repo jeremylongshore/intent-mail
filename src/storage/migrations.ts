@@ -360,6 +360,19 @@ migrations.push({ version: 18, name: 'failed_sync_items', checksum: '', up: `
   CREATE INDEX sync_quarantine_status ON sync_quarantine(account_id,status,id);
 ` });
 
+migrations.push({ version: 19, name: 'durable_sync_failure_policy', checksum: '', up: `
+  ALTER TABLE accounts ADD COLUMN sync_configuration_revision INTEGER NOT NULL DEFAULT 0;
+  CREATE TRIGGER sync_imap_configuration_revision AFTER UPDATE ON imap_profiles BEGIN
+    UPDATE accounts SET sync_configuration_revision=sync_configuration_revision+1 WHERE id=NEW.account_id;
+  END;
+  ALTER TABLE sync_schedule ADD COLUMN failure_count INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE sync_schedule ADD COLUMN failure_code TEXT;
+  ALTER TABLE sync_schedule ADD COLUMN provider_retry_after_at INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE sync_schedule ADD COLUMN blocked_revision TEXT;
+  ALTER TABLE sync_schedule ADD COLUMN resume_requested INTEGER NOT NULL DEFAULT 0 CHECK(resume_requested IN (0,1));
+  UPDATE sync_schedule SET provider_retry_after_at=next_attempt_at;
+` });
+
 // Calculate checksums for all migrations
 migrations.forEach((migration) => {
   migration.checksum = calculateChecksum(migration.up);

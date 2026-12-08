@@ -39,7 +39,7 @@ function body(result: { content: { text: string }[] }) { return JSON.parse(resul
 const readOnlyNames = ['health_check', 'mail_list_accounts', 'mail_parse_query', 'mail_search', 'mail_get_thread',
   'mail_list_labels', 'mail_list_attachments', 'mail_get_attachment', 'mail_list_rules', 'mail_get_audit_log',
   'mail_attachment_stats', 'mail_find_duplicates', 'mail_list_staged', 'mail_deletion_log', 'mail_analytics_summary',
-  'mail_analytics_query', 'mail_watch_status', 'mail_list_folders', 'mail_sync_stats', 'mail_sync_failures'];
+  'mail_analytics_query', 'mail_watch_status', 'mail_list_folders', 'mail_sync_stats', 'mail_sync_failures', 'mail_sync_schedule'];
 
 describe('every exported MCP handler', () => {
   it('registers every tool file and gives every definition an explicit policy', () => {
