@@ -300,6 +300,21 @@ migrations.push({ version: 14, name: 'durable_graph_discovery_and_identity', che
   );
 ` });
 
+migrations.push({ version: 15, name: 'imap_folder_cycles_and_coverage', checksum: '', up: `
+  ALTER TABLE message_sources ADD COLUMN provider_flags TEXT CHECK(provider_flags IS NULL OR json_valid(provider_flags));
+  CREATE TABLE imap_sync_jobs (
+    account_id INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL CHECK(revision > 0), state_json TEXT NOT NULL CHECK(json_valid(state_json))
+  );
+  CREATE TABLE imap_folder_inventory (
+    account_id INTEGER NOT NULL, folder_id TEXT NOT NULL, generation TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('pending','partial','complete','excluded','missing','failed')),
+    reason TEXT, completed_at TEXT,
+    PRIMARY KEY(account_id,folder_id),
+    FOREIGN KEY(account_id,folder_id) REFERENCES mail_folders(account_id,folder_id) ON DELETE CASCADE
+  );
+` });
+
 // Calculate checksums for all migrations
 migrations.forEach((migration) => {
   migration.checksum = calculateChecksum(migration.up);

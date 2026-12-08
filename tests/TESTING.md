@@ -30,6 +30,13 @@ require explicit client opt-in in positive fixtures and test default denial and
 revocation. Explicit archive approval permits the synthetic TLS IMAP collector while model/client disclosure remains denied.
 See [guide 285](../000-docs/285-DR-GUID-account-disclosure-policy.md).
 
+The separate `Read-only IMAP qualification (Dovecot)` CI job runs
+`npm run test:imap-dovecot` against the pinned official Dovecot 2.4.5 image.
+It requires Docker and trusted generated TLS certificates, uses only synthetic
+mail, and runs with IDLE/CONDSTORE both present and absent. Ordinary unit/coverage
+runs skip this six-case suite; the dedicated CI job must pass independently.
+See [guide 289](../000-docs/289-DR-GUID-complete-imap-folders.md).
+
 ## Thresholds
 
 Coverage floor (enforced by `npm run test:cov` via `vitest.config.ts`), pinned
@@ -58,7 +65,8 @@ frontend (`src/web`) and test/type/entrypoint files are excluded.
 | L1 CI | ✅ enforced | `.github/workflows/ci.yml` runs lint + typecheck + test:cov as required (blocking) steps on PRs |
 | L2 types | ✅ enforced | `npm run typecheck` (tsc strict) |
 | L2 lint | ✅ enforced | `npm run lint` (ESLint 10 + typescript-eslint 8, `eslint.config.js`) |
-| L3 unit | ✅ enforced | `npm test` (vitest, 335 passing tests as of 2026-12-08) |
+| L3 unit | ✅ enforced | `npm test` (vitest; current totals are recorded with each qualification receipt) |
+| IMAP integration | ✅ enforced | `npm run test:imap-dovecot` in its dedicated CI job |
 | L3 coverage | ✅ enforced | `npm run test:cov` with the floor above |
 | L1 pre-commit | ✅ enforced | husky `.husky/pre-commit` runs lint + typecheck + tests (auto-installed via the `prepare` script) |
 | Escape-scan / bias / arch | ✅ available | vendored `scripts/audit-harness` (v0.1.0) |

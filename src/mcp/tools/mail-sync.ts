@@ -49,6 +49,8 @@ const MailSyncOutputSchema = z.object({
   syncedAt: z.string(),
   message: z.string(),
   caughtUp: z.boolean().optional(),
+  coverage: z.array(z.object({ folderId: z.string(), selected: z.boolean(),
+    status: z.enum(['pending', 'partial', 'complete', 'excluded', 'missing', 'failed']), reason: z.string().optional(), completedAt: z.string().optional() })).optional(),
   phase: z.enum(['backfill', 'reconcile', 'history', 'migrate', 'discover', 'sync', 'ready']).optional(),
 });
 
@@ -59,7 +61,7 @@ export const mailSyncTool = secureTool({
   definition: {
     name: 'mail_sync',
     description:
-      'Sync a registered Gmail, Outlook or IMAP account. Gmail resumes all-mail history, Outlook resumes folder delta, and IMAP resumes INBOX/Sent; caughtUp=false means more runs are required.',
+      'Sync a registered Gmail, Outlook or IMAP account. Gmail resumes all-mail history, Outlook resumes folder delta, and IMAP resumes selected folders with flag/deletion reconciliation; caughtUp=false means more runs are required.',
     inputSchema: {
       type: 'object' as const,
       properties: {
@@ -107,11 +109,11 @@ export const mailSyncTool = secureTool({
         if (input.forceInitial) throw new Error('IMAP forceInitial is unavailable; existing folder cursors are preserved');
         const result = await syncImapAccount(account.id, { maxMessages: input.maxMessages });
         return { content: [{ type: 'text' as const, text: JSON.stringify(MailSyncOutputSchema.parse({
-          success: true, accountId: account.id, email: account.email, provider: account.provider,
+          success: !result.coverage.some(f => f.status === 'failed'), accountId: account.id, email: account.email, provider: account.provider,
           syncType: account.syncState?.lastSyncAt ? 'delta' : 'initial',
-          messagesAdded: result.messagesAdded, messagesDeleted: 0, labelsChanged: 0, newHistoryId: '',
-          syncedAt: result.syncedAt, caughtUp: result.caughtUp,
-          message: result.caughtUp ? 'IMAP INBOX/Sent scan caught up to observed UIDs' : 'IMAP backfill made bounded progress; more runs required',
+          messagesAdded: result.messagesAdded, messagesDeleted: result.messagesDeleted, labelsChanged: result.flagsChanged, newHistoryId: '',
+          syncedAt: result.syncedAt, caughtUp: result.caughtUp, coverage: result.coverage,
+          message: result.caughtUp ? 'Selected IMAP folders and metadata are caught up to this observed cycle' : 'IMAP sync is incomplete; inspect folder coverage and run again to continue',
         }), null, 2) }] };
       }
 

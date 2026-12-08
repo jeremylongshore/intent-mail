@@ -43,9 +43,12 @@ describe('IMAP CLI and MCP', () => {
     const profile = getDatabase().prepare('SELECT connection_json FROM imap_profiles WHERE account_id=?').get(id) as { connection_json: string };
     expect(profile.connection_json).not.toContain('synthetic-password');
     const first = JSON.parse((await authorizedSync({ accountId: id, maxMessages: 2 })).content[0].text);
-    expect(first).toMatchObject({ success: true, provider: 'imap', caughtUp: false, messagesAdded: 2 });
+    expect(first).toMatchObject({ success: true, provider: 'imap', caughtUp: false, messagesAdded: 1,
+      coverage: expect.arrayContaining([expect.objectContaining({ folderId: 'Sent', status: 'pending' })]) });
     const second = JSON.parse((await authorizedSync({ accountId: id })).content[0].text);
-    expect(second).toMatchObject({ success: true, provider: 'imap', caughtUp: true, messagesAdded: 1 });
+    expect(second).toMatchObject({ success: true, provider: 'imap', caughtUp: false, messagesAdded: 1 });
+    const third = JSON.parse((await authorizedSync({ accountId: id })).content[0].text);
+    expect(third).toMatchObject({ success: true, caughtUp: true, messagesAdded: 1 });
     const cursor = getFolderCursor(id, 'INBOX');
     const forced = JSON.parse((await authorizedSync({ accountId: id, forceInitial: true })).content[0].text);
     expect(forced).toMatchObject({ success: false, provider: 'imap' });
@@ -55,10 +58,26 @@ describe('IMAP CLI and MCP', () => {
     server.append('Sent', 'via CLI');
     const out = vi.spyOn(console, 'log').mockImplementation(() => undefined);
     try {
-      await runImapSync(id);
-      expect(JSON.parse(out.mock.calls[0][0])).toMatchObject({ accountId: id, messagesAdded: 1, caughtUp: true });
+      for (let i = 0; i < 10; i++) { await runImapSync(id); if (JSON.parse(out.mock.calls.at(-1)![0]).caughtUp) break; }
+      expect(JSON.parse(out.mock.calls.at(-1)![0])).toMatchObject({ accountId: id, caughtUp: true });
+      expect(out.mock.calls.reduce((total, call) => total + JSON.parse(call[0]).messagesAdded, 0)).toBe(1);
       expect(JSON.stringify(out.mock.calls)).not.toContain('via CLI');
     } finally { out.mockRestore(); await initDatabase(); }
+  });
+  it('reports failed folder coverage through MCP and a nonzero one-shot CLI status', async () => {
+    server.boxes.get('Sent')!.deny = true;
+    const output = vi.spyOn(console, 'log').mockImplementation(() => undefined); const previousExit = process.exitCode;
+    try {
+      let failed;
+      for (let i = 0; i < 10; i++) {
+        const result = JSON.parse((await authorizedSync({ accountId: id })).content[0].text);
+        if (!result.success) { failed = result; break; }
+      }
+      expect(failed).toMatchObject({ success: false, caughtUp: false,
+        coverage: expect.arrayContaining([expect.objectContaining({ folderId: 'Sent', status: 'failed' })]) });
+      for (let i = 0; i < 10; i++) { await runImapSync(id); if (process.exitCode === 1) break; }
+      expect(process.exitCode).toBe(1);
+    } finally { process.exitCode = previousExit; output.mockRestore(); server.boxes.get('Sent')!.deny = false; await initDatabase(); }
   });
   it('rejects unsafe profile files and invalid limits without connecting', async () => {
     const unsafe = join(directory, 'unsafe.json'); writeFileSync(unsafe, '{}', { mode: 0o644 });

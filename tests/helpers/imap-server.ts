@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
 export interface TestMessage { uid: number; raw: Buffer; date: Date; flags: string[] }
-export interface TestMailbox { epoch: number; next: number; messages: TestMessage[] }
+export interface TestMailbox { epoch: number; next: number; messages: TestMessage[]; specialUse?: string; flags?: string[]; deny?: boolean }
 export function rawMessage(subject: string, body = 'Synthetic body', date = new Date()): Buffer {
   return Buffer.from(`From: Synthetic <sender@example.test>\r\nTo: owner@example.test\r\nSubject: ${subject}\r\nDate: ${date.toUTCString()}\r\nMessage-ID: <${subject.replace(/\W/g, '')}@example.test>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${body}\r\n`);
 }
@@ -47,12 +47,12 @@ export async function imapServer(credentials: { key: Buffer; cert: Buffer }, sup
           case 'LOGIN': ok(); break;
           case 'NAMESPACE': socket.write('* NAMESPACE (("" "/")) NIL NIL\r\n'); ok(); break;
           case 'LIST':
-            for (const path of boxes.keys()) socket.write(`* LIST (\\HasNoChildren${path === 'Sent' ? ' \\Sent' : ''}) "/" "${path}"\r\n`);
+            for (const [path, box] of boxes) socket.write(`* LIST (\\HasNoChildren ${[...(box.flags ?? []), box.specialUse ?? (path === 'Sent' ? '\\Sent' : '')].join(' ')}) "/" "${path}"\r\n`);
             ok(); break;
           case 'LSUB': ok(); break;
           case 'EXAMINE': {
             peer.folder = args.replace(/^"|"$/g, ''); const box = boxes.get(peer.folder);
-            if (!box) { socket.write(`${tag} NO missing\r\n`); break; }
+            if (!box || box.deny) { socket.write(`${tag} NO missing or forbidden\r\n`); break; }
             socket.write(`* FLAGS (\\Seen \\Flagged)\r\n* ${box.messages.length} EXISTS\r\n* 0 RECENT\r\n* OK [UIDVALIDITY ${box.epoch}] valid\r\n* OK [UIDNEXT ${box.next}] next\r\n${tag} OK [READ-ONLY] examined\r\n`); break;
           }
           case 'UID SEARCH': {
@@ -64,11 +64,16 @@ export async function imapServer(credentials: { key: Buffer; cert: Buffer }, sup
             socket.write(`* SEARCH${ids.length ? ' ' + ids.join(' ') : ''}\r\n`); ok(); break;
           }
           case 'UID FETCH': {
-            const uid = Number(args.split(' ')[0]); const box = boxes.get(peer.folder!)!;
-            if (uid === failUid) { failUid = undefined; socket.write(`${tag} NO temporary fixture failure\r\n`); break; }
-            if (uid === removeUid) { removeUid = undefined; box.messages = box.messages.filter(m => m.uid !== uid); }
-            const message = box.messages.find(m => m.uid === uid);
-            if (message) {
+            const ranges = args.split(' ')[0].split(',').map(part => part.split(':').map(Number));
+            const matches = (uid: number) => ranges.some(([a, b]) => uid >= a && uid <= (b ?? a));
+            const box = boxes.get(peer.folder!)!;
+            if (failUid !== undefined && matches(failUid)) { failUid = undefined; socket.write(`${tag} NO temporary fixture failure\r\n`); break; }
+            if (removeUid !== undefined && matches(removeUid)) { box.messages = box.messages.filter(m => m.uid !== removeUid); removeUid = undefined; }
+            for (const message of box.messages.filter(m => matches(m.uid))) {
+              const uid = message.uid;
+              if (!args.includes('BODY.PEEK[')) {
+                socket.write(`* ${box.messages.indexOf(message) + 1} FETCH (UID ${uid} FLAGS (${message.flags.join(' ')}))\r\n`); continue;
+              }
               const max = Number(args.match(/<0\.(\d+)>/)?.[1] ?? message.raw.length);
               const source = message.raw.subarray(0, max);
               const d = message.date;

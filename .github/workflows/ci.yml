@@ -7,6 +7,21 @@ on:
     branches: [main]
 
 jobs:
+  imap-dovecot:
+    name: Read-only IMAP qualification (Dovecot)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22.23.1'
+          cache: 'npm'
+      - run: npm ci
+      - name: Pull pinned Dovecot 2.4.5 fixture
+        run: docker pull dovecot/dovecot@sha256:6b9904b24238f93539a54e409a0b93afe19fe03775844102a17b45a79e2d4ff5
+      - name: Qualify IMAP against Dovecot over TLS
+        run: npm run test:imap-dovecot
+
   lint-and-test:
     name: Lint, Type Check, and Test
     runs-on: ubuntu-latest

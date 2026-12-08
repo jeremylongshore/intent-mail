@@ -51,20 +51,22 @@ export function upsertMessageSource(input: MessageSource): void {
       throw new StorageError('IMAP source identity requires UIDVALIDITY and UID', 'INVALID_SOURCE_IDENTITY');
     }
   }
-  db.prepare(`INSERT INTO message_sources (account_id, folder_id, epoch, remote_id, email_id, present)
-    VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(account_id, folder_id, epoch, remote_id)
-    DO UPDATE SET email_id = excluded.email_id, present = excluded.present`)
-    .run(source.accountId, source.folderId, source.epoch, source.remoteId, source.emailId, Number(source.present));
+  db.prepare(`INSERT INTO message_sources (account_id, folder_id, epoch, remote_id, email_id, present, provider_flags)
+    VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(account_id, folder_id, epoch, remote_id)
+    DO UPDATE SET email_id = excluded.email_id, present = excluded.present,
+      provider_flags = COALESCE(excluded.provider_flags, message_sources.provider_flags)`)
+    .run(source.accountId, source.folderId, source.epoch, source.remoteId, source.emailId, Number(source.present),
+      source.providerFlags ? JSON.stringify(source.providerFlags) : null);
 }
 
 export function listMessageSources(accountId: number, emailId: number): MessageSource[] {
   guardAccount(accountId); guardResource('email', emailId);
 
-  const rows = getDatabase().prepare(`SELECT folder_id, epoch, remote_id, present FROM message_sources
+  const rows = getDatabase().prepare(`SELECT folder_id, epoch, remote_id, present, provider_flags FROM message_sources
     WHERE account_id = ? AND email_id = ? ORDER BY folder_id, epoch, remote_id`).all(accountId, emailId) as
-      Array<{ folder_id: string; epoch: string; remote_id: string; present: number }>;
+      Array<{ folder_id: string; epoch: string; remote_id: string; present: number; provider_flags: string | null }>;
   return rows.map((r) => ({ accountId, emailId, folderId: r.folder_id, epoch: r.epoch,
-    remoteId: r.remote_id, present: r.present === 1 }));
+    remoteId: r.remote_id, present: r.present === 1, ...(r.provider_flags === null ? {} : { providerFlags: JSON.parse(r.provider_flags) as string[] }) }));
 }
 
 const cursorKinds: Record<AccountBackend, FolderCursor['kind']> = {

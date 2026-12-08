@@ -1,14 +1,15 @@
 # Incremental read-only IMAP archive
 
 **Existing:** the IMAP collector registers an account with secret references,
-backfills a configured history window in INBOX and Sent, and subsequently
-fetches newer UIDs. It stores parsed message text, HTML, headers, flags and
-attachment metadata in the private SQLite archive. Schema version 8 adds
-`imap_profiles`; the existing folder/source/cursor tables hold progress.
+backfills a configured history window in selected folders, fetches newer UIDs
+and reconciles existing source flags and presence. It stores parsed message text,
+HTML, headers, flags and attachment metadata in the private SQLite archive.
+Schema version 8 added profiles; version 15 adds durable folder cycles and
+coverage. See [the current folder contract](289-DR-GUID-complete-imap-folders.md)
+for qualification status and exact selection/recovery behavior.
 
 **In development:** original MIME/attachment-byte preservation (`intent-mail-c0q`),
-all-folder coverage and expunge reconciliation (`intent-mail-fpj`), logical
-deduplication/thread grouping (`intent-mail-m2h`), and the supervised service,
+logical deduplication/thread grouping (`intent-mail-m2h`), and the supervised service,
 backup and recovery workstreams. This collector does not yet establish those
 capabilities or replace the provider's originals. It never deletes provider mail.
 
@@ -33,7 +34,6 @@ Use a `0700` parent directory. The example uses synthetic identity and paths:
   },
   "sync": {
     "backfillDays": 30,
-    "sentFolder": "Sent",
     "pageSize": 50,
     "uidWindow": 1000,
     "maxPages": 20,
@@ -67,9 +67,11 @@ weaken the check or silently change a shared directory's permissions. The same
 override must be present for registration, collection and local queries.
 
 `sync` performs one bounded run and prints aggregate progress. `caughtUp: false`
-means more work remains. `--watch` continues partial backfill immediately, then
-uses INBOX IDLE when available and a periodic scan of both folders. Servers
-without IDLE use polling. SIGINT/SIGTERM stop collection and close storage.
+means more work remains or a folder failed; inspect the coverage array. A failed
+folder makes one-shot CLI collection exit nonzero. `--watch` continues healthy
+partial work immediately and delays retries after failures. It uses IDLE on one
+selected folder when available, with periodic scans of every selected folder.
+Servers without IDLE use polling. SIGINT/SIGTERM stop collection and close storage.
 CLI collection requires a private `read,sync` credential; watch mode stops on
 grant revocation at the next work boundary. Restart watch after rotating its
 credential file. See the [access guide](281-DR-GUID-account-access-credentials.md).
@@ -106,11 +108,11 @@ Message literals and accumulated page sources are bounded. An oversized,
 truncated or unparseable message stops progress with an error rather than being
 silently skipped. MIME parsing disables automatic HTML-to-text/link conversion;
 stored HTML still requires the separate safe-rendering controls before display.
-Attachment bytes are not yet retained by this collector. Existing-message flag
-changes and deletions are not reconciled by its newer-UID scan.
+Attachment bytes are not yet retained by this collector. Existing-message flags
+and expunges are reconciled through bounded metadata reads after the new-UID scan.
 
-Account freshness is updated only after both required folders reach their
-observed UID ceilings. Slow backfill, provider failures or oversized messages
+Account freshness is updated only after all selected folders complete their
+observed cycle without failures. Slow backfill, provider failures or oversized messages
 can exceed the polling interval; partial progress is never reported as complete.
 
 ## Evidence

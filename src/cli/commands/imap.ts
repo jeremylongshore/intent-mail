@@ -36,6 +36,7 @@ export async function runImapSync(accountId: number, watch = false): Promise<voi
         const result = await syncImapAccount(accountId);
         requireAccess('read', 'sync');
         console.log(JSON.stringify(result));
+        if (result.coverage.some(folder => folder.status === 'failed')) process.exitCode = 1;
         return;
       }
       const collector = startImapCollector(accountId, result => { requireAccess('read', 'sync'); console.log(JSON.stringify(result)); }, code => console.error(code));

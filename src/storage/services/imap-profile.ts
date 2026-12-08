@@ -7,6 +7,10 @@ import { getDatabase } from '../database.js';
 export const ImapSyncOptionsSchema = z.object({
   backfillDays: z.number().int().min(1).max(36500).default(30),
   sentFolder: z.string().min(1).max(2048).optional(),
+  folderSelection: z.object({
+    include: z.array(z.string().min(1).max(2048)).max(10000).optional(),
+    exclude: z.array(z.string().min(1).max(2048)).max(10000).default([]),
+  }).strict().optional(),
   pageSize: z.number().int().min(1).max(100).default(50),
   uidWindow: z.number().int().min(1).max(10000).default(1000),
   maxPages: z.number().int().min(1).max(1000).default(20),

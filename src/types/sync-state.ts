@@ -17,6 +17,10 @@ export const FolderCursorSchema = z.discriminatedUnion('kind', [
     lastUid: z.number().int().min(0).max(0xffffffff),
     highestModSeq: z.string().regex(/^\d+$/).optional(),
     backfill: z.object({ since: z.string().datetime(), untilUid: z.number().int().min(0).max(0xffffffff) }).optional(),
+    scan: z.object({
+      cycle: z.string().uuid(), untilUid: z.number().int().min(0).max(0xffffffff),
+      phase: z.enum(['new', 'reconcile']), afterId: z.number().int().nonnegative(), untilId: z.number().int().nonnegative(),
+    }).optional(),
   }),
   z.object({
     kind: z.literal('gmail'), historyId: z.string().regex(/^\d+$/),
@@ -54,6 +58,7 @@ export const MessageSourceSchema = z.object({
   remoteId: z.string().min(1),
   emailId: z.number().int().positive(),
   present: z.boolean().default(true),
+  providerFlags: z.array(z.string()).optional(),
 });
 export type MessageSource = z.infer<typeof MessageSourceSchema>;
 

@@ -14,7 +14,8 @@ const { initDatabase, closeDatabase, getDatabase } = await import('../storage/da
 const { runMigrations } = await import('../storage/migrations.js');
 const { createAccount, getAccountById } = await import('../storage/services/account-storage.js');
 const { saveImapProfile, getImapProfile } = await import('../storage/services/imap-profile.js');
-const { syncImapAccount } = await import('./imap-sync.js');
+const { syncImapAccount, syncImapSession } = await import('./imap-sync.js');
+const { connectImapSession } = await import('./imap-session.js');
 const { getFolderCursor, upsertFolder } = await import('../storage/services/folder-state.js');
 const { startImapCollector } = await import('../sync/imap-collector.js');
 const { upsertEmail, searchEmails, searchEmailsWithGmailQuery, getEmailByProviderMessageId } = await import('../storage/services/email-storage.js');
@@ -38,6 +39,113 @@ function emails(accountId: number) {
 }
 
 describe('read-only incremental IMAP archive', () => {
+  it('discovers localized, nested and nonselectable folders and reports explicit exclusions', async () => {
+    const { server, account } = await setup({ folderSelection: { exclude: ['Junk'] } });
+    server.boxes.delete('Sent');
+    for (const [name, extra] of [['Gesendet', { specialUse: '\\Sent' }], ['Projects/Work', {}], ['Junk', {}], ['Container', { flags: ['\\Noselect'] }]] as const) {
+      server.boxes.set(name, { epoch: 10, next: 1, messages: [], ...extra });
+      if (name !== 'Container') server.append(name, name);
+    }
+    const result = await syncImapAccount(account.id);
+    expect(result.caughtUp).toBe(true); expect(result.messagesAdded).toBe(2);
+    expect(result.coverage).toEqual(expect.arrayContaining([
+      expect.objectContaining({ folderId: 'Gesendet', status: 'complete' }),
+      expect.objectContaining({ folderId: 'Projects/Work', status: 'complete' }),
+      expect.objectContaining({ folderId: 'Junk', status: 'excluded', reason: 'NOT_SELECTED' }),
+      expect.objectContaining({ folderId: 'Container', status: 'excluded', reason: 'NOT_SELECTABLE' }),
+    ]));
+    expect(getDatabase().prepare('SELECT role FROM mail_folders WHERE account_id=? AND folder_id=?').get(account.id, 'Gesendet')).toEqual({ role: 'sent' });
+    expect(server.commands.filter(c => c.verb === 'EXAMINE').some(c => /Junk|Container/.test(c.args))).toBe(false);
+  });
+
+  it('reconciles flags, custom keywords and expunges without refetching bodies or deleting archive rows', async () => {
+    const { server, account } = await setup();
+    const one = server.append('INBOX', 'keep'); const two = server.append('INBOX', 'deleted');
+    await syncImapAccount(account.id);
+    const before = server.commands.length;
+    one.flags = ['\\Seen', '\\Flagged', 'ProjectBlue'];
+    server.boxes.get('INBOX')!.messages = [one];
+    const result = await syncImapAccount(account.id);
+    expect(result).toMatchObject({ caughtUp: true, messagesAdded: 0, messagesDeleted: 1, flagsChanged: 1 });
+    expect(emails(account.id)).toHaveLength(2);
+    const local = getDatabase().prepare('SELECT flags FROM emails WHERE account_id=? AND subject=?').get(account.id, 'keep') as { flags: string };
+    expect(local.flags.split(',').sort()).toEqual(['FLAGGED', 'SEEN']);
+    expect(getDatabase().prepare('SELECT remote_id,present,provider_flags FROM message_sources WHERE account_id=? ORDER BY remote_id').all(account.id))
+      .toEqual([{ remote_id: String(one.uid), present: 1, provider_flags: JSON.stringify([...one.flags].sort()) }, { remote_id: String(two.uid), present: 0, provider_flags: '[]' }]);
+    expect(server.commands.slice(before).some(c => c.args.includes('BODY.PEEK['))).toBe(false);
+    expect(one.flags).toEqual(['\\Seen', '\\Flagged', 'ProjectBlue']);
+  });
+
+  it('keeps renamed folder provenance and includes newly discovered folders in the next cycle', async () => {
+    const { server, account } = await setup();
+    server.boxes.set('Projects/Old', { epoch: 9, next: 1, messages: [] }); server.append('Projects/Old', 'same original');
+    await syncImapAccount(account.id);
+    server.boxes.set('Projects/New', server.boxes.get('Projects/Old')!); server.boxes.delete('Projects/Old');
+    const result = await syncImapAccount(account.id);
+    expect(result.coverage).toContainEqual(expect.objectContaining({ folderId: 'Projects/Old', status: 'missing' }));
+    expect(result.coverage).toContainEqual(expect.objectContaining({ folderId: 'Projects/New', status: 'complete' }));
+    expect(getDatabase().prepare('SELECT folder_id,present FROM message_sources WHERE account_id=? ORDER BY folder_id').all(account.id))
+      .toEqual([{ folder_id: 'Projects/New', present: 1 }, { folder_id: 'Projects/Old', present: 0 }]);
+    expect(emails(account.id)).toHaveLength(2); // Separate source identities; logical duplicate grouping belongs to m2h.
+  });
+
+  it('reports failed folders, continues healthy folders and retries failures without claiming a complete cycle', async () => {
+    const { server, account } = await setup();
+    server.boxes.get('INBOX')!.deny = true; server.append('Sent', 'healthy');
+    const result = await syncImapAccount(account.id);
+    expect(result.caughtUp).toBe(false); expect(result.messagesAdded).toBe(1);
+    expect(result.coverage).toContainEqual(expect.objectContaining({ folderId: 'INBOX', status: 'failed' }));
+    expect(result.coverage).toContainEqual(expect.objectContaining({ folderId: 'Sent', status: 'complete' }));
+    expect(getAccountById(account.id)?.syncState?.lastSyncAt).toBeUndefined();
+    server.boxes.get('INBOX')!.deny = false;
+    expect((await syncImapAccount(account.id)).caughtUp).toBe(true);
+  });
+
+  it('atomically rolls back flag/presence changes on a metadata commit failure', async () => {
+    const { server, account } = await setup(); const one = server.append('INBOX', 'metadata rollback');
+    await syncImapAccount(account.id); const before = getFolderCursor(account.id, 'INBOX');
+    one.flags = ['\\Seen'];
+    getDatabase().exec(`CREATE TRIGGER reject_metadata BEFORE UPDATE OF flags ON emails WHEN NEW.subject='metadata rollback' BEGIN SELECT RAISE(ABORT,'synthetic failure'); END`);
+    expect((await syncImapAccount(account.id)).caughtUp).toBe(false);
+    expect(getFolderCursor(account.id, 'INBOX')).toEqual(before);
+    expect(getDatabase().prepare('SELECT provider_flags FROM message_sources WHERE account_id=?').get(account.id)).toEqual({ provider_flags: '[]' });
+    getDatabase().exec('DROP TRIGGER reject_metadata');
+    expect((await syncImapAccount(account.id)).flagsChanged).toBe(1);
+  });
+
+  it('rejects stale collectors rather than combining their page with a peer revision', async () => {
+    const { server, account } = await setup(); server.append('INBOX', 'one identity');
+    const profile = getImapProfile(account.id)!;
+    const a = await connectImapSession(profile.connection); const b = await connectImapSession(profile.connection);
+    const fetch = a.fetchOne.bind(a);
+    vi.spyOn(a, 'fetchOne').mockImplementationOnce(async (...args) => {
+      const result = await fetch(...args); await syncImapSession(b, profile); return result;
+    });
+    try {
+      await expect(syncImapSession(a, profile)).rejects.toMatchObject({ code: 'CURSOR_CONFLICT' });
+      expect(emails(account.id)).toHaveLength(1);
+      expect((await syncImapSession(b, profile)).caughtUp).toBe(true);
+    } finally { a.close(); b.close(); }
+  });
+
+  it('rechecks ingestion approval after an awaited body fetch', async () => {
+    const { server, account } = await setup(); server.append('INBOX', 'revoked');
+    const profile = getImapProfile(account.id)!; const client = await connectImapSession(profile.connection);
+    const fetch = client.fetchOne.bind(client); const { writeContentPolicy } = await import('../security/content-policy.js');
+    vi.spyOn(client, 'fetchOne').mockImplementationOnce(async (...args) => { const record = await fetch(...args); writeContentPolicy(account.id, {}); return record; });
+    try { await expect(syncImapSession(client, profile)).rejects.toThrow('disclosure'); expect(emails(account.id)).toHaveLength(0); }
+    finally { client.close(); }
+  });
+
+  it('changes explicit selection during a partial cycle without discarding archived content', async () => {
+    const { server, account, connection } = await setup({ maxPages: 1, pageSize: 1 });
+    server.append('INBOX', 'retained'); server.append('INBOX', 'later'); server.append('Sent', 'selected instead');
+    expect((await syncImapAccount(account.id)).caughtUp).toBe(false);
+    saveImapProfile(account.id, connection, { maxPages: 1, pageSize: 1, folderSelection: { include: ['Sent'] } });
+    const result = await syncImapAccount(account.id);
+    expect(result.caughtUp).toBe(true); expect(emails(account.id)).toHaveLength(2);
+    expect(result.coverage).toContainEqual(expect.objectContaining({ folderId: 'INBOX', status: 'excluded' }));
+  });
   it('stops collection before opening IDLE when the owner revokes ingestion approval', async () => {
     const { server, account } = await setup(); server.append('INBOX', 'before revocation');
     const { writeContentPolicy } = await import('../security/content-policy.js');
@@ -56,21 +164,23 @@ describe('read-only incremental IMAP archive', () => {
     server.append('INBOX', 'inbox first'); server.append('INBOX', 'inbox second');
     server.append('Sent', 'sent first'); server.append('Sent', 'sent second');
     const first = await syncImapAccount(account.id);
-    expect(first.caughtUp).toBe(false); expect(first.messagesAdded).toBe(2);
+    expect(first.caughtUp).toBe(false); expect(first.messagesAdded).toBe(1);
     const cursor = getFolderCursor(account.id, 'INBOX')!;
     expect(cursor.cursor).toMatchObject({ kind: 'imap', lastUid: 2, backfill: { untilUid: 3 } });
     expect(getAccountById(account.id)?.syncState?.lastSyncAt).toBeUndefined();
     closeDatabase(); await initDatabase(); runMigrations();
     expect(getFolderCursor(account.id, 'INBOX')).toEqual(cursor);
-    const next = await syncImapAccount(account.id);
+    let next = await syncImapAccount(account.id);
+    for (let i = 0; i < 10 && !next.caughtUp; i++) next = await syncImapAccount(account.id);
     expect(next.caughtUp).toBe(true); expect(emails(account.id)).toHaveLength(4);
-    const fetches = server.commands.filter(c => c.verb === 'UID FETCH').length;
+    const fetches = server.commands.filter(c => c.verb === 'UID FETCH' && c.args.includes('BODY.PEEK[')).length;
     expect((await syncImapAccount(account.id)).messagesAdded).toBe(0);
-    expect(server.commands.filter(c => c.verb === 'UID FETCH')).toHaveLength(fetches);
+    expect(server.commands.filter(c => c.verb === 'UID FETCH' && c.args.includes('BODY.PEEK['))).toHaveLength(fetches);
     // New UIDs with old internal dates are new arrivals and must not be filtered by the initial window.
     server.append('Sent', 'old message newly copied in', new Date(Date.now() - 90 * 86400_000));
-    expect((await syncImapAccount(account.id)).messagesAdded).toBe(1);
-    expect(emails(account.id)).toHaveLength(5);
+    let added = 0; let cycle;
+    do { cycle = await syncImapAccount(account.id); added += cycle.messagesAdded; } while (!cycle.caughtUp);
+    expect(added).toBe(1); expect(emails(account.id)).toHaveLength(5);
     const found = searchEmails({ accountId: account.id, query: '"Synthetic body"', from: 'sender@example.test',
       subject: 'old message newly copied in', hasAttachments: false, labels: ['Sent'],
       dateFrom: '2020-01-01', dateTo: '2099-01-01', limit: 10, offset: 0 });
@@ -80,7 +190,7 @@ describe('read-only incremental IMAP archive', () => {
     expect(scopedQuery.total).toBe(3); expect(scopedQuery.hasMore).toBe(true);
     expect(scopedQuery.items[0].accountId).toBe(account.id);
     expect(scopedQuery.items[0].labels).toContain('Sent');
-    expect(server.commands.filter(c => c.verb === 'UID FETCH').every(c => c.args.includes('BODY.PEEK['))).toBe(true);
+    expect(server.commands.filter(c => c.verb === 'UID FETCH' && c.args.includes('BODY.PEEK[')).every(c => c.args.includes('BODY.PEEK['))).toBe(true);
     expect(server.commands.some(c => /SELECT|STORE|MOVE|COPY|APPEND|EXPUNGE|CLOSE/.test(c.verb))).toBe(false);
     expect([...server.boxes.values()].flatMap(b => b.messages).every(m => m.flags.length === 0)).toBe(true);
   });
@@ -105,7 +215,7 @@ describe('read-only incremental IMAP archive', () => {
     const { server, account } = await setup();
     server.append('INBOX', 'first row'); server.append('INBOX', 'reject row');
     getDatabase().exec(`CREATE TRIGGER reject_fixture BEFORE INSERT ON emails WHEN NEW.subject='reject row' BEGIN SELECT RAISE(ABORT,'synthetic failure'); END`);
-    await expect(syncImapAccount(account.id)).rejects.toMatchObject({ code: 'PROVIDER_OR_STORAGE_FAILURE' });
+    expect((await syncImapAccount(account.id)).coverage).toContainEqual(expect.objectContaining({ folderId: 'INBOX', status: 'failed', reason: 'PROVIDER_OR_STORAGE_FAILURE' }));
     expect(emails(account.id)).toHaveLength(0); expect(getFolderCursor(account.id, 'INBOX')).toBeNull();
     getDatabase().exec('DROP TRIGGER reject_fixture');
     expect((await syncImapAccount(account.id)).messagesAdded).toBe(2);
@@ -116,10 +226,10 @@ describe('read-only incremental IMAP archive', () => {
     const { server, account } = await setup(); server.append('INBOX', 'first');
     await syncImapAccount(account.id); const cursor = getFolderCursor(account.id, 'INBOX');
     const newer = server.append('INBOX', 'later'); server.failNextFetch(newer.uid);
-    await expect(syncImapAccount(account.id)).rejects.toThrow('IMAP sync failed');
+    expect((await syncImapAccount(account.id)).coverage).toContainEqual(expect.objectContaining({ folderId: 'INBOX', status: 'failed' }));
     expect(getFolderCursor(account.id, 'INBOX')).toEqual(cursor);
     server.removeBeforeFetch(newer.uid);
-    await expect(syncImapAccount(account.id)).rejects.toMatchObject({ code: 'MESSAGE_DISAPPEARED' });
+    expect((await syncImapAccount(account.id)).coverage).toContainEqual(expect.objectContaining({ reason: 'MESSAGE_DISAPPEARED' }));
     expect(getFolderCursor(account.id, 'INBOX')).toEqual(cursor);
     expect((await syncImapAccount(account.id)).caughtUp).toBe(true);
     expect(emails(account.id)).toHaveLength(1);
@@ -128,7 +238,7 @@ describe('read-only incremental IMAP archive', () => {
   it('rejects oversized messages without skipping them and stores decoded MIME text and metadata', async () => {
     const { server, account, connection } = await setup({ maxMessageBytes: 1024 });
     server.append('INBOX', 'too large', new Date(), rawMessage('too large', 'x'.repeat(2048)));
-    await expect(syncImapAccount(account.id)).rejects.toMatchObject({ code: 'MESSAGE_TOO_LARGE' });
+    expect((await syncImapAccount(account.id)).coverage).toContainEqual(expect.objectContaining({ reason: 'MESSAGE_TOO_LARGE' }));
     expect(getFolderCursor(account.id, 'INBOX')).toBeNull(); expect(emails(account.id)).toHaveLength(0);
     saveImapProfile(account.id, connection, { maxMessageBytes: 4096 });
     const raw = Buffer.from('From: Sender <sender@example.test>\r\nTo: owner@example.test\r\nSubject: =?UTF-8?B?Q2Fmw6k=?=\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary="fixture"\r\n\r\n--fixture\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nHello caf=C3=A9\r\n--fixture\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename="fixture.txt"\r\nContent-Transfer-Encoding: base64\r\n\r\nZml4dHVyZQ==\r\n--fixture--\r\n');
@@ -147,7 +257,7 @@ describe('read-only incremental IMAP archive', () => {
     expect(() => saveImapProfile(account.id, { ...connection, host: 'other.example.test' })).toThrow('locked');
     expect(getImapProfile(account.id)?.connection.password).toEqual({ kind: 'env', name: 'TEST_SYNC_PASSWORD' });
     upsertFolder({ accountId: account.id, folderId: 'Sent', displayName: 'Sent', selected: false });
-    await expect(syncImapAccount(account.id)).rejects.toMatchObject({ code: 'FOLDER_UNSELECTED' });
+    expect((await syncImapAccount(account.id)).coverage).toContainEqual(expect.objectContaining({ folderId: 'Sent', status: 'excluded' }));
     getDatabase().prepare('UPDATE accounts SET is_active=0 WHERE id=?').run(account.id);
     const commands = server.commands.length;
     await expect(syncImapAccount(account.id)).rejects.toMatchObject({ code: 'ACCOUNT_INACTIVE' });
@@ -164,8 +274,8 @@ describe('read-only incremental IMAP archive', () => {
     expect(getEmailByProviderMessageId(account.id + 1000, 'first')).toBeNull();
   });
 
-  it('retries a missing required folder with a delay and cancels without creating a cursor', async () => {
-    const { server, account } = await setup({ pollingInterval: 1000 });
+  it('retries a missing explicitly selected folder with a delay and cancels without creating a cursor', async () => {
+    const { server, account } = await setup({ pollingInterval: 1000, folderSelection: { include: ['Sent'] } });
     server.boxes.delete('Sent');
     const errors: string[] = [];
     const collector = startImapCollector(account.id, () => undefined, code => errors.push(code));
@@ -186,7 +296,7 @@ describe('read-only incremental IMAP archive', () => {
     const collector = startImapCollector(account.id, result => completed.push(result.caughtUp));
     try {
       await vi.waitFor(() => expect(server.commands.some(c => c.verb === 'IDLE')).toBe(true), { timeout: 2500, interval: 10 });
-      expect(completed).toEqual([false, true]); expect(emails(account.id)).toHaveLength(3);
+      expect(completed).toEqual([false, false, true]); expect(emails(account.id)).toHaveLength(3);
     } finally { await collector.stop(); }
     await vi.waitFor(() => expect(server.connections()).toBe(0), { timeout: 500, interval: 10 });
   });

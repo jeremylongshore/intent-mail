@@ -1,20 +1,23 @@
 import { requireIngestionPolicy, DisclosureDeniedError } from '../security/content-policy.js';
+import { AccessDeniedError } from '../security/access.js';
 import type { ImapFlow, FetchMessageObject, ListResponse } from 'imapflow';
 import { simpleParser, type AddressObject } from 'mailparser';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { connectImapSession } from './imap-session.js';
 import { getImapProfile, type ImapProfile } from '../storage/services/imap-profile.js';
 import { getAccountById, updateSyncState } from '../storage/services/account-storage.js';
 import { getDatabase } from '../storage/database.js';
 import { commitFolderPage, getFolderCursor, listFolders, upsertFolder, upsertMessageSource } from '../storage/services/folder-state.js';
-import { upsertEmail } from '../storage/services/email-storage.js';
+import { readImapJob, writeImapJob, commitImapJob, imapCoverage, type ImapJob, type VersionedImapJob, type ImapFolderCoverage } from '../storage/services/imap-state.js';
+import { getEmailByProviderMessageId, upsertEmail, updateEmailFlags } from '../storage/services/email-storage.js';
 import { upsertAttachmentsForEmail } from '../storage/services/attachment-storage.js';
 import { EmailFlag, type EmailAddress, type EmailUpsertInput } from '../types/email.js';
 import type { FolderCursor } from '../types/sync-state.js';
 
 type ImapCursor = Extract<FolderCursor, { kind: 'imap' }>;
 export interface ImapSyncResult {
-  accountId: number; messagesAdded: number; caughtUp: boolean; syncedAt: string;
+  accountId: number; messagesAdded: number; messagesDeleted: number; flagsChanged: number; messagesProcessed: number;
+  caughtUp: boolean; syncedAt: string; coverage: ImapFolderCoverage[];
   folders: Array<{ folderId: string; lastUid: number; uidValidity: string; caughtUp: boolean }>;
 }
 export class ImapSyncError extends Error {
@@ -26,16 +29,6 @@ function active(accountId: number, signal?: AbortSignal): void {
   if (signal?.aborted) fail('CANCELLED');
   if (!getAccountById(accountId)?.isActive) fail('ACCOUNT_INACTIVE');
 }
-
-function foldersToSync(list: ListResponse[], profile: ImapProfile): string[] {
-  const selectable = list.filter(f => !f.flags.has('\\Noselect'));
-  const inbox = selectable.find(f => f.path.toUpperCase() === 'INBOX');
-  const sent = profile.options.sentFolder ? selectable.find(f => f.path === profile.options.sentFolder)
-    : selectable.find(f => f.specialUse === '\\Sent') ?? selectable.find(f => f.path === 'Sent');
-  if (!inbox || !sent || inbox.path === sent.path) fail('REQUIRED_FOLDER_MISSING');
-  return [inbox.path, sent.path];
-}
-
 const flagMap: Record<string, EmailFlag> = {
   '\\Seen': EmailFlag.SEEN, '\\Flagged': EmailFlag.FLAGGED, '\\Answered': EmailFlag.ANSWERED,
   '\\Draft': EmailFlag.DRAFT, '\\Deleted': EmailFlag.DELETED,
@@ -67,87 +60,196 @@ async function parseMessage(message: FetchMessageObject, accountId: number, fold
     // Stable within this exact MIME message; retrieval/storage of bytes is owned by c0q.
     providerAttachmentId: `${providerMessageId}:attachment:${index + 1}`,
   }));
-  return { uid: message.uid, email, attachments };
+  return { uid: message.uid, email, attachments, providerFlags: [...(message.flags ?? [])].sort() };
 }
 
-/** Fetch outside transactions; atomically commit parsed rows, source membership and cursor. */
-export async function syncImapSession(
-  client: ImapFlow, profile: ImapProfile,
-  { maxMessages = 1000, signal }: { maxMessages?: number; signal?: AbortSignal } = {},
-): Promise<ImapSyncResult> {
+/** LIST is a complete hierarchy response; commit its inventory only after successful completion. */
+async function discover(client: ImapFlow, profile: ImapProfile, previous: VersionedImapJob | null, signal?: AbortSignal): Promise<void> {
+  const listed = await client.list(); active(profile.accountId, signal);
+  if (listed.length > 10000) fail('FOLDER_LIMIT');
+  const old = new Map(listFolders(profile.accountId).map(f => [f.folderId, f]));
+  const scope = profile.options.folderSelection;
+  const cycle = randomUUID(); const seen = new Set<string>();
+  const folders = listed.map((folder: ListResponse) => {
+    const id = folder.path.toUpperCase() === 'INBOX' ? 'INBOX' : folder.path;
+    if (!id || seen.has(id)) fail('INVALID_FOLDER_LIST'); seen.add(id);
+    const selectable = !folder.flags.has('\\Noselect') && !folder.flags.has('\\NonExistent');
+    const selected = selectable && (scope ? (!scope.include || scope.include.includes(id)) && !scope.exclude.includes(id) : old.get(id)?.selected ?? true);
+    const role = folder.specialUse?.replace(/^\\/, '').toLowerCase() ?? (id === 'INBOX' ? 'inbox' : profile.options.sentFolder === id ? 'sent' : 'mail');
+    return { accountId: profile.accountId, folderId: id, displayName: folder.name ?? id, selected, role,
+      reason: !selectable ? 'NOT_SELECTABLE' : !selected ? 'NOT_SELECTED' : undefined };
+  });
+  const absent = [...new Set(scope?.include ?? [])].filter(id => !seen.has(id));
+  const queue = folders.filter(f => f.selected).map(f => f.folderId).sort();
+  const state: ImapJob = { cycle, folders: queue, index: 0, failed: absent.length,
+    selection: JSON.stringify(scope ?? null), phase: queue.length ? 'sync' : 'ready' };
+  const db = getDatabase();
+  commitImapJob(profile.accountId, previous?.revision ?? 0, state, () => {
+    for (const folder of folders) {
+      upsertFolder(folder);
+      db.prepare(`INSERT INTO imap_folder_inventory(account_id,folder_id,generation,status,reason) VALUES(?,?,?,?,?)
+        ON CONFLICT(account_id,folder_id) DO UPDATE SET generation=excluded.generation,status=excluded.status,reason=excluded.reason`)
+        .run(profile.accountId, folder.folderId, cycle, folder.selected ? 'pending' : 'excluded', folder.reason ?? null);
+    }
+    for (const id of absent) {
+      upsertFolder({ accountId: profile.accountId, folderId: id, displayName: id, selected: true });
+      db.prepare(`INSERT INTO imap_folder_inventory(account_id,folder_id,generation,status,reason) VALUES(?,?,?,'failed','FOLDER_NOT_LISTED')
+        ON CONFLICT(account_id,folder_id) DO UPDATE SET generation=excluded.generation,status=excluded.status,reason=excluded.reason`)
+        .run(profile.accountId, id, cycle);
+    }
+    db.prepare("UPDATE imap_folder_inventory SET status='missing',reason='NOT_LISTED' WHERE account_id=? AND generation<>?").run(profile.accountId, cycle);
+    db.prepare(`UPDATE message_sources SET present=0 WHERE account_id=? AND folder_id IN
+      (SELECT folder_id FROM imap_folder_inventory WHERE account_id=? AND (status='missing' OR reason='NOT_SELECTABLE'))`).run(profile.accountId, profile.accountId);
+    if (state.phase === 'ready' && state.failed === 0) updateSyncState({ accountId: profile.accountId, syncState: { lastSyncAt: new Date().toISOString() } });
+  });
+}
+function advance(state: ImapJob, done: boolean, failed = false): ImapJob {
+  const next = { ...state, index: state.index + Number(done), failed: state.failed + Number(failed) };
+  if (next.index === next.folders.length) next.phase = 'ready';
+  return next;
+}
+function status(accountId: number, folderId: string, value: ImapFolderCoverage['status'], reason?: string): void {
+  getDatabase().prepare(`UPDATE imap_folder_inventory SET status=?,reason=?,
+    completed_at=CASE WHEN ?='complete' THEN datetime('now') ELSE completed_at END WHERE account_id=? AND folder_id=?`)
+    .run(value, reason ?? null, value, accountId, folderId);
+}
+/** One bounded body or metadata page. No untrusted awaits occur inside SQLite writes. */
+async function folderPage(client: ImapFlow, profile: ImapProfile, job: VersionedImapJob, remaining: number, signal?: AbortSignal) {
+  const accountId = profile.accountId; const folderId = job.state.folders[job.state.index];
+  const db = getDatabase(); const mailbox = client.mailbox;
+  if (!mailbox || !mailbox.readOnly || mailbox.uidValidity === undefined || mailbox.uidNext === undefined) fail('MISSING_UID_STATE');
+  const epoch = mailbox.uidValidity.toString(); const upper = Number(mailbox.uidNext) - 1;
+  if (!/^[1-9]\d{0,9}$/.test(epoch) || Number(epoch) > 0xffffffff || !Number.isSafeInteger(upper) || upper < 0 || upper > 0xffffffff) fail('INVALID_UID_STATE');
+  const stored = getFolderCursor(accountId, folderId);
+  if (stored && stored.cursor.kind !== 'imap') fail('WRONG_CURSOR_KIND');
+  const reset = !stored || (stored.cursor as ImapCursor).uidValidity !== epoch;
+  const since = new Date(Date.now() - profile.options.backfillDays * 86400_000); since.setUTCHours(0, 0, 0, 0);
+  const cursor: ImapCursor = reset ? { kind: 'imap', uidValidity: epoch, lastUid: 0, backfill: { since: since.toISOString(), untilUid: upper } }
+    : structuredClone(stored!.cursor as ImapCursor);
+  if (!reset && cursor.lastUid > upper) fail('UID_STATE_REGRESSED');
+  if (!cursor.scan || cursor.scan.cycle !== job.state.cycle) {
+    const known = db.prepare('SELECT COALESCE(MAX(email_id),0) id FROM message_sources WHERE account_id=? AND folder_id=? AND epoch=?')
+      .get(accountId, folderId, epoch) as { id: number };
+    cursor.scan = { cycle: job.state.cycle, untilUid: upper, phase: 'new', afterId: 0, untilId: known.id };
+  }
+  const limit = Math.min(profile.options.pageSize, remaining);
+  const parsed: Awaited<ReturnType<typeof parseMessage>>[] = [];
+  const metadata: Array<{ uid: number; emailId: number; present: boolean; flags?: string[] }> = [];
+  const scan = cursor.scan;
+  // Empty/newly caught-up mailboxes need no artificial body page before metadata reconciliation.
+  if (!cursor.backfill && cursor.lastUid >= scan.untilUid) scan.phase = 'reconcile';
+  let done = false;
+  if (scan.phase === 'new') {
+    const target = cursor.backfill?.untilUid ?? scan.untilUid;
+    const end = Math.min(target, cursor.lastUid + profile.options.uidWindow);
+    const matches = end > cursor.lastUid ? await client.search({ uid: `${cursor.lastUid + 1}:${end}`,
+      ...(cursor.backfill ? { since: new Date(cursor.backfill.since) } : {}) }, { uid: true }) : [];
+    if (!Array.isArray(matches)) fail('SEARCH_FAILED');
+    if (matches.some(uid => !Number.isInteger(uid) || uid <= cursor.lastUid || uid > end)) fail('INVALID_SEARCH_UID');
+    const ids = [...new Set(matches)].sort((a, b) => a - b).slice(0, limit);
+    let pageBytes = 0;
+    for (const uid of ids) {
+      active(accountId, signal);
+      const message = await client.fetchOne(String(uid), { uid: true, flags: true, internalDate: true, size: true,
+        source: { start: 0, maxLength: profile.options.maxMessageBytes + 1 } }, { uid: true });
+      if (!message || message.uid !== uid) fail('MESSAGE_DISAPPEARED');
+      if (parsed.length && pageBytes + (message.source?.length ?? 0) > profile.options.maxMessageBytes) break;
+      parsed.push(await parseMessage(message, accountId, folderId, epoch, profile.options.maxMessageBytes));
+      pageBytes += message.source!.length;
+    }
+    cursor.lastUid = parsed.length < matches.length ? parsed.at(-1)!.uid : end;
+    if (cursor.backfill && cursor.lastUid >= cursor.backfill.untilUid) delete cursor.backfill;
+    if (!cursor.backfill && cursor.lastUid >= scan.untilUid) { scan.phase = 'reconcile'; done = scan.untilId === 0; }
+  } else {
+    const rows = db.prepare(`SELECT email_id,remote_id FROM message_sources
+      WHERE account_id=? AND folder_id=? AND epoch=? AND email_id>? AND email_id<=? ORDER BY email_id LIMIT ?`)
+      .all(accountId, folderId, epoch, scan.afterId, scan.untilId, limit) as Array<{ email_id: number; remote_id: string }>;
+    const ids = rows.map(r => Number(r.remote_id));
+    const fetched = ids.length ? await client.fetchAll(ids, { uid: true, flags: true }, { uid: true }) : [];
+    const flags = new Map<number, string[]>();
+    for (const item of fetched) {
+      if (!ids.includes(item.uid) || flags.has(item.uid) || !(item.flags instanceof Set)) fail('INVALID_METADATA');
+      flags.set(item.uid, [...item.flags].sort());
+    }
+    for (const row of rows) metadata.push({ uid: Number(row.remote_id), emailId: row.email_id, present: flags.has(Number(row.remote_id)), flags: flags.get(Number(row.remote_id)) });
+    scan.afterId = rows.at(-1)?.email_id ?? scan.untilId;
+    done = rows.length < limit || scan.afterId === scan.untilId;
+  }
+  active(accountId, signal);
+  if (!client.mailbox || client.mailbox.uidValidity.toString() !== epoch) fail('UIDVALIDITY_CHANGED');
+  const next = advance(job.state, done);
+  const counts = { messagesAdded: 0, messagesDeleted: 0, flagsChanged: 0, messagesProcessed: parsed.length + metadata.length };
+  commitFolderPage(accountId, folderId, stored?.revision ?? 0, cursor, () => {
+    active(accountId, signal); writeImapJob(accountId, job.revision, next);
+    if (reset) db.prepare('UPDATE message_sources SET present=0 WHERE account_id=? AND folder_id=? AND epoch<>?').run(accountId, folderId, epoch);
+    for (const record of parsed) {
+      const old = getEmailByProviderMessageId(accountId, record.email.providerMessageId);
+      const email = upsertEmail(record.email);
+      if (!old) { counts.messagesAdded++; upsertAttachmentsForEmail(email.id, record.attachments); }
+      upsertMessageSource({ accountId, folderId, epoch, remoteId: String(record.uid), emailId: email.id, present: true, providerFlags: record.providerFlags });
+    }
+    for (const record of metadata) {
+      const old = db.prepare('SELECT present,provider_flags FROM message_sources WHERE account_id=? AND folder_id=? AND epoch=? AND remote_id=?')
+        .get(accountId, folderId, epoch, String(record.uid)) as { present: number; provider_flags: string | null };
+      if (!record.present && old.present) counts.messagesDeleted++;
+      if (record.flags) {
+        if (old.provider_flags !== JSON.stringify(record.flags)) counts.flagsChanged++;
+        updateEmailFlags(record.emailId, record.flags.flatMap(f => flagMap[f] ? [flagMap[f]] : []));
+      }
+      upsertMessageSource({ accountId, folderId, epoch, remoteId: String(record.uid), emailId: record.emailId,
+        present: record.present, providerFlags: record.flags });
+    }
+    status(accountId, folderId, done ? 'complete' : 'partial');
+    if (next.phase === 'ready' && next.failed === 0) updateSyncState({ accountId, syncState: { lastSyncAt: new Date().toISOString() } });
+  });
+  return counts;
+}
+
+/** Shared durable cycle for CLI, MCP and the collector; metadata reconciliation needs no CONDSTORE. */
+export async function syncImapSession(client: ImapFlow, profile: ImapProfile,
+  { maxMessages = 1000, signal }: { maxMessages?: number; signal?: AbortSignal } = {}): Promise<ImapSyncResult> {
   if (!Number.isSafeInteger(maxMessages) || maxMessages < 1 || maxMessages > 100000) fail('INVALID_LIMIT');
   active(profile.accountId, signal);
-  const selected = foldersToSync(await client.list(), profile);
-  const configured = listFolders(profile.accountId);
-  const result: ImapSyncResult = { accountId: profile.accountId, messagesAdded: 0, caughtUp: true, syncedAt: '', folders: [] };
-  for (const [index, folderId] of selected.entries()) {
-    active(profile.accountId, signal);
-    const existing = configured.find(f => f.folderId === folderId);
-    if (existing && !existing.selected) fail('FOLDER_UNSELECTED');
-    upsertFolder({ accountId: profile.accountId, folderId, displayName: folderId, role: index ? 'sent' : 'inbox', selected: true });
-    const lock = await client.getMailboxLock(folderId, { readOnly: true });
-    try {
-      const mailbox = client.mailbox;
-      if (!mailbox || mailbox.uidValidity === undefined || mailbox.uidNext === undefined) fail('MISSING_UID_STATE');
-      const epoch = mailbox.uidValidity.toString();
-      const upper = Number(mailbox.uidNext) - 1;
-      if (!/^[1-9]\d{0,9}$/.test(epoch) || Number(epoch) > 0xffffffff || !Number.isSafeInteger(upper) || upper < 0 || upper > 0xffffffff) fail('INVALID_UID_STATE');
-      let stored = getFolderCursor(profile.accountId, folderId);
-      if (stored && stored.cursor.kind !== 'imap') fail('WRONG_CURSOR_KIND');
-      let reset = !stored || (stored.cursor as ImapCursor).uidValidity !== epoch;
-      const since = new Date(Date.now() - profile.options.backfillDays * 86400_000);
-      since.setUTCHours(0, 0, 0, 0);
-      let cursor: ImapCursor = reset ? { kind: 'imap', uidValidity: epoch, lastUid: 0, backfill: { since: since.toISOString(), untilUid: upper } }
-        : stored!.cursor as ImapCursor;
-      if (!reset && cursor.lastUid > upper) fail('UID_STATE_REGRESSED');
-      // Empty mailboxes still get a generation marker. Each loop consumes one bounded UID window/page.
-      for (let page = 0; page < profile.options.maxPages && result.messagesAdded < maxMessages; page++) {
-        active(profile.accountId, signal);
-        const target = cursor.backfill?.untilUid ?? upper;
-        const end = Math.min(target, cursor.lastUid + profile.options.uidWindow);
-        const matches = end > cursor.lastUid ? await client.search({ uid: `${cursor.lastUid + 1}:${end}`,
-          ...(cursor.backfill ? { since: new Date(cursor.backfill.since) } : {}) }, { uid: true }) : [];
-        if (!Array.isArray(matches)) fail('SEARCH_FAILED');
-        if (matches.some(uid => !Number.isInteger(uid) || uid <= cursor.lastUid || uid > end)) fail('INVALID_SEARCH_UID');
-        const ids = [...new Set(matches)].sort((a, b) => a - b).slice(0, Math.min(profile.options.pageSize, maxMessages - result.messagesAdded));
-        const parsed: Awaited<ReturnType<typeof parseMessage>>[] = [];
-        let pageBytes = 0;
-        // One bounded literal at a time. Parsing drops attachment buffers before the next fetch.
-        for (const uid of ids) {
-          active(profile.accountId, signal);
-          const message = await client.fetchOne(String(uid), { uid: true, flags: true, internalDate: true, size: true,
-            source: { start: 0, maxLength: profile.options.maxMessageBytes + 1 } }, { uid: true });
-          // A message can be expunged between SEARCH and FETCH; retry without advancing over it.
-          if (!message || message.uid !== uid) fail('MESSAGE_DISAPPEARED');
-          if (parsed.length && pageBytes + (message.source?.length ?? 0) > profile.options.maxMessageBytes) break;
-          parsed.push(await parseMessage(message, profile.accountId, folderId, epoch, profile.options.maxMessageBytes));
-          pageBytes += message.source!.length;
-        }
-        const lastUid = parsed.length < matches.length ? parsed[parsed.length - 1].uid : end;
-        const next: ImapCursor = { ...cursor, lastUid };
-        if (next.backfill && lastUid >= next.backfill.untilUid) delete next.backfill;
-        active(profile.accountId, signal);
-        if (!client.mailbox || client.mailbox.uidValidity.toString() !== epoch) fail('UIDVALIDITY_CHANGED');
-        commitFolderPage(profile.accountId, folderId, stored?.revision ?? 0, next, () => {
-          if (reset) getDatabase().prepare('UPDATE message_sources SET present=0 WHERE account_id=? AND folder_id=? AND epoch<>?')
-            .run(profile.accountId, folderId, epoch);
-          for (const record of parsed) {
-            const email = upsertEmail(record.email);
-            upsertAttachmentsForEmail(email.id, record.attachments);
-            upsertMessageSource({ accountId: profile.accountId, folderId, epoch, remoteId: String(record.uid), emailId: email.id, present: true });
-          }
-        });
-        reset = false; cursor = next; stored = getFolderCursor(profile.accountId, folderId);
-        result.messagesAdded += parsed.length;
-        if (cursor.lastUid >= upper && !cursor.backfill) break;
-      }
-      const caughtUp = !reset && !cursor.backfill && cursor.lastUid >= upper;
-      result.folders.push({ folderId, lastUid: cursor.lastUid, uidValidity: epoch, caughtUp });
-      result.caughtUp &&= caughtUp;
-    } finally { lock.release(); }
+  let job = readImapJob(profile.accountId);
+  if (!job || job.state.phase === 'ready' || job.state.selection !== JSON.stringify(profile.options.folderSelection ?? null)) {
+    await discover(client, profile, job, signal);
   }
+  const result: ImapSyncResult = { accountId: profile.accountId, messagesAdded: 0, messagesDeleted: 0, flagsChanged: 0,
+    messagesProcessed: 0, caughtUp: false, syncedAt: '', folders: [], coverage: [] };
+  for (let page = 0; page < profile.options.maxPages && result.messagesProcessed < maxMessages; page++) {
+    job = readImapJob(profile.accountId)!;
+    if (job.state.phase === 'ready') break;
+    active(profile.accountId, signal);
+    const folderId = job.state.folders[job.state.index]; if (!folderId) fail('FOLDER_QUEUE_INVALID');
+    if (!listFolders(profile.accountId).find(f => f.folderId === folderId)?.selected) {
+      const next = advance(job.state, true);
+      commitImapJob(profile.accountId, job.revision, next, () => {
+        status(profile.accountId, folderId, 'excluded', 'NOT_SELECTED');
+        if (next.phase === 'ready' && next.failed === 0) updateSyncState({ accountId: profile.accountId, syncState: { lastSyncAt: new Date().toISOString() } });
+      }); continue;
+    }
+    let lock: Awaited<ReturnType<ImapFlow['getMailboxLock']>> | undefined;
+    try {
+      lock = await client.getMailboxLock(folderId, { readOnly: true });
+      const counts = await folderPage(client, profile, job, maxMessages - result.messagesProcessed, signal);
+      for (const key of ['messagesAdded', 'messagesDeleted', 'flagsChanged', 'messagesProcessed'] as const) result[key] += counts[key];
+    } catch (error) {
+      active(profile.accountId, signal);
+      if (error instanceof AccessDeniedError || error instanceof DisclosureDeniedError ||
+          (error instanceof Error && 'code' in error && error.code === 'CURSOR_CONFLICT')) throw error;
+      const code = error instanceof ImapSyncError ? error.code : 'PROVIDER_OR_STORAGE_FAILURE';
+      commitImapJob(profile.accountId, job.revision, advance(job.state, true, true), () => status(profile.accountId, folderId, 'failed', code));
+      if (!client.usable) break;
+    } finally { lock?.release(); }
+  }
+  const final = readImapJob(profile.accountId)!;
+  result.caughtUp = final.state.phase === 'ready' && final.state.failed === 0;
+  result.coverage = imapCoverage(profile.accountId);
+  result.folders = result.coverage.filter(f => f.selected).flatMap(f => {
+    const cursor = getFolderCursor(profile.accountId, f.folderId)?.cursor;
+    return cursor?.kind === 'imap' ? [{ folderId: f.folderId, lastUid: cursor.lastUid, uidValidity: cursor.uidValidity, caughtUp: f.status === 'complete' }] : [];
+  });
   result.syncedAt = new Date().toISOString();
-  if (result.caughtUp) updateSyncState({ accountId: profile.accountId, syncState: { lastSyncAt: result.syncedAt } });
   return result;
 }
 
@@ -165,7 +267,7 @@ export async function syncImapAccount(accountId: number, options: { maxMessages?
     options.signal?.addEventListener('abort', abort, { once: true });
     return await syncImapSession(client, profile, options);
   } catch (error) {
-    if (error instanceof ImapSyncError || error instanceof DisclosureDeniedError) throw error;
+    if (error instanceof ImapSyncError || error instanceof DisclosureDeniedError || error instanceof AccessDeniedError) throw error;
     return fail('PROVIDER_OR_STORAGE_FAILURE');
   } finally {
     options.signal?.removeEventListener('abort', abort);
