@@ -9,6 +9,7 @@ import { GmailOAuth } from './oauth.js';
 import { guardProviderRequest } from '../../security/provider-policy.js';
 import { currentSyncSignal } from '../../sync/account-lease.js';
 import { boundedGmailRequest } from './retry.js';
+import { MAX_ARCHIVE_BYTES } from '../../storage/blob-store.js';
 import {
   GmailMessage,
   GmailMessageFormat,
@@ -73,7 +74,7 @@ export class GmailClient {
       userId: this.userId,
       id: messageId,
       format,
-    });
+    }, { maxContentLength: Math.ceil(MAX_ARCHIVE_BYTES * 4 / 3) + 1024 * 1024 });
 
     return response.data as GmailMessage;
   }
@@ -261,7 +262,7 @@ export class GmailClient {
       userId: this.userId,
       messageId,
       id: attachmentId,
-    });
+    }, { maxContentLength: Math.ceil(MAX_ARCHIVE_BYTES * 4 / 3) + 1024 * 1024 });
 
     return {
       data: response.data.data || '',

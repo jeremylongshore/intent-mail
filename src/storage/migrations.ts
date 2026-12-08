@@ -373,6 +373,34 @@ migrations.push({ version: 19, name: 'durable_sync_failure_policy', checksum: ''
   UPDATE sync_schedule SET provider_retry_after_at=next_attempt_at;
 ` });
 
+migrations.push({ version: 20, name: 'preserved_source_artifacts', checksum: '', up: `
+  CREATE TABLE archive_sources (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    folder_id TEXT NOT NULL, epoch TEXT NOT NULL, remote_id TEXT NOT NULL,
+    sha256 TEXT NOT NULL CHECK(length(sha256)=64 AND sha256 NOT GLOB '*[^0-9a-f]*'),
+    size_bytes INTEGER NOT NULL CHECK(size_bytes>=0 AND size_bytes<=67108864),
+    provenance TEXT NOT NULL CHECK(provenance IN ('provider-original','reconstructed')),
+    parse_status TEXT NOT NULL DEFAULT 'pending' CHECK(parse_status IN ('pending','parsed','failed')),
+    diagnostic TEXT CHECK(diagnostic IN ('MIME_PARSE_FAILED','INVALID_MESSAGE_METADATA','ATTACHMENT_CAPTURE_FAILED')),
+    email_id INTEGER,
+    captured_at INTEGER NOT NULL,
+    UNIQUE(account_id,folder_id,epoch,remote_id,sha256),
+    FOREIGN KEY(account_id,email_id) REFERENCES emails(account_id,id) ON DELETE CASCADE
+  );
+  CREATE INDEX archive_sources_email ON archive_sources(account_id,email_id);
+  CREATE TABLE archive_parts (
+    source_id INTEGER NOT NULL REFERENCES archive_sources(id) ON DELETE CASCADE,
+    part_id TEXT NOT NULL,
+    sha256 TEXT CHECK(length(sha256)=64 AND sha256 NOT GLOB '*[^0-9a-f]*'),
+    size_bytes INTEGER CHECK(size_bytes>=0 AND size_bytes<=67108864),
+    unavailable_reason TEXT CHECK(unavailable_reason IN ('REFERENCE_ATTACHMENT','PROVIDER_UNAVAILABLE','TOO_LARGE')),
+    CHECK((sha256 IS NOT NULL AND size_bytes IS NOT NULL AND unavailable_reason IS NULL)
+      OR (sha256 IS NULL AND size_bytes IS NULL AND unavailable_reason IS NOT NULL)),
+    PRIMARY KEY(source_id,part_id)
+  );
+` });
+
 // Calculate checksums for all migrations
 migrations.forEach((migration) => {
   migration.checksum = calculateChecksum(migration.up);

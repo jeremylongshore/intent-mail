@@ -1,4 +1,5 @@
 import { getProviderClientForAccount } from '../../connectors/provider-client.js';
+import { readPreservedAttachment } from '../../storage/services/source-archive.js';
 import { safeDiagnostic } from '../../security/diagnostics.js';
 import { secureTool } from '../../security/tool-policy.js';
 /**
@@ -119,9 +120,12 @@ export const mailGetAttachmentTool = secureTool({
       };
 
       // Check if attachment is cached
-      const isCached = await isAttachmentCached(attachment.id);
+      const preserved = readPreservedAttachment(email.id!, input.attachmentId);
+      const isCached = preserved === null && await isAttachmentCached(attachment.id);
 
-      if (isCached) {
+      if (preserved !== null) {
+        attachmentData = { data: preserved.toString('base64'), size: preserved.length, name: attachment.filename, contentType: attachment.mimeType };
+      } else if (isCached) {
         console.error(`Loading attachment ${input.attachmentId} from cache...`);
         const cachedData = await readCachedAttachment(attachment.id);
 

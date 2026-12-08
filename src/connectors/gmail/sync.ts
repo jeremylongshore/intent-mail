@@ -11,6 +11,8 @@ import type { FolderCursor, VersionedCursor } from '../../types/sync-state.js';
 import type { GmailClient } from './client.js';
 import { GmailMessageFormat, type GmailMessage, type GmailSyncResult } from './types.js';
 import { assertSyncLease, runAccountSync, type SyncTurnOptions } from '../../sync/account-lease.js';
+import { captureOriginal, captureArchivePart, commitSourceArchive, markArchiveParseFailure } from '../../storage/services/source-archive.js';
+import { MAX_ARCHIVE_BYTES } from '../../storage/blob-store.js';
 
 export const GMAIL_MAILBOX_FOLDER = 'gmail:mailbox';
 type GmailCursor = Extract<FolderCursor, { kind: 'gmail' }>;
@@ -44,6 +46,23 @@ function bodyPart(part: Part): boolean {
     !part.headers?.some(h => h.name.toLowerCase() === 'content-disposition' && /^attachment(?:;|$)/i.test(h.value));
 }
 
+/** Decode in bounded chunks; Node's permissive base64 decoder must not hide damaged provider bytes. */
+function* decodedBytes(encoded: string, expected?: number): Generator<Buffer> {
+  if (typeof encoded !== 'string') fail('INCOMPLETE_MESSAGE');
+  if (encoded.length > Math.ceil(MAX_ARCHIVE_BYTES / 3) * 4) fail('MESSAGE_TOO_LARGE');
+  const unpadded = encoded.replace(/=+$/, '');
+  if (!/^[A-Za-z0-9_-]*={0,2}$/.test(encoded) || unpadded.length % 4 === 1 ||
+      (encoded.includes('=') && encoded.length % 4 !== 0)) fail('INVALID_MESSAGE_STRUCTURE');
+  let size = 0;
+  for (let offset = 0; offset < unpadded.length; offset += 65536) {
+    const chunk = unpadded.slice(offset, offset + 65536); const bytes = Buffer.from(chunk, 'base64url');
+    if (bytes.toString('base64url') !== chunk) fail('INVALID_MESSAGE_STRUCTURE');
+    size += bytes.length; if (size > MAX_ARCHIVE_BYTES) fail('MESSAGE_TOO_LARGE');
+    yield bytes;
+  }
+  if (expected !== undefined && (!Number.isSafeInteger(expected) || expected < 0 || size !== expected)) fail('TRUNCATED_MESSAGE_BODY');
+}
+
 /** Parse outside the commit transaction. Missing recipient headers are valid (e.g. BCC mail). */
 async function parseMessage(message: GmailMessage, accountId: number) {
   if (!message.id || (message.labelIds !== undefined && !Array.isArray(message.labelIds)) || !message.payload) fail('INCOMPLETE_MESSAGE');
@@ -55,10 +74,10 @@ async function parseMessage(message: GmailMessage, accountId: number) {
   const attachments: Omit<AttachmentInsertInput, 'emailId'>[] = [];
   const text: string[] = []; const html: string[] = [];
   const visit = (part: Part) => {
-    if (part.filename && part.body?.attachmentId) attachments.push({ filename: part.filename,
+    if (part.filename && part.body && (part.body.attachmentId || part.body.data !== undefined)) attachments.push({ filename: part.filename,
       mimeType: part.mimeType || 'application/octet-stream', sizeBytes: part.body.size ?? 0,
       contentId: part.headers?.find(h => h.name.toLowerCase() === 'content-id')?.value,
-      providerAttachmentId: part.body.attachmentId });
+      providerAttachmentId: part.body.attachmentId ?? `gmail:part:${part.partId}` });
     if (bodyPart(part) && part.body?.data) {
       const contentType = part.headers?.find(h => h.name.toLowerCase() === 'content-type')?.value;
       const charset = contentType?.match(/charset\s*=\s*"?([^";\s]+)/i)?.[1] ?? 'utf-8';
@@ -91,7 +110,7 @@ async function parseMessage(message: GmailMessage, accountId: number) {
   return { id: message.id, email, attachments };
 }
 type Parsed = Awaited<ReturnType<typeof parseMessage>>;
-type Fetched = Parsed | { id: string; absent: 'deleted' | 'excluded' };
+type Fetched = (Parsed & { archiveId: number }) | { id: string; absent: 'deleted' | 'excluded' };
 
 /** Durable Gmail backfill, reconciliation and history replay; all provider operations are reads. */
 export class GmailSync {
@@ -127,6 +146,7 @@ export class GmailSync {
           continue;
         }
         const email = upsertEmail(record.email);
+        commitSourceArchive(this.accountId, record.archiveId, email.id);
         if (!old) result.messagesAdded++;
         else if (JSON.stringify([...(old.labels ?? [])].sort()) !== JSON.stringify(record.email.labels)) result.labelsChanged++;
         // Gmail message content is normally immutable. Replay must preserve cached attachment IDs/paths.
@@ -161,7 +181,7 @@ export class GmailSync {
     this.active();
     const until = getDatabase().prepare('SELECT COALESCE(MAX(id),0) AS id FROM emails WHERE account_id=?')
       .get(this.accountId) as { id: number };
-    this.commit(stored, { kind: 'gmail', historyId: validHistory(profile.historyId), phase: 'backfill',
+    this.commit(stored, { kind: 'gmail', archiveVersion: 1, historyId: validHistory(profile.historyId), phase: 'backfill',
       includeSpamTrash, reconcileAfter: 0, reconcileUntil: until.id });
   }
   private async inventory(includeSpamTrash: boolean): Promise<void> {
@@ -192,20 +212,39 @@ export class GmailSync {
         if (!message || message.id !== id) fail('MESSAGE_ID_MISMATCH');
         if (message.labelIds !== undefined && !Array.isArray(message.labelIds)) fail('INCOMPLETE_MESSAGE');
         if (!includeSpamTrash && message.labelIds?.some(label => ['SPAM', 'TRASH'].includes(label))) return { id, absent: 'excluded' };
+        let original: GmailMessage;
+        try { original = await this.client.getMessage(id, GmailMessageFormat.RAW); }
+        catch (error) { if (status(error) === 404) return { id, absent: 'deleted' }; throw error; }
+        this.active();
+        if (original.id !== id) fail('MESSAGE_ID_MISMATCH');
+        if (typeof original.raw !== 'string' || !original.raw.length) fail('INCOMPLETE_MESSAGE');
+        // sizeEstimate is explicitly an estimate, not an exact RFC 5322 byte count.
+        const archiveId = await captureOriginal({ accountId: this.accountId, folderId: GMAIL_MAILBOX_FOLDER, epoch: '', remoteId: id }, decodedBytes(original.raw));
         const hydrate = async (part: Part): Promise<void> => {
           if (!part || (part.parts !== undefined && !Array.isArray(part.parts))) fail('INVALID_MESSAGE_STRUCTURE');
-          if (bodyPart(part) && part.body?.attachmentId && !part.body.data) {
+          if (part.body && (!Number.isSafeInteger(part.body.size) || part.body.size < 0)) fail('INVALID_ATTACHMENT_METADATA');
+          if (part.body?.size > MAX_ARCHIVE_BYTES) fail('MESSAGE_TOO_LARGE');
+          if (part.body?.attachmentId && part.body.data === undefined) {
             this.active();
             const body = await this.client.getAttachment(id, part.body.attachmentId);
             this.active();
-            if (!body || typeof body.data !== 'string' || Buffer.from(body.data, 'base64url').length !== part.body.size || body.size !== part.body.size) fail('TRUNCATED_MESSAGE_BODY');
+            if (!body || typeof body.data !== 'string' || body.size !== part.body.size) fail('TRUNCATED_MESSAGE_BODY');
             part.body.data = body.data;
+          }
+          if (part.body?.data !== undefined) {
+            // Even inline bytes without an attachment endpoint are durable archive parts.
+            await captureArchivePart(this.accountId, archiveId, part.body.attachmentId ?? `gmail:part:${part.partId}`,
+              decodedBytes(part.body.data, part.body.size));
           }
           for (const child of part.parts ?? []) await hydrate(child as Part);
         };
-        if (message.payload) await hydrate(message.payload);
-        try { return await parseMessage(message, this.accountId); }
-        catch (error) { if (error instanceof GmailSyncError) throw error; fail('INVALID_MESSAGE_STRUCTURE'); }
+        try { if (message.payload) await hydrate(message.payload); }
+        catch (error) { this.active(); markArchiveParseFailure(this.accountId, archiveId, 'ATTACHMENT_CAPTURE_FAILED'); throw error; }
+        try { return { ...await parseMessage(message, this.accountId), archiveId }; }
+        catch (error) {
+          this.active(); markArchiveParseFailure(this.accountId, archiveId, error instanceof GmailSyncError ? 'INVALID_MESSAGE_METADATA' : 'MIME_PARSE_FAILED');
+          if (error instanceof GmailSyncError) throw error; fail('INVALID_MESSAGE_STRUCTURE');
+        }
       }, error => error instanceof GmailSyncError ? error.reason : undefined));
     }
     return records;
@@ -233,8 +272,8 @@ export class GmailSync {
     let stored = this.stored();
     const previous = stored?.cursor as GmailCursor | undefined;
     const selected = includeSpamTrash ?? previous?.includeSpamTrash ?? true;
-    const syncType = !previous?.phase || previous.phase === 'backfill' || previous.phase === 'reconcile' || forceInitial || previous.includeSpamTrash !== selected ? 'initial' : 'delta';
-    if (!previous?.phase || forceInitial || previous.includeSpamTrash !== selected) {
+    const syncType = !previous?.phase || !previous.archiveVersion || previous.phase === 'backfill' || previous.phase === 'reconcile' || forceInitial || previous.includeSpamTrash !== selected ? 'initial' : 'delta';
+    if (!previous?.phase || !previous.archiveVersion || forceInitial || previous.includeSpamTrash !== selected) {
       await this.reset(stored, selected); stored = this.stored();
     }
     await this.inventory(selected);
@@ -303,7 +342,7 @@ export class GmailSync {
         const records = await this.fetch(pending.ids.slice(0, limit), selected);
         const remaining = pending.ids.slice(limit);
         const next: GmailCursor = remaining.length ? { ...cursor, phase: 'history', pending: { ...pending, ids: remaining } }
-          : { kind: 'gmail', includeSpamTrash: selected, historyId: pending.nextPageToken ? cursor.historyId : pending.endHistoryId,
+          : { kind: 'gmail', archiveVersion: 1, includeSpamTrash: selected, historyId: pending.nextPageToken ? cursor.historyId : pending.endHistoryId,
             phase: pending.nextPageToken ? 'history' : 'ready', pageToken: pending.nextPageToken };
         result = this.commit(stored, next, records);
       }

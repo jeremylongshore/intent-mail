@@ -16,6 +16,7 @@ const { runMigrations } = await import('../../storage/migrations.js');
 const { createAccount, getAccountById } = await import('../../storage/services/account-storage.js');
 const { getEmailByProviderMessageId } = await import('../../storage/services/email-storage.js');
 const { getAttachmentsByEmailId, updateAttachmentLocalPath } = await import('../../storage/services/attachment-storage.js');
+const { listSourceArchives, readOriginal, readPreservedAttachment } = await import('../../storage/services/source-archive.js');
 const { getFolderCursor, listFolders, listMessageSources } = await import('../../storage/services/folder-state.js');
 const { issueAccessGrant, withAccessToken, withAccount } = await import('../../security/access.js');
 const { approveFixtureAccount } = await import('../../../tests/helpers/account-permissions.js');
@@ -33,7 +34,7 @@ function message(id: string, labels = ['INBOX']): GmailMessage {
       { name: 'Received', value: 'from mx.example.invalid by archive.example.invalid; Mon, 07 Dec 2026 10:00:00 +0000' },
     ], body: { size: 9, data: Buffer.from('synthetic').toString('base64url') } } };
 }
-type Params = { pageToken?: string; maxResults?: number; includeSpamTrash?: boolean; startHistoryId?: string };
+type Params = { pageToken?: string; maxResults?: number; includeSpamTrash?: boolean; startHistoryId?: string; format?: string };
 type History = { historyId: string; history: GmailHistoryRecord[]; nextPageToken?: string };
 function fixture(initial: GmailMessage[] = []) {
   const account = createAccount({ provider: EmailProvider.GMAIL, email: `gmail-${++sequence}@example.invalid`, tokens: credentials });
@@ -68,7 +69,12 @@ function fixture(initial: GmailMessage[] = []) {
     } else {
       const id = path.match(/\/messages\/([^/]+)$/)?.[1];
       if (!id) throw new Error('Unexpected Gmail endpoint: ' + path);
-      await state.onGet?.(id); if (!messages.has(id)) throw absent(); data = structuredClone(messages.get(id));
+      await state.onGet?.(id); if (!messages.has(id)) throw absent();
+      const message = structuredClone(messages.get(id)!);
+      if (params.format === 'raw') {
+        const raw = message.raw ?? Buffer.from(`Subject: Synthetic ${id}\r\n\r\nsynthetic`).toString('base64url');
+        delete message.payload; data = { ...message, raw };
+      } else { delete message.raw; data = message; }
     }
     return { data, status: 200, headers: new Headers(), config: options };
   });
@@ -86,6 +92,58 @@ beforeAll(async () => { vi.stubGlobal('fetch', vi.fn(async () => { throw new Err
 afterAll(() => { closeDatabase(); vi.restoreAllMocks(); vi.unstubAllGlobals(); process.umask(mask); rmSync(root, { recursive: true, force: true }); });
 
 describe('durable read-only Gmail sync through the real SDK client', () => {
+  it('backfills a pre-preservation ready cursor in bounded pages without duplicating normalized mail', async () => {
+    const f = fixture([message('one'), message('two')]); await f.run();
+    getDatabase().prepare('DELETE FROM archive_sources WHERE account_id=?').run(f.account.id);
+    getDatabase().prepare("UPDATE sync_cursors SET cursor_json=json_remove(cursor_json,'$.archiveVersion') WHERE account_id=?").run(f.account.id);
+    closeDatabase(); await initDatabase();
+    expect(await f.run({ maxMessages: 1, maxPages: 1 })).toMatchObject({ caughtUp: false, syncType: 'initial', messagesAdded: 0 });
+    expect(listSourceArchives(f.account.id).items).toHaveLength(1);
+    expect(await f.run()).toMatchObject({ caughtUp: true, messagesAdded: 0 });
+    expect(listSourceArchives(f.account.id).items).toHaveLength(2);
+  });
+  it('preserves exact original and nested attachment bytes across restart and offline retrieval', async () => {
+    const bytes = Buffer.from([0, 255, 128, 13, 10, 42]);
+    const raw = Buffer.from('From: sender@example.invalid\r\nSubject: =?UTF-8?B?Y2Fmw6k=?=\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=outer\r\n\r\n' +
+      '--outer\r\nContent-Type: text/plain; charset=utf-8\r\n\r\ncafé\r\n--outer\r\nContent-Type: application/octet-stream\r\n' +
+      'Content-Disposition: attachment; filename="../../binary.bin"\r\nContent-Transfer-Encoding: base64\r\n\r\n' + bytes.toString('base64') + '\r\n--outer--\r\n');
+    const m = message('original'); m.raw = raw.toString('base64url');
+    m.payload!.parts = [{ partId: '1', mimeType: 'multipart/mixed', headers: [], body: { size: 0 }, parts: [
+      { partId: '1.1', filename: '../../binary.bin', mimeType: 'application/octet-stream', headers: [], body: { size: bytes.length, attachmentId: 'binary' } },
+      { partId: '1.2', filename: 'empty.bin', mimeType: 'application/octet-stream', headers: [], body: { size: 0, data: '' } },
+    ] }];
+    const f = fixture([m]); f.state.bodies.set('original:binary', { data: bytes.toString('base64url'), size: bytes.length });
+    await f.run(); closeDatabase(); await initDatabase();
+    const sources = listSourceArchives(f.account.id).items;
+    expect(sources).toHaveLength(1); expect(sources[0]).toMatchObject({ parseStatus: 'parsed', provenance: 'provider-original', availability: 'available', size: raw.length });
+    expect(readOriginal(f.account.id, sources[0].id)).toEqual(raw);
+    const calls = f.state.calls.length;
+    expect(readPreservedAttachment(f.email(m.id)!.id, 'binary')).toEqual(bytes);
+    expect(readPreservedAttachment(f.email(m.id)!.id, 'gmail:part:1.2')).toEqual(Buffer.alloc(0));
+    expect(f.state.calls).toHaveLength(calls);
+    f.state.history = () => ({ historyId: '200', history: [{ id: '180', messages: [{ id: m.id, threadId: m.threadId }] }] });
+    await f.run(); expect(listSourceArchives(f.account.id).items.map(s => s.id)).toEqual([sources[0].id]);
+    expect(f.state.calls.filter(c => c.path.endsWith('/messages/original')).map(c => c.params.format)).toEqual(['full', 'raw', 'full', 'raw']);
+  });
+  it('retains originals and the old cursor when parsed metadata or attachment capture fails', async () => {
+    const m = message('invalid-date'); m.internalDate = 'invalid'; const f = fixture([m]);
+    await expect(f.run()).rejects.toThrow('INVALID_MESSAGE_DATE');
+    expect(listSourceArchives(f.account.id).items[0]).toMatchObject({ parseStatus: 'failed', diagnostic: 'INVALID_MESSAGE_METADATA', availability: 'available' });
+    expect(f.email(m.id)).toBeNull(); expect(f.cursor().cursor).toMatchObject({ phase: 'backfill' });
+    const large = message('oversized'); large.payload!.parts = [{ partId: '1', filename: 'large.bin', mimeType: 'application/octet-stream', headers: [], body: { size: 64 * 1024 * 1024 + 1, attachmentId: 'large' } }];
+    const g = fixture([large]); await expect(g.run()).rejects.toThrow('MESSAGE_TOO_LARGE');
+    expect(g.state.calls.some(c => c.path.includes('/attachments/'))).toBe(false);
+    expect(listSourceArchives(g.account.id).items[0]).toMatchObject({ parseStatus: 'failed', diagnostic: 'ATTACHMENT_CAPTURE_FAILED', availability: 'available' });
+    expect(g.email(large.id)).toBeNull(); expect(g.cursor().cursor).toMatchObject({ phase: 'backfill' });
+  });
+  it('rejects malformed original base64 instead of archiving silently altered bytes', async () => {
+    for (const raw of ['!!!!', 'YQgarbage=', 'YR', 'A']) {
+      const m = message('bad-encoding'); m.raw = raw; const f = fixture([m]);
+      await expect(f.run()).rejects.toThrow('INVALID_MESSAGE_STRUCTURE');
+      expect(listSourceArchives(f.account.id).items).toEqual([]); expect(f.email(m.id)).toBeNull();
+      expect(listSyncFailures(f.account.id).items[0]).toMatchObject({ reason: 'INVALID_MESSAGE_STRUCTURE' });
+    }
+  });
   it('resumes paginated all-mail backfill after reopening SQLite and replays arrivals from the earlier baseline', async () => {
     const f = fixture([message('inbox'), message('sent', ['SENT']), message('archived', ['Label_project']), message('spam', ['SPAM']), message('trash', ['TRASH'])]);
     const listedSnapshot = ['inbox', 'sent', 'archived', 'spam', 'trash'];
@@ -203,7 +261,8 @@ describe('durable read-only Gmail sync through the real SDK client', () => {
   });
   it('preserves attachment identities and cached paths during history replay', async () => {
     const m = message('attachment'); m.payload!.parts = [{ partId: '1', mimeType: 'multipart/mixed', headers: [], body: { size: 0 }, parts: [{ partId: '1.1', filename: 'fixture.txt', mimeType: 'text/plain', headers: [], body: { size: 9, attachmentId: 'attachment-one' } }] }];
-    const f = fixture([m]); await f.run(); const email = f.email(m.id)!; expect(email.hasAttachments).toBe(true);
+    const f = fixture([m]); f.state.bodies.set('attachment:attachment-one', { data: Buffer.from('synthetic').toString('base64url'), size: 9 });
+    await f.run(); const email = f.email(m.id)!; expect(email.hasAttachments).toBe(true);
     const attachment = getAttachmentsByEmailId(email.id)[0]; updateAttachmentLocalPath(attachment.id, join(root, 'synthetic-cache'));
     f.state.history = () => ({ historyId: '200', history: [{ id: '180', messages: [{ id: m.id, threadId: m.id }] }] }); await f.run();
     expect(getAttachmentsByEmailId(email.id)[0]).toMatchObject({ id: attachment.id, localPath: join(root, 'synthetic-cache') });

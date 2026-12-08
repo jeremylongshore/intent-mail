@@ -11,10 +11,12 @@ import { EmailFlag, type EmailUpsertInput } from '../../types/email.js';
 import type { FolderCursor, VersionedCursor } from '../../types/sync-state.js';
 import { OutlookClient, GraphRequestError, graphDeltaUrl, graphFolderUrl, validateGraphLink, type GraphMessage } from './client.js';
 import { assertSyncLease, runAccountSync, type SyncTurnOptions } from '../../sync/account-lease.js';
+import { captureOriginal, captureArchivePart, commitSourceArchive, markArchiveParseFailure, markArchivePartUnavailable } from '../../storage/services/source-archive.js';
+import { BlobError, MAX_ARCHIVE_BYTES } from '../../storage/blob-store.js';
 
 type GraphCursor = Extract<FolderCursor, { kind: 'graph' }>;
 type Attachment = Omit<AttachmentInsertInput, 'emailId'>;
-interface Fetched { id: string; email?: EmailUpsertInput; attachments?: Attachment[]; deleted?: boolean }
+interface Fetched { id: string; email?: EmailUpsertInput; attachments?: Attachment[]; deleted?: boolean; archiveId?: number }
 export class GraphSyncError extends Error {
   readonly code: string;
   constructor(readonly reason: string) { super(`Graph sync failed (${reason})`); this.code = reason === 'LEGACY_ID_CONFLICT' ? 'GRAPH_LEGACY_ID_CONFLICT' : 'GRAPH_SYNC_INCOMPLETE'; }
@@ -58,7 +60,7 @@ export class OutlookSync {
   constructor(private source: OutlookClient | (() => Promise<OutlookClient>), private accountId: number) {}
   private active(): void { assertSyncLease(this.accountId); requireIngestionPolicy(this.accountId); if (!getAccountById(this.accountId)?.isActive) fail('ACCOUNT_INACTIVE'); }
   private newCycle(state: GraphJob, reset = false): GraphJob {
-    return { ...state, cycle: randomUUID(), phase: 'discover', queue: [{ parentId: null }], seen: [], folders: [], index: 0, reset };
+    return { ...state, archiveVersion: 1, cycle: randomUUID(), phase: 'discover', queue: [{ parentId: null }], seen: [], folders: [], index: 0, reset };
   }
   private async migrate(job: VersionedGraphJob, limit: number): Promise<number> {
     this.active();
@@ -160,17 +162,40 @@ export class OutlookSync {
         this.active();
         if (!message || message.id !== id || !message.parentFolderId) fail('MESSAGE_IDENTITY_MISMATCH');
         if (message.parentFolderId !== folderId) return { id };
+        let archiveId: number;
+        try {
+          archiveId = await this.client.consumeMessageSource(id, (bytes, expectedSize) => captureOriginal(
+            { accountId: this.accountId, folderId, epoch: 'immutable', remoteId: id }, bytes, { expectedSize }));
+        } catch (error) { if (missing(error)) return { id, deleted: true }; throw error; }
         let email: EmailUpsertInput;
         try { email = parseMessage(message, this.accountId); }
-        catch (error) { if (error instanceof GraphSyncError) throw error; fail('INVALID_MESSAGE_STRUCTURE'); }
+        catch (error) {
+          this.active(); markArchiveParseFailure(this.accountId, archiveId, 'INVALID_MESSAGE_METADATA');
+          if (error instanceof GraphSyncError) throw error; fail('INVALID_MESSAGE_STRUCTURE');
+        }
         this.active();
-        const attachments = await this.client.listAttachments(id);
-        if (attachments.some(a => !a || typeof a.id !== 'string' || !a.id || !Number.isSafeInteger(a.size) || a.size < 0)) fail('INVALID_ATTACHMENT_METADATA');
+        let attachments: Awaited<ReturnType<OutlookClient['listAttachments']>>;
+        try {
+          attachments = await this.client.listAttachments(id);
+          if (attachments.some(a => !a || typeof a.id !== 'string' || !a.id || !Number.isSafeInteger(a.size) || a.size < 0)) fail('INVALID_ATTACHMENT_METADATA');
+          for (const attachment of attachments) {
+            this.active();
+            if (attachment['@odata.type'] === '#microsoft.graph.referenceAttachment') {
+              markArchivePartUnavailable(this.accountId, archiveId, attachment.id, 'REFERENCE_ATTACHMENT'); continue;
+            }
+            if (attachment.size > MAX_ARCHIVE_BYTES) fail('MESSAGE_TOO_LARGE');
+            await this.client.consumeAttachmentSource(id, attachment.id,
+              (bytes, expectedSize) => captureArchivePart(this.accountId, archiveId, attachment.id, bytes, { expectedSize }));
+          }
+        } catch (error) {
+          this.active(); markArchiveParseFailure(this.accountId, archiveId, 'ATTACHMENT_CAPTURE_FAILED'); throw error;
+        }
         email.hasAttachments = attachments.length > 0;
         this.active();
-        return { id, email, attachments: attachments.map(a => ({ filename: a.name ?? 'attachment', mimeType: a.contentType ?? 'application/octet-stream',
+        return { id, email, archiveId, attachments: attachments.map(a => ({ filename: a.name ?? 'attachment', mimeType: a.contentType ?? 'application/octet-stream',
           sizeBytes: a.size, contentId: a.contentId, providerAttachmentId: a.id })) };
-      }, error => error instanceof GraphSyncError ? error.reason : undefined));
+      }, error => error instanceof GraphSyncError ? error.reason : error instanceof BlobError ?
+        error.code === 'BLOB_TOO_LARGE' ? 'MESSAGE_TOO_LARGE' : error.code === 'BLOB_TRUNCATED' ? 'TRUNCATED_MESSAGE' : undefined : undefined));
     }
     return records;
   }
@@ -194,6 +219,7 @@ export class OutlookSync {
           continue;
         }
         const email = upsertEmail(record.email);
+        commitSourceArchive(this.accountId, record.archiveId!, email.id);
         if (!old) result.messagesAdded++;
         else if (JSON.stringify([old.labels, old.flags]) !== JSON.stringify([email.labels, email.flags])) result.labelsChanged++;
         const before = getAttachmentsByEmailId(email.id);
@@ -228,10 +254,11 @@ export class OutlookSync {
   private async runPages({ maxMessages = 1000, maxPages = 10, forceInitial = false }: GraphSyncOptions): Promise<GraphSyncResult> {
     if (!Number.isSafeInteger(maxMessages) || maxMessages < 1 || maxMessages > 100000 || !Number.isSafeInteger(maxPages) || maxPages < 1 || maxPages > 100) fail('INVALID_LIMIT');
     this.active(); let job = readGraphJob(this.accountId);
+    if (job && !job.state.archiveVersion) forceInitial = true;
     const syncType = !job || job.state.phase === 'migrate' || forceInitial ? 'initial' : 'delta';
     if (!job) {
       const until = getDatabase().prepare('SELECT COALESCE(MAX(id),0) id FROM emails WHERE account_id=?').get(this.accountId) as { id: number };
-      const state: GraphJob = { phase: until.id ? 'migrate' : 'discover', cycle: randomUUID(), migrationAfter: 0, migrationUntil: until.id,
+      const state: GraphJob = { archiveVersion: 1, phase: until.id ? 'migrate' : 'discover', cycle: randomUUID(), migrationAfter: 0, migrationUntil: until.id,
         queue: [{ parentId: null }], seen: [], folders: [], index: 0, reset: false };
       commitGraphJob(this.accountId, 0, state, () => updateSyncState({ accountId: this.accountId, syncState: {} }));
     } else if (job.state.phase !== 'migrate' && (job.state.phase === 'ready' || forceInitial)) {

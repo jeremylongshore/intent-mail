@@ -67,6 +67,19 @@ policy.command('set <accountId>').requiredOption('--file <path>', 'JSON policy r
 
 const imap = program.command('imap').description('Register and synchronize a private read-only IMAP archive');
 const sync = program.command('sync').description('Inspect and retry failed archive messages');
+const archive = program.command('archive').description('Inspect and read preserved originals from private local storage');
+archive.command('sources <accountId>').option('--after-id <id>', 'Continue after this source ID', '0')
+  .option('--email-id <id>', 'Filter to one normalized email').option('--limit <count>', 'Page size, 1–500', '100')
+  .action(async (accountId: string, options: { afterId: string; emailId?: string; limit: string }) => {
+    const { originals } = await import('./commands/originals.js');
+    await originals(Number(accountId), { afterId: Number(options.afterId), emailId: options.emailId === undefined ? undefined : Number(options.emailId), limit: Number(options.limit) });
+  });
+archive.command('read-source <accountId> <sourceId>').option('--offset <bytes>', 'Start at this byte offset', '0')
+  .option('--limit <bytes>', 'Maximum chunk bytes, 1–1048576', '262144')
+  .action(async (accountId: string, sourceId: string, options: { offset: string; limit: string }) => {
+    const { originals } = await import('./commands/originals.js');
+    await originals(Number(accountId), { offset: Number(options.offset), limit: Number(options.limit) }, Number(sourceId));
+  });
 sync.command('failures <accountId>').option('--after-id <id>', 'Continue after this failure ID', '0')
   .option('--limit <count>', 'Page size, 1–500', '100').option('--include-resolved', 'Include resolved failures')
   .action(async (accountId: string, options: { afterId: string; limit: string; includeResolved?: boolean }) => {

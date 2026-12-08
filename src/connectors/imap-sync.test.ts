@@ -4,6 +4,10 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { imapServer, testTls, rawMessage } from '../../tests/helpers/imap-server.js';
 import { EmailProvider } from '../types/account.js';
+vi.mock('mailparser', async importOriginal => {
+  const actual = await importOriginal<typeof import('mailparser')>();
+  return { ...actual, simpleParser: vi.fn(actual.simpleParser) };
+});
 
 const directory = mkdtempSync(join(tmpdir(), 'intentmail-imap-sync-'));
 const oldMask = process.umask();
@@ -19,6 +23,7 @@ const { saveImapProfile, getImapProfile } = await import('../storage/services/im
 const { syncImapAccount, syncImapSession } = await import('./imap-sync.js');
 const { connectImapSession } = await import('./imap-session.js');
 const { getFolderCursor, upsertFolder } = await import('../storage/services/folder-state.js');
+const { listSourceArchives, readOriginal, readArchivePart } = await import('../storage/services/source-archive.js');
 const { startImapCollector } = await import('../sync/imap-collector.js');
 const { upsertEmail, searchEmails, searchEmailsWithGmailQuery, getEmailByProviderMessageId } = await import('../storage/services/email-storage.js');
 let certificates: ReturnType<typeof testTls>;
@@ -41,6 +46,65 @@ function emails(accountId: number) {
 }
 
 describe('read-only incremental IMAP archive', () => {
+  it('fills pre-preservation rows during bounded reconciliation without moving the UID anchor or duplicating mail', async () => {
+    const { server, account } = await setup(); server.append('INBOX', 'one'); server.append('INBOX', 'two');
+    await syncImapAccount(account.id); const before = getFolderCursor(account.id, 'INBOX')!;
+    getDatabase().prepare('DELETE FROM archive_sources WHERE account_id=?').run(account.id);
+    closeDatabase(); await initDatabase();
+    expect(await syncImapAccount(account.id, { maxMessages: 1 })).toMatchObject({ caughtUp: false, messagesAdded: 0, messagesProcessed: 1 });
+    expect(listSourceArchives(account.id).items).toHaveLength(1);
+    expect(await syncImapAccount(account.id)).toMatchObject({ caughtUp: true, messagesAdded: 0 });
+    expect(listSourceArchives(account.id).items).toHaveLength(2); expect(emails(account.id)).toHaveLength(2);
+    expect(getFolderCursor(account.id, 'INBOX')!.cursor).toMatchObject({ lastUid: (before.cursor as { lastUid: number }).lastUid });
+  });
+  it('preserves exact nested MIME, Unicode, binary attachments and a message with no body', async () => {
+    const { server, account } = await setup();
+    const binary = Buffer.from([0, 255, 1, 128, 13, 10, 0]);
+    const original = Buffer.from('From: sender@example.test\r\nSubject: =?UTF-8?B?Q2Fmw6k=?=\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=outer\r\n\r\n' +
+      '--outer\r\nContent-Type: multipart/alternative; boundary=inner\r\n\r\n--inner\r\nContent-Type: text/plain; charset=utf-8\r\n\r\ncafé\r\n--inner\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<b>café</b>\r\n--inner--\r\n' +
+      '--outer\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename="../../binary.bin"\r\nContent-Transfer-Encoding: base64\r\n\r\n' + binary.toString('base64') + '\r\n--outer--\r\n');
+    const empty = Buffer.from('Subject: no body\r\n\r\n');
+    server.append('INBOX', 'nested', new Date(), original); server.append('INBOX', 'empty', new Date(), empty);
+    expect((await syncImapAccount(account.id)).caughtUp).toBe(true);
+    const sources = listSourceArchives(account.id).items;
+    expect(sources).toHaveLength(2);
+    expect(readOriginal(account.id, sources[0].id)).toEqual(original);
+    expect(readOriginal(account.id, sources[1].id)).toEqual(empty);
+    expect(sources[0]).toMatchObject({ parseStatus: 'parsed', availability: 'available', provenance: 'provider-original' });
+    expect(readArchivePart(account.id, sources[0].id, sources[0].parts[0].partId)).toEqual(binary);
+    const { issueAccessGrant, withAccessToken } = await import('../security/access.js');
+    const { mailGetAttachmentTool } = await import('../mcp/tools/mail-get-attachment.js');
+    const { mailListAttachmentsTool } = await import('../mcp/tools/mail-list-attachments.js');
+    const emailId = (getDatabase().prepare("SELECT id FROM emails WHERE account_id=? AND subject='Café'").get(account.id) as { id: number }).id;
+    const grant = issueAccessGrant({ label: 'offline attachment reader', accountIds: [account.id], capabilities: ['read'] });
+    const commandCount = server.commands.length;
+    await withAccessToken(grant.token, async () => {
+      const listing = JSON.parse((await mailListAttachmentsTool.handler({ emailId })).content[0].text);
+      expect(listing.success).toBe(true);
+      const read = JSON.parse((await mailGetAttachmentTool.handler({ emailId, attachmentId: sources[0].parts[0].partId })).content[0].text);
+      expect(read.success).toBe(true); expect(Buffer.from(read.content, 'base64')).toEqual(binary);
+    });
+    expect(server.commands).toHaveLength(commandCount);
+    closeDatabase(); await initDatabase();
+    expect(readOriginal(account.id, sources[0].id)).toEqual(original);
+    await syncImapAccount(account.id); expect(listSourceArchives(account.id).items).toHaveLength(2);
+  });
+
+  it('keeps raw bytes and a safe diagnostic when MIME parsing fails, then binds an explicit retry', async () => {
+    const { server, account } = await setup(); const original = rawMessage('parse failure fixture');
+    server.append('INBOX', 'parse failure fixture', new Date(), original);
+    const parser = await import('mailparser');
+    vi.mocked(parser.simpleParser).mockRejectedValueOnce(new Error('CANARY sensitive parser body'));
+    const result = await syncImapAccount(account.id);
+    expect(result.caughtUp).toBe(false); expect(getFolderCursor(account.id, 'INBOX')).toBeNull();
+    const stored = listSourceArchives(account.id).items[0];
+    expect(stored).toMatchObject({ parseStatus: 'failed', diagnostic: 'MIME_PARSE_FAILED', availability: 'available' });
+    expect(JSON.stringify(stored)).not.toContain('CANARY'); expect(readOriginal(account.id, stored.id)).toEqual(original);
+    retrySyncItem(account.id, listSyncFailures(account.id).items[0].id);
+    await syncImapAccount(account.id);
+    expect(listSourceArchives(account.id).items).toEqual([expect.objectContaining({ id: stored.id, parseStatus: 'parsed', diagnostic: null })]);
+  });
+
   it('persists a real TLS login rejection, isolates healthy accounts and resumes on profile repair', async () => {
     const broken = await setup(); const healthy = await setup();
     broken.server.rejectLogin(); healthy.server.append('INBOX', 'healthy during authentication failure');

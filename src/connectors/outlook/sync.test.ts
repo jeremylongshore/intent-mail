@@ -12,6 +12,7 @@ const { runMigrations } = await import('../../storage/migrations.js');
 const { createAccount, getAccountById } = await import('../../storage/services/account-storage.js');
 const { upsertEmail, getEmailByProviderMessageId } = await import('../../storage/services/email-storage.js');
 const { createAttachment, getAttachmentsByEmailId } = await import('../../storage/services/attachment-storage.js');
+const { listSourceArchives, readOriginal, readPreservedAttachment } = await import('../../storage/services/source-archive.js');
 const { getFolderCursor, listFolders, listMessageSources } = await import('../../storage/services/folder-state.js');
 const { readGraphJob } = await import('../../storage/services/graph-state.js');
 const { initSyncMetricsTable } = await import('../../storage/services/sync-metrics.js');
@@ -42,7 +43,8 @@ function fixture(initial: GraphMessage[] = [], folders: Array<GraphMailFolder> =
   const grant = issueAccessGrant({ label: 'read-only graph collector', accountIds: [account.id], capabilities: ['read', 'sync'] });
   const state = {
     messages: new Map(initial.map(m => [m.id, structuredClone(m)])), folders: new Map(folders.map(f => [f.id, f])),
-    attachments: new Map<string, Array<{ id: string; name: string; contentType: string; size: number; isInline: boolean }>>(),
+    attachments: new Map<string, Array<{ id: string; name: string; contentType: string; size: number; isInline: boolean; '@odata.type'?: string }>>(),
+    originals: new Map<string, Buffer>(), parts: new Map<string, Buffer>(),
     translations: new Map<string, string>(), calls: [] as Array<{ url: string; path: string; method: string; body?: string }>, hook: undefined as Hook | undefined,
   };
   handlers.set(accessToken, async (url, init) => {
@@ -73,6 +75,13 @@ function fixture(initial: GraphMessage[] = [], folders: Array<GraphMailFolder> =
       expect(url.searchParams.get('$select')).not.toContain('contentBytes');
       return reply(200, { value: state.attachments.get(attachments) ?? [] });
     }
+    const raw = path.match(/\/messages\/([^/]+)(?:\/attachments\/([^/]+))?\/\$value$/);
+    if (raw) {
+      if (!state.messages.has(raw[1])) return reply(404, { error: { code: 'ErrorItemNotFound' } });
+      const content = raw[2] ? state.parts.get(`${raw[1]}:${raw[2]}`) ?? Buffer.alloc(state.attachments.get(raw[1])?.find(a => a.id === raw[2])?.size ?? 0) :
+        state.originals.get(raw[1]) ?? Buffer.from(`Subject: Synthetic ${raw[1]}\r\n\r\nsynthetic body`);
+      return new Response(new Uint8Array(content), { headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': String(content.length) } });
+    }
     const id = path.match(/\/messages\/([^/]+)$/)?.[1];
     if (id) return state.messages.has(id) ? reply(200, state.messages.get(id)) : reply(404, { error: { code: 'ErrorItemNotFound' } });
     throw new Error('Unexpected Graph endpoint: ' + path);
@@ -97,6 +106,76 @@ beforeAll(async () => {
 afterAll(() => { closeDatabase(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); process.umask(mask); rmSync(root, { recursive: true, force: true }); });
 
 describe('folder-scoped Graph archive qualification', () => {
+  it('resets pre-preservation delta jobs once and backfills their originals without duplicate mail', async () => {
+    const f = fixture([message('one'), message('two')]); await f.finish();
+    getDatabase().prepare('DELETE FROM archive_sources WHERE account_id=?').run(f.account.id);
+    getDatabase().prepare("UPDATE graph_sync_jobs SET state_json=json_remove(state_json,'$.archiveVersion') WHERE account_id=?").run(f.account.id);
+    closeDatabase(); await initDatabase();
+    expect(await f.run({ maxMessages: 1, maxPages: 1 })).toMatchObject({ caughtUp: false, syncType: 'initial' });
+    await f.finish({ maxMessages: 1 }); expect(listSourceArchives(f.account.id).items).toHaveLength(2);
+    expect(getDatabase().prepare('SELECT COUNT(*) n FROM emails WHERE account_id=?').get(f.account.id)).toEqual({ n: 2 });
+    expect(f.job().state.archiveVersion).toBe(1);
+  });
+  it('round-trips provider MIME, binary and item attachments and records reference attachments without fabricated bytes', async () => {
+    const f = fixture([message('original')]);
+    const original = Buffer.from('Subject: café\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nsynthetic café\r\n');
+    const binary = Buffer.from([0, 255, 128, 13, 10]); const item = Buffer.from('Subject: nested\r\n\r\nattached message');
+    f.state.originals.set('original', original);
+    f.state.attachments.set('original', [
+      { id: 'binary', name: '../../binary.bin', size: binary.length, contentType: 'application/octet-stream', isInline: false, '@odata.type': '#microsoft.graph.fileAttachment' },
+      { id: 'item', name: 'nested.eml', size: item.length + 100, contentType: 'message/rfc822', isInline: false, '@odata.type': '#microsoft.graph.itemAttachment' },
+      { id: 'ref', name: 'linked-file', size: 100, contentType: 'application/octet-stream', isInline: false, '@odata.type': '#microsoft.graph.referenceAttachment' },
+    ]);
+    f.state.parts.set('original:binary', binary); f.state.parts.set('original:item', item);
+    await f.finish(); closeDatabase(); await initDatabase();
+    const source = listSourceArchives(f.account.id).items[0];
+    expect(source).toMatchObject({ provenance: 'provider-original', parseStatus: 'parsed', availability: 'available' });
+    expect(readOriginal(f.account.id, source.id)).toEqual(original);
+    expect(readPreservedAttachment(f.email('original')!.id, 'binary')).toEqual(binary);
+    expect(readPreservedAttachment(f.email('original')!.id, 'item')).toEqual(item);
+    expect(source.parts.find(p => p.partId === 'ref')).toMatchObject({ availability: 'unavailable', reason: 'REFERENCE_ATTACHMENT', sha256: null, size: null });
+    expect(() => readPreservedAttachment(f.email('original')!.id, 'ref')).toThrow('BLOB_UNAVAILABLE');
+    expect(f.state.calls.some(c => c.path.endsWith('/attachments/ref/$value'))).toBe(false);
+    const count = f.state.calls.length;
+    const result = await withAccessToken(f.grant.token, () => allTools.find(t => t.definition.name === 'mail_list_attachments')!.handler({ emailId: f.email('original')!.id }));
+    expect(JSON.parse(result.content[0].text)).toMatchObject({ success: true, totalAttachments: 3 }); expect(f.state.calls).toHaveLength(count);
+    await f.finish(); expect(listSourceArchives(f.account.id).items.map(s => s.id)).toEqual([source.id]);
+  });
+  it('preserves MIME despite invalid metadata or a failed attachment response without committing a cursor', async () => {
+    const m = message('bad'); m.receivedDateTime = 'invalid'; const f = fixture([m]);
+    await expect(f.run()).rejects.toThrow('INVALID_MESSAGE_DATE');
+    expect(listSourceArchives(f.account.id).items[0]).toMatchObject({ parseStatus: 'failed', diagnostic: 'INVALID_MESSAGE_METADATA', availability: 'available' });
+    expect(f.email('bad')).toBeNull();
+    const g = fixture([message('attachment')]);
+    g.state.attachments.set('attachment', [{ id: 'part', name: 'part.bin', contentType: 'application/octet-stream', size: 5, isInline: false }]);
+    g.state.hook = async path => path.endsWith('/attachments/part/$value') ? new Response('abc', { headers: { 'Content-Length': '5' } }) : undefined;
+    await expect(g.run()).rejects.toThrow('BLOB_TRUNCATED');
+    expect(listSourceArchives(g.account.id).items[0]).toMatchObject({ parseStatus: 'failed', diagnostic: 'ATTACHMENT_CAPTURE_FAILED', availability: 'available', parts: [] });
+    expect(g.email('attachment')).toBeNull();
+    expect(g.cursor()?.cursor).toMatchObject({ phase: 'next', pending: { ids: ['attachment'], phase: 'delta' } });
+    expect(listSyncFailures(g.account.id).items[0]).toMatchObject({ reason: 'TRUNCATED_MESSAGE' });
+  });
+  it('rejects truncated, empty and oversized original streams before publishing a manifest', async () => {
+    for (const [content, length, code] of [['abc', '5', 'BLOB_TRUNCATED'], ['', '0', 'BLOB_TRUNCATED'], ['abc', String(64 * 1024 * 1024 + 1), 'BLOB_TOO_LARGE']]) {
+      const f = fixture([message('bad')]);
+      f.state.hook = async path => path.endsWith('/messages/bad/$value') ? new Response(content, { headers: { 'Content-Length': length } }) : undefined;
+      await expect(f.run()).rejects.toThrow(code); expect(f.email('bad')).toBeNull(); expect(listSourceArchives(f.account.id).items).toEqual([]);
+    }
+  });
+  it('cancels a stalled MIME body promptly and never commits late bytes', async () => {
+    const f = fixture([message('stalled')]); const controller = new AbortController();
+    let started!: () => void; const reading = new Promise<void>(done => { started = done; });
+    let cancelCount = 0;
+    f.state.hook = async path => path.endsWith('/messages/stalled/$value') ? new Response(new ReadableStream({
+      start(stream) { stream.enqueue(new Uint8Array([1, 2, 3])); },
+      pull() { started(); return new Promise(() => undefined); },
+      cancel() { cancelCount++; return new Promise(() => undefined); },
+    })) : undefined;
+    const pending = f.run({ signal: controller.signal }); await reading; controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(cancelCount).toBe(1); expect(listSourceArchives(f.account.id).items).toEqual([]); expect(f.email('stalled')).toBeNull();
+    f.state.hook = undefined; expect(await f.finish()).toMatchObject({ caughtUp: true });
+  });
   it('quarantines malformed items without stalling another account and explicitly retries repaired or deleted identities', async () => {
     const bad = message('bad'); bad.receivedDateTime = 'invalid';
     const f = fixture([bad]); const healthy = fixture([message('healthy')]);

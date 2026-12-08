@@ -1,3 +1,4 @@
+import { readPreservedAttachment } from '../../storage/services/source-archive.js';
 import { safeDiagnostic } from '../../security/diagnostics.js';
 import { secureTool } from '../../security/tool-policy.js';
 /**
@@ -205,26 +206,12 @@ The extracted files are stored in:
           continue;
         }
 
-        // Fetch attachment content from provider. The factory loads tokens,
-        // refreshes proactively, and wires the 401 refresh-persist hook for
-        // both Gmail and Outlook.
-        let content: Buffer;
-
-        const providerClient = await getProviderClientForAccount(account.id);
-
-        if (providerClient.provider === EmailProvider.GMAIL) {
-          const attachmentData = await providerClient.gmail!.getAttachment(
-            emailRow.provider_message_id,
-            emailRow.provider_attachment_id
-          );
-          content = Buffer.from(attachmentData.data, 'base64');
-        } else {
-          // Outlook: getAttachment returns base64 contentBytes and throws on
-          // non-file (item/reference) attachments — caught below and recorded.
-          const attachmentData = await providerClient.outlook!.getAttachment(
-            emailRow.provider_message_id,
-            emailRow.provider_attachment_id
-          );
+        let content = readPreservedAttachment(attachment.emailId, emailRow.provider_attachment_id);
+        if (content === null) {
+          const providerClient = await getProviderClientForAccount(account.id);
+          const attachmentData = providerClient.provider === EmailProvider.GMAIL
+            ? await providerClient.gmail!.getAttachment(emailRow.provider_message_id, emailRow.provider_attachment_id)
+            : await providerClient.outlook!.getAttachment(emailRow.provider_message_id, emailRow.provider_attachment_id);
           content = Buffer.from(attachmentData.data, 'base64');
         }
 

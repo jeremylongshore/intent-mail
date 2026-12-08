@@ -16,6 +16,7 @@ import { EmailFlag, type EmailAddress, type EmailUpsertInput } from '../types/em
 import type { FolderCursor } from '../types/sync-state.js';
 import { recordSyncTurnFailure, assertSyncLease, currentSyncSignal, runAccountSync, SyncAdmissionError, type SyncTurnOptions } from '../sync/account-lease.js';
 import { SecretUnavailableError } from '../security/secret-source.js';
+import { captureOriginal, captureArchivePart, commitSourceArchive, markArchiveParseFailure } from '../storage/services/source-archive.js';
 
 type ImapCursor = Extract<FolderCursor, { kind: 'imap' }>;
 export interface ImapSyncResult {
@@ -46,10 +47,19 @@ async function parseMessage(message: FetchMessageObject, accountId: number, fold
   if (!message.source || !message.uid || !message.internalDate) fail('INCOMPLETE_MESSAGE');
   if (message.source.length > maxBytes || (message.size ?? 0) > maxBytes) fail('MESSAGE_TOO_LARGE');
   if (message.size !== undefined && message.source.length !== message.size) fail('TRUNCATED_MESSAGE');
-  const mail = await simpleParser(message.source, { skipHtmlToText: true, skipTextToHtml: true, skipImageLinks: true, skipTextLinks: true });
+  const archiveId = await captureOriginal({ accountId, folderId, epoch, remoteId: String(message.uid) }, [message.source],
+    { expectedSize: message.size, maxBytes });
+  let mail: Awaited<ReturnType<typeof simpleParser>>;
+  try { mail = await simpleParser(message.source, { skipHtmlToText: true, skipTextToHtml: true, skipImageLinks: true, skipTextLinks: true }); }
+  catch {
+    markArchiveParseFailure(accountId, archiveId, 'MIME_PARSE_FAILED');
+    fail('INVALID_MESSAGE_STRUCTURE');
+  }
   const providerMessageId = 'imap:' + createHash('sha256').update(JSON.stringify([folderId, epoch, message.uid])).digest('hex');
   const date = new Date(message.internalDate);
-  if (!Number.isFinite(date.getTime())) fail('INVALID_MESSAGE_DATE');
+  if (!Number.isFinite(date.getTime())) {
+    markArchiveParseFailure(accountId, archiveId, 'INVALID_MESSAGE_METADATA'); fail('INVALID_MESSAGE_DATE');
+  }
   const receivedAt = date.toISOString();
   const email: EmailUpsertInput = {
     accountId, providerMessageId, from: addresses(mail.from)[0] ?? { address: '' },
@@ -63,10 +73,18 @@ async function parseMessage(message: FetchMessageObject, accountId: number, fold
   };
   const attachments = mail.attachments.map((a, index) => ({ filename: a.filename ?? `attachment-${index + 1}`,
     mimeType: a.contentType, sizeBytes: a.size, contentId: a.contentId,
-    // Stable within this exact MIME message; retrieval/storage of bytes is owned by c0q.
+    // Stable within this exact MIME message and its preserved source record.
     providerAttachmentId: `${providerMessageId}:attachment:${index + 1}`,
   }));
-  return { uid: message.uid, email, attachments, providerFlags: [...(message.flags ?? [])].sort() };
+  try {
+    for (let index = 0; index < mail.attachments.length; index++) {
+      const part = mail.attachments[index];
+      await captureArchivePart(accountId, archiveId, attachments[index].providerAttachmentId, [part.content], { expectedSize: part.size, maxBytes });
+    }
+  } catch (error) {
+    active(accountId); markArchiveParseFailure(accountId, archiveId, 'ATTACHMENT_CAPTURE_FAILED'); throw error;
+  }
+  return { uid: message.uid, email, attachments, archiveId, providerFlags: [...(message.flags ?? [])].sort() };
 }
 
 /** LIST is a complete hierarchy response; commit its inventory only after successful completion. */
@@ -193,9 +211,19 @@ async function folderPage(client: ImapFlow, profile: ImapProfile, job: Versioned
       if (!ids.includes(item.uid) || flags.has(item.uid) || !(item.flags instanceof Set)) fail('INVALID_METADATA');
       flags.set(item.uid, [...item.flags].sort());
     }
-    for (const row of rows) metadata.push({ uid: Number(row.remote_id), emailId: row.email_id, present: flags.has(Number(row.remote_id)), flags: flags.get(Number(row.remote_id)) });
-    scan.afterId = rows.at(-1)?.email_id ?? scan.untilId;
-    done = rows.length < limit || scan.afterId === scan.untilId;
+    let processed = 0;
+    for (const row of rows) {
+      const uid = Number(row.remote_id);
+      const archived = db.prepare(`SELECT 1 FROM archive_sources WHERE account_id=? AND folder_id=? AND epoch=? AND remote_id=?
+        AND email_id=? AND parse_status='parsed' LIMIT 1`).get(accountId, folderId, epoch, row.remote_id, row.email_id);
+      // Upgrade old metadata-only rows through the ordinary bounded, quarantined body path.
+      if (flags.has(uid) && !archived) {
+        if (!await readBody(uid)) break;
+      } else metadata.push({ uid, emailId: row.email_id, present: flags.has(uid), flags: flags.get(uid) });
+      scan.afterId = row.email_id; processed++;
+    }
+    if (!rows.length) scan.afterId = scan.untilId;
+    done = processed === rows.length && (rows.length < limit || scan.afterId === scan.untilId);
   }
   active(accountId, signal);
   if (!client.mailbox || client.mailbox.uidValidity.toString() !== epoch) fail('UIDVALIDITY_CHANGED');
@@ -209,6 +237,7 @@ async function folderPage(client: ImapFlow, profile: ImapProfile, job: Versioned
       resolveSyncItem({ accountId, folderId, epoch, remoteId: String(record.uid) }, 'stored');
       const old = getEmailByProviderMessageId(accountId, record.email.providerMessageId);
       const email = upsertEmail(record.email);
+      commitSourceArchive(accountId, record.archiveId, email.id);
       if (!old) { counts.messagesAdded++; upsertAttachmentsForEmail(email.id, record.attachments); }
       upsertMessageSource({ accountId, folderId, epoch, remoteId: String(record.uid), emailId: email.id, present: true, providerFlags: record.providerFlags });
     }

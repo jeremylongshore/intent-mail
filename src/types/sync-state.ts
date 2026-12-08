@@ -24,6 +24,7 @@ export const FolderCursorSchema = z.discriminatedUnion('kind', [
   }),
   z.object({
     kind: z.literal('gmail'), historyId: z.string().regex(/^\d+$/),
+    archiveVersion: z.literal(1).optional(),
     // Missing phase identifies a legacy cursor, which must be reconciled first.
     phase: z.enum(['backfill', 'reconcile', 'history', 'ready']).optional(),
     includeSpamTrash: z.boolean().optional(),

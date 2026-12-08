@@ -12,6 +12,7 @@ export const GraphJobSchema = z.object({
   queue: z.array(z.object({ parentId: id.nullable(), link: z.string().url().optional() })).max(100000),
   seen: z.array(id).max(100000), folders: z.array(id).max(100000), index: z.number().int().nonnegative(),
   reset: z.boolean(),
+  archiveVersion: z.literal(1).optional(),
 });
 export type GraphJob = z.infer<typeof GraphJobSchema>;
 export interface VersionedGraphJob { revision: number; state: GraphJob }

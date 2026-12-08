@@ -14,6 +14,7 @@ export const TOOL_POLICIES: Readonly<Record<string, Policy>> = Object.freeze({
   mail_parse_query: { capabilities: ['read'], account: false },
   mail_search: read(), mail_get_thread: read(), mail_list_labels: read(),
   mail_list_attachments: read(), mail_get_attachment: read(),
+  mail_list_originals: read(), mail_get_original: read(),
   mail_list_rules: read(), mail_get_audit_log: read(), mail_attachment_stats: read(),
   mail_find_duplicates: read(), mail_list_staged: read(), mail_deletion_log: read(),
   mail_analytics_summary: read(), mail_analytics_query: read(), mail_watch_status: read(),

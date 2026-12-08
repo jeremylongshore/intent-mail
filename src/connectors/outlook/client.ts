@@ -5,6 +5,7 @@
  */
 
 import { OutlookOAuth } from './oauth.js';
+import type { ReadableStreamReadResult } from 'node:stream/web';
 import { guardProviderRequest } from '../../security/provider-policy.js';
 import { OAuthTokens } from '../../types/account.js';
 import {
@@ -14,6 +15,7 @@ import {
   parseRetryAfter,
 } from '../shared/retry.js';
 import { currentSyncSignal } from '../../sync/account-lease.js';
+import { BlobError, MAX_ARCHIVE_BYTES } from '../../storage/blob-store.js';
 
 /**
  * Graph API base URL
@@ -246,6 +248,54 @@ async function parseGraphBody<T>(response: Response): Promise<T> {
   return JSON.parse(text) as T;
 }
 
+/** Keep ownership of the HTTP body until its bounded consumer finishes, including cancellation. */
+async function consumeGraphBytes<T>(response: Response, check: () => void,
+  consume: (bytes: AsyncIterable<Uint8Array>, expectedSize?: number) => Promise<T>, parent?: AbortSignal, allowEmpty = true): Promise<T> {
+  const controller = new AbortController();
+  const abort = () => controller.abort(parent?.reason);
+  parent?.addEventListener('abort', abort, { once: true }); if (parent?.aborted) abort();
+  const timer = setTimeout(() => controller.abort(new DOMException('Archive body budget exhausted', 'TimeoutError')), 60_000);
+  const { signal } = controller;
+  const reader = response.body?.getReader();
+  const cancel = () => { void reader?.cancel(signal.reason).catch(() => undefined); };
+  signal.addEventListener('abort', cancel, { once: true });
+  try {
+    check(); signal.throwIfAborted();
+    if (!reader) throw new BlobError('BLOB_UNAVAILABLE');
+    const length = response.headers.get('content-length');
+    const encoding = response.headers.get('content-encoding');
+    const expected = length !== null && (!encoding || encoding === 'identity') ? Number(length) : undefined;
+    if (expected !== undefined && (!/^\d+$/.test(length!) || !Number.isSafeInteger(expected) || expected < 0)) throw new BlobError('BLOB_INVALID');
+    if (expected !== undefined && expected > MAX_ARCHIVE_BYTES) throw new BlobError('BLOB_TOO_LARGE');
+    const chunks = async function* () {
+      let size = 0;
+      for (;;) {
+        check(); signal.throwIfAborted();
+        const next = await new Promise<ReadableStreamReadResult<Uint8Array>>((resolve, reject) => {
+          const stop = () => { signal.removeEventListener('abort', stop); reject(signal.reason); };
+          signal.addEventListener('abort', stop, { once: true });
+          reader.read().then(value => { signal.removeEventListener('abort', stop); resolve(value); },
+            error => { signal.removeEventListener('abort', stop); reject(error); });
+          if (signal.aborted) stop();
+        });
+        check(); signal.throwIfAborted();
+        if (next.done) break;
+        size += next.value.length;
+        if (size > MAX_ARCHIVE_BYTES) throw new BlobError('BLOB_TOO_LARGE');
+        yield next.value;
+      }
+      if (expected !== undefined && size !== expected) throw new BlobError('BLOB_TRUNCATED');
+      if (!allowEmpty && !size) throw new BlobError('BLOB_TRUNCATED');
+    };
+    const result = await consume(chunks(), expected); check(); signal.throwIfAborted(); return result;
+  } finally {
+    clearTimeout(timer); parent?.removeEventListener('abort', abort); signal.removeEventListener('abort', cancel);
+    // Never wait on an uncooperative source to release the sync lease.
+    void reader?.cancel().catch(() => undefined);
+    try { reader?.releaseLock(); } catch { /* A pending read will settle after cancellation. */ }
+  }
+}
+
 /**
  * Outlook Graph API client
  */
@@ -288,7 +338,7 @@ export class OutlookClient {
    *  3. Transient throttling (429) and 5xx are retried with backoff, and a
    *     single 401 triggers a token refresh + one retry.
    */
-  private async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+  private async request<T>(endpoint: string, options: RequestInit = {}, consume?: (response: Response) => Promise<T>): Promise<T> {
     const syncSignal = currentSyncSignal();
     if (syncSignal) options = { ...options, signal: options.signal ? AbortSignal.any([options.signal, syncSignal]) : syncSignal };
     const url = validateGraphLink(endpoint.startsWith('http') ? endpoint : `${GRAPH_API_BASE}${endpoint}`);
@@ -337,7 +387,22 @@ export class OutlookClient {
         retryAfter === undefined ? undefined : Math.min(Number.MAX_SAFE_INTEGER, Date.now() + retryAfter));
     }
 
-    return parseGraphBody<T>(response);
+    return consume ? consume(response) : parseGraphBody<T>(response);
+  }
+
+  private consumeBytes<T>(path: string, consume: (bytes: AsyncIterable<Uint8Array>, expectedSize?: number) => Promise<T>, allowEmpty = true): Promise<T> {
+    const check = () => { currentSyncSignal()?.throwIfAborted(); guardProviderRequest('outlook', `${GRAPH_API_BASE}${path}`, 'GET'); };
+    return this.request(path, { headers: { Accept: 'application/octet-stream' } },
+      response => consumeGraphBytes(response, check, consume, currentSyncSignal(), allowEmpty));
+  }
+
+  /** Provider-returned MIME; Graph may render MIME from its internal message representation. */
+  consumeMessageSource<T>(messageId: string, consume: (bytes: AsyncIterable<Uint8Array>, expectedSize?: number) => Promise<T>): Promise<T> {
+    return this.consumeBytes(`/me/messages/${encodeURIComponent(messageId)}/$value`, consume, false);
+  }
+
+  consumeAttachmentSource<T>(messageId: string, attachmentId: string, consume: (bytes: AsyncIterable<Uint8Array>, expectedSize?: number) => Promise<T>): Promise<T> {
+    return this.consumeBytes(`/me/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}/$value`, consume);
   }
 
   /**

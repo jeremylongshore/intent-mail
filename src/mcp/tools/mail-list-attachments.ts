@@ -11,6 +11,8 @@ import { z } from 'zod';
 import { EmailProvider } from '../../types/account.js';
 import { getAccountById } from '../../storage/services/account-storage.js';
 import { getEmailById } from '../../storage/services/email-storage.js';
+import { getAttachmentsByEmailId } from '../../storage/services/attachment-storage.js';
+import { hasPreservedSource } from '../../storage/services/source-archive.js';
 
 /**
  * Input schema for mail_list_attachments
@@ -101,7 +103,10 @@ export const mailListAttachmentsTool = secureTool({
         contentId?: string;
       }> = [];
 
-      if (account.provider === EmailProvider.GMAIL) {
+      if (account.backend === 'imap' || hasPreservedSource(email.id!)) {
+        attachments = getAttachmentsByEmailId(email.id!).map(a => ({ id: a.providerAttachmentId ?? String(a.id),
+          filename: a.filename, mimeType: a.mimeType, sizeBytes: a.sizeBytes, contentId: a.contentId }));
+      } else if (account.provider === EmailProvider.GMAIL) {
         // Gmail flow
 
         const client = (await getProviderClientForAccount(account.id, 'attachments')).gmail!;

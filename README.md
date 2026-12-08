@@ -99,7 +99,7 @@ Use the [incremental archive commands](000-docs/278-DR-GUID-incremental-imap-arc
 The [hands-on operator comparison](000-docs/290-RA-ANLY-private-mail-operator-comparison.md) tests IntentMail, Himalaya/Neverest and Mail Archiver against the same synthetic mail, including original export, scoped MCP access and restore. It records current gaps and the build-versus-integration decision.
 
 Sync uses [bounded Gmail throttle handling](000-docs/295-DR-GUID-gmail-throttle-deadlines.md), [bounded HTTP retries](000-docs/291-DR-GUID-bounded-provider-retries.md), [durable account leases](000-docs/292-DR-GUID-sync-leases-and-fencing.md), and a [fair admission queue](000-docs/293-DR-GUID-fair-sync-queue-and-daemon.md) to limit workers and reject stale cursor writes after cancellation or takeover. Malformed messages enter [durable quarantine with scoped inspection and explicit retry](000-docs/294-DR-GUID-failed-message-quarantine.md); account failures use [durable backoff, credential recovery and scoped resume](000-docs/296-DR-GUID-account-failure-recovery.md).
-All-folder coverage and original MIME/attachment-byte preservation remain in development.
+Native IMAP, Gmail and Graph sync preserve [original MIME and attachment bytes](000-docs/297-DR-GUID-preserved-mail-originals.md), with verified hashes, explicit availability and scoped CLI/MCP retrieval. Production soak, portable export and disaster-recovery qualification remain in development.
 
 ### Prerequisites
 
