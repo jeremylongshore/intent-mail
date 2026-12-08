@@ -7,15 +7,16 @@
 
 import * as duckdb from 'duckdb';
 import * as path from 'path';
-import * as fs from 'fs';
 import { createLogger } from '../utils/logger.js';
+import { INDEXES_DIR } from '../config.js';
+import { assertPrivateStatePath, preparePrivateDirectory, usePrivateCreationMask } from '../storage/private-state.js';
 
 const log = createLogger({ module: 'duckdb' });
 
 /**
  * Default DuckDB database path
  */
-const DEFAULT_DB_PATH = './data/analytics.duckdb';
+const DEFAULT_DB_PATH = path.join(INDEXES_DIR, 'analytics.duckdb');
 
 /**
  * DuckDB connection instance
@@ -31,15 +32,16 @@ export function initDuckDB(dbPath: string = DEFAULT_DB_PATH): duckdb.Connection 
     return connection;
   }
 
-  // Ensure data directory exists
-  const dir = path.dirname(dbPath);
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
-  }
+  dbPath = assertPrivateStatePath(dbPath);
+  assertPrivateStatePath(`${dbPath}.wal`);
+  preparePrivateDirectory(path.dirname(dbPath));
+  const tempDir = preparePrivateDirectory(`${dbPath}.tmp`);
+  usePrivateCreationMask();
 
   log.info('Initializing DuckDB', { path: dbPath });
   db = new duckdb.Database(dbPath);
   connection = db.connect();
+  connection.run(`SET temp_directory = '${tempDir.replaceAll("'", "''")}'`);
 
   // Create analytics tables
   createAnalyticsTables(connection);

@@ -5,7 +5,7 @@
  * Files are stored in a content-addressed manner using SHA-256 hashes.
  *
  * Storage structure:
- *   data/attachments/
+ *   <private-state>/blobs/attachments/
  *     by-hash/ab/cd/abcd1234...     # Content-addressed (deduplicated)
  *     by-email/account/2025/01/     # Symlinks organized by email
  */
@@ -16,6 +16,8 @@ import * as path from 'path';
 import { getDatabase } from '../database.js';
 import { StorageError } from '../../types/storage.js';
 import { AttachmentRow } from '../../types/email.js';
+import { BLOBS_DIR } from '../../config.js';
+import { assertPrivateStatePath, preparePrivateDirectory, writePrivateFile } from '../private-state.js';
 
 /**
  * Configuration for attachment storage
@@ -29,7 +31,7 @@ export interface AttachmentStorageConfig {
  * Default configuration
  */
 const DEFAULT_CONFIG: AttachmentStorageConfig = {
-  basePath: './data/attachments',
+  basePath: path.join(BLOBS_DIR, 'attachments'),
   createSymlinks: true,
 };
 
@@ -115,6 +117,12 @@ export function getEmailBasedPath(
   emailDate: string,
   filename: string
 ): string {
+  if (!Number.isSafeInteger(accountId) || accountId <= 0 || !Number.isFinite(Date.parse(emailDate))) {
+    throw new StorageError('Invalid attachment account or date', 'INVALID_ATTACHMENT_PATH');
+  }
+  if (filename !== path.basename(filename) || filename.includes('\\') || filename === '.' || filename === '..' || !filename) {
+    throw new StorageError('Attachment filename must not contain a path', 'INVALID_ATTACHMENT_PATH');
+  }
   const date = new Date(emailDate);
   const year = date.getFullYear().toString();
   const month = (date.getMonth() + 1).toString().padStart(2, '0');
@@ -125,9 +133,7 @@ export function getEmailBasedPath(
  * Ensure directory exists
  */
 function ensureDir(dirPath: string): void {
-  if (!fs.existsSync(dirPath)) {
-    fs.mkdirSync(dirPath, { recursive: true });
-  }
+  preparePrivateDirectory(dirPath);
 }
 
 /**
@@ -158,6 +164,7 @@ export async function extractAttachment(
   // Get hash-based storage path
   const hashPath = getHashBasedPath(config.basePath, contentHash);
   const hashDir = path.dirname(hashPath);
+  assertPrivateStatePath(hashPath);
 
   let deduplicated = false;
   let existingPath: string | undefined;
@@ -169,7 +176,7 @@ export async function extractAttachment(
   } else {
     // Write to content-addressed storage
     ensureDir(hashDir);
-    fs.writeFileSync(hashPath, content);
+    writePrivateFile(hashPath, content);
   }
 
   // Create symlink if enabled

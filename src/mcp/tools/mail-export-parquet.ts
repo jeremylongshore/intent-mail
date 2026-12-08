@@ -13,11 +13,13 @@ import {
   listExports,
 } from '../../analytics/index.js';
 import { syncAllEmails } from '../../analytics/sync-to-duckdb.js';
+import { EXPORTS_DIR } from '../../config.js';
+import { assertPrivateStatePath } from '../../storage/private-state.js';
 
 /**
  * Default safe export directory
  */
-const SAFE_EXPORT_BASE = './data/exports';
+const SAFE_EXPORT_BASE = EXPORTS_DIR;
 
 /**
  * Validate output directory to prevent path traversal attacks
@@ -30,10 +32,9 @@ function validateOutputDir(outputDir: string | undefined): string {
   // Resolve to absolute path
   const resolved = path.resolve(outputDir);
 
-  // Check if the resolved path is within ./data/ directory
-  const dataBase = path.resolve('./data');
-  if (!resolved.startsWith(dataBase)) {
-    throw new Error(`Invalid output directory: must be within ./data/ directory`);
+  const relative = path.relative(SAFE_EXPORT_BASE, resolved);
+  if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+    throw new Error('Invalid output directory: must be within the private exports directory');
   }
 
   // Additional check: no path traversal sequences in original input
@@ -41,7 +42,7 @@ function validateOutputDir(outputDir: string | undefined): string {
     throw new Error(`Invalid output directory: path traversal not allowed`);
   }
 
-  return resolved;
+  return assertPrivateStatePath(resolved, true);
 }
 
 /**

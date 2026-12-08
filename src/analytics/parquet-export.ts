@@ -8,11 +8,13 @@
 import * as path from 'path';
 import * as fs from 'fs';
 import { runDuckDB, queryDuckDB } from './duckdb.js';
+import { EXPORTS_DIR } from '../config.js';
+import { assertPrivateStatePath, preparePrivateDirectory, usePrivateCreationMask } from '../storage/private-state.js';
 
 /**
  * Default export directory
  */
-const DEFAULT_EXPORT_DIR = './data/exports';
+const DEFAULT_EXPORT_DIR = EXPORTS_DIR;
 
 /**
  * Export result
@@ -37,9 +39,8 @@ export async function exportEmailsToParquet(
 
   // Ensure export directory exists
   const exportDir = outputPath ? path.dirname(outputPath) : DEFAULT_EXPORT_DIR;
-  if (!fs.existsSync(exportDir)) {
-    fs.mkdirSync(exportDir, { recursive: true });
-  }
+  preparePrivateDirectory(exportDir);
+  usePrivateCreationMask();
 
   // Generate filename with timestamp
   const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
@@ -49,6 +50,7 @@ export async function exportEmailsToParquet(
   );
 
   try {
+    assertPrivateStatePath(filename);
     // Build query
     let whereClause = '';
     const params: unknown[] = [];
@@ -59,11 +61,12 @@ export async function exportEmailsToParquet(
     }
 
     // Count rows first
-    const countResult = await queryDuckDB<{ count: number }>(
+    const countResult = await queryDuckDB<{ count: number | bigint }>(
       `SELECT COUNT(*) as count FROM emails_analytics ${whereClause}`,
       params
     );
-    const rowCount = countResult[0]?.count || 0;
+    const rowCount = Number(countResult[0]?.count ?? 0);
+    if (!Number.isSafeInteger(rowCount)) throw new Error('Export row count exceeds the supported integer range');
 
     if (rowCount === 0) {
       return {
@@ -101,10 +104,11 @@ export async function exportEmailsToParquet(
           synced_at
         FROM emails_analytics
         ${whereClause}
-      ) TO '${filename}' (FORMAT PARQUET, COMPRESSION 'zstd')
-    `);
+      ) TO '${filename.replaceAll("'", "''")}' (FORMAT PARQUET, COMPRESSION 'zstd')
+    `, params);
 
     // Get file size
+    assertPrivateStatePath(filename);
     const stats = fs.statSync(filename);
 
     return {
@@ -137,9 +141,8 @@ export async function exportAttachmentsToParquet(
 
   // Ensure export directory exists
   const exportDir = outputPath ? path.dirname(outputPath) : DEFAULT_EXPORT_DIR;
-  if (!fs.existsSync(exportDir)) {
-    fs.mkdirSync(exportDir, { recursive: true });
-  }
+  preparePrivateDirectory(exportDir);
+  usePrivateCreationMask();
 
   // Generate filename with timestamp
   const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
@@ -149,6 +152,7 @@ export async function exportAttachmentsToParquet(
   );
 
   try {
+    assertPrivateStatePath(filename);
     // Build query
     let whereClause = '';
     const params: unknown[] = [];
@@ -159,11 +163,12 @@ export async function exportAttachmentsToParquet(
     }
 
     // Count rows first
-    const countResult = await queryDuckDB<{ count: number }>(
+    const countResult = await queryDuckDB<{ count: number | bigint }>(
       `SELECT COUNT(*) as count FROM attachments_analytics ${whereClause}`,
       params
     );
-    const rowCount = countResult[0]?.count || 0;
+    const rowCount = Number(countResult[0]?.count ?? 0);
+    if (!Number.isSafeInteger(rowCount)) throw new Error('Export row count exceeds the supported integer range');
 
     if (rowCount === 0) {
       return {
@@ -190,10 +195,11 @@ export async function exportAttachmentsToParquet(
           extracted_at
         FROM attachments_analytics
         ${whereClause}
-      ) TO '${filename}' (FORMAT PARQUET, COMPRESSION 'zstd')
-    `);
+      ) TO '${filename.replaceAll("'", "''")}' (FORMAT PARQUET, COMPRESSION 'zstd')
+    `, params);
 
     // Get file size
+    assertPrivateStatePath(filename);
     const stats = fs.statSync(filename);
 
     return {

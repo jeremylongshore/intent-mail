@@ -10,11 +10,13 @@ import * as crypto from 'crypto';
 import { getDatabase } from '../database.js';
 import { getAttachmentById, updateAttachmentLocalPath } from './attachment-storage.js';
 import { StorageError } from '../../types/storage.js';
+import { DATA_DIR } from '../../config.js';
+import { assertPrivateStatePath, preparePrivateDirectory, writePrivateFile } from '../private-state.js';
 
 /**
  * Cache configuration
  */
-const CACHE_DIR = './data/attachment-cache';
+const CACHE_DIR = path.join(DATA_DIR, 'attachment-cache');
 const MAX_CACHE_SIZE_MB = 500; // 500 MB default cache limit
 const MAX_CACHE_SIZE_BYTES = MAX_CACHE_SIZE_MB * 1024 * 1024;
 
@@ -23,7 +25,7 @@ const MAX_CACHE_SIZE_BYTES = MAX_CACHE_SIZE_MB * 1024 * 1024;
  */
 export async function initAttachmentCache(): Promise<void> {
   try {
-    await fs.mkdir(CACHE_DIR, { recursive: true });
+    preparePrivateDirectory(CACHE_DIR);
     console.error(`Attachment cache initialized at ${CACHE_DIR}`);
   } catch (error) {
     throw new StorageError(
@@ -62,6 +64,7 @@ export async function isAttachmentCached(attachmentId: number): Promise<boolean>
   }
 
   try {
+    assertPrivateStatePath(attachment.localPath);
     await fs.access(attachment.localPath);
     return true;
   } catch {
@@ -88,6 +91,7 @@ export async function cacheAttachment(
   const existingPath = attachment.localPath;
   if (existingPath) {
     try {
+      assertPrivateStatePath(existingPath);
       await fs.access(existingPath);
       console.error(`Attachment ${attachmentId} already cached at ${existingPath}`);
       return existingPath;
@@ -104,7 +108,7 @@ export async function cacheAttachment(
 
   // Decode and write content
   const buffer = Buffer.from(base64Content, 'base64');
-  await fs.writeFile(cachePath, buffer);
+  writePrivateFile(cachePath, buffer);
 
   // Update database with cache path
   updateAttachmentLocalPath(attachmentId, cachePath);
@@ -133,6 +137,7 @@ export async function readCachedAttachment(attachmentId: number): Promise<string
   }
 
   try {
+    assertPrivateStatePath(attachment.localPath);
     const buffer = await fs.readFile(attachment.localPath);
     return buffer.toString('base64');
   } catch (error) {

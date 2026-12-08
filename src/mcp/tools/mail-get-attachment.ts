@@ -5,6 +5,7 @@
  */
 
 import { z } from 'zod';
+import { writePrivateFile } from '../../storage/private-state.js';
 import { EmailProvider } from '../../types/account.js';
 import { getAccountById, updateTokens } from '../../storage/services/account-storage.js';
 import { getEmailById } from '../../storage/services/email-storage.js';
@@ -203,9 +204,8 @@ export const mailGetAttachmentTool = {
       // Optionally save to file
       let savedToFile: string | undefined;
       if (input.saveToFile) {
-        const fs = await import('fs/promises');
         const buffer = Buffer.from(attachmentData.data, 'base64');
-        await fs.writeFile(input.saveToFile, buffer);
+        writePrivateFile(input.saveToFile, buffer);
         savedToFile = input.saveToFile;
         console.error(`Saved to file: ${savedToFile}`);
       }

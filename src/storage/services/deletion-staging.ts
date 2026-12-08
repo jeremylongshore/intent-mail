@@ -15,6 +15,8 @@ import * as path from 'path';
 import { getDatabase } from '../database.js';
 import { StorageError } from '../../types/storage.js';
 import { EmailRow } from '../../types/email.js';
+import { DATA_DIR } from '../../config.js';
+import { preparePrivateDirectory, writePrivateFile } from '../private-state.js';
 
 /**
  * Default retention period in days
@@ -24,7 +26,7 @@ const DEFAULT_RETENTION_DAYS = 30;
 /**
  * Base path for MIME backups
  */
-const BACKUP_BASE_PATH = './data/deletion-backups';
+const BACKUP_BASE_PATH = path.join(DATA_DIR, 'deletion-backups');
 
 /**
  * Staged email info
@@ -177,9 +179,7 @@ function createMimeBackup(email: EmailRow, metadataOnly: boolean = false): strin
 
   // Ensure backup directory exists with restricted permissions
   const accountDir = path.join(BACKUP_BASE_PATH, email.account_id.toString());
-  if (!fs.existsSync(accountDir)) {
-    fs.mkdirSync(accountDir, { recursive: true, mode: 0o700 });
-  }
+  preparePrivateDirectory(accountDir);
 
   // Create backup filename with timestamp
   const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -234,7 +234,7 @@ function createMimeBackup(email: EmailRow, metadataOnly: boolean = false): strin
   };
 
   // Write with restricted permissions (owner read/write only)
-  fs.writeFileSync(backupPath, JSON.stringify(backupData, null, 2), { mode: 0o600 });
+  writePrivateFile(backupPath, JSON.stringify(backupData, null, 2));
 
   return backupPath;
 }

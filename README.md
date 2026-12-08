@@ -136,7 +136,7 @@ npm start
 
 You should see:
 ```
-Database initialized at ./data/intentmail.db
+Database initialized at /home/your-user/.local/share/intentmail/intentmail.db
 intentmail-mcp-server v0.5.1 started successfully
 Listening on stdio...
 ```
@@ -300,10 +300,47 @@ All actions logged with before/after states:
 ```
 
 ### Local Storage
-- Email stored in SQLite (`./data/intentmail.db`)
-- OAuth tokens encrypted with OS keychain
-- No cloud storage required
-- Offline access after initial sync
+
+Mail defaults to `$XDG_DATA_HOME/intentmail/intentmail.db`, or
+`~/.local/share/intentmail/intentmail.db` when `XDG_DATA_HOME` is unset.
+`INTENTMAIL_DB_PATH` can select another file in a dedicated private directory.
+Blobs, indexes, attachment caches, deletion backups and exports follow that
+database directory. The application rejects paths inside Git repositories
+(including ignored paths, linked worktrees and bare repositories), symlinked
+ancestors/files, hard-linked files and unsafe existing ownership or permissions.
+It creates directories with mode `0700` and private files with mode `0600` and
+keeps a restrictive process umask for native database sidecars. These checks
+require POSIX ownership and permission semantics.
+
+Existing public directories or files are rejected; the application does not
+change permissions on an arbitrary existing directory. Choose a dedicated state
+directory and have its owner review/fix its permissions before retrying. A custom
+attachment export must also use a private directory outside repositories. Derived
+indexes are private mail data too. Local filesystem permissions do not isolate
+other processes running as the same Unix user; use a dedicated service identity
+for that boundary.
+
+OAuth tokens use AES-256-GCM with `INTENTMAIL_MASTER_KEY` or the private
+`~/.config/intentmail/master.key` file. Mail bodies, attachments and indexes are
+**not encrypted at rest by this change**. Choose encrypted storage/backups when
+required, and preserve the token key separately from the mail snapshot.
+
+Legacy `./data/` stores are not moved or deleted automatically. Before moving an
+existing installation, stop its writers, preserve a consistent database and all
+associated attachments, back up the token key, and restore into the private
+directory. Stored attachment paths must be migrated too. Check message counts,
+file hashes and SQLite integrity before retiring the old copy. Migration and
+rollback automation is tracked by `intent-mail-oui`.
+
+**Backup coverage is not configured automatically.** A successful backup of a
+different path does not protect this archive. The source set must explicitly
+include the configured database, original/attachment blobs and relevant state,
+using a consistent SQLite snapshot rather than copying a live database alone.
+Unconfigured archives have no verified backup. For exclusion, exclude the entire
+state directory explicitly and recognize that this removes recovery coverage.
+Encrypted independent offsite coverage is tracked by `intent-mail-bob`; clean-host
+restore and key recovery are tracked by `intent-mail-btq`. Until those are
+configured and verified, no offsite protection or recovery guarantee is claimed.
 
 ---
 
@@ -317,7 +354,7 @@ npm run typecheck        # TypeScript strict mode check
 
 ### Database Inspection
 ```bash
-sqlite3 ./data/intentmail.db
+sqlite3 "${INTENTMAIL_DB_PATH:-${XDG_DATA_HOME:-$HOME/.local/share}/intentmail/intentmail.db}"
 > .tables
 > SELECT * FROM accounts;
 > SELECT COUNT(*) FROM emails;

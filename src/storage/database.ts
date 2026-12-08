@@ -5,10 +5,9 @@
  */
 
 import Database from 'better-sqlite3';
-import { mkdir } from 'fs/promises';
-import { dirname } from 'path';
 import { DB_PATH } from '../config.js';
 import { StorageError } from '../types/storage.js';
+import { prepareArchiveState, assertPrivateStatePath } from './private-state.js';
 
 let db: Database.Database | null = null;
 
@@ -23,22 +22,25 @@ export async function initDatabase(): Promise<void> {
     return; // Already initialized
   }
 
+  let opened: Database.Database | undefined;
   try {
-    // Create data directory if it doesn't exist
-    const dataDir = dirname(DB_PATH);
-    await mkdir(dataDir, { recursive: true });
-
-    // Open database connection
-    db = new Database(DB_PATH);
+    const databasePath = prepareArchiveState(DB_PATH);
+    opened = new Database(databasePath);
 
     // Enable foreign key constraints
-    db.pragma('foreign_keys = ON');
+    opened.pragma('foreign_keys = ON');
 
     // Enable WAL mode for better concurrency (readers don't block writers)
-    db.pragma('journal_mode = WAL');
+    opened.pragma('journal_mode = WAL');
+    // Keep sorting/index intermediates out of public temporary directories.
+    opened.pragma('temp_store = MEMORY');
+    for (const suffix of ['', '-wal', '-shm', '-journal']) assertPrivateStatePath(databasePath + suffix);
+    db = opened;
 
-    console.log(`Database initialized at ${DB_PATH}`);
+    console.error(`Database initialized at ${databasePath}`);
   } catch (error) {
+    opened?.close();
+    db = null;
     throw new StorageError(
       `Failed to initialize database: ${error instanceof Error ? error.message : String(error)}`,
       'DB_INIT_ERROR',
@@ -68,7 +70,7 @@ export function closeDatabase(): void {
   if (db) {
     db.close();
     db = null;
-    console.log('Database connection closed');
+    console.error('Database connection closed');
   }
 }
 
