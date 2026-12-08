@@ -1,11 +1,12 @@
 /** Owner-facing, content-free startup validation and support receipts. */
+import { requireIngestionPolicy } from './content-policy.js';
 import { getDatabase } from '../storage/database.js';
 import { getCurrentVersion } from '../storage/migrations.js';
 import { getMasterKey } from '../storage/token-crypto.js';
 import { getImapProfile } from '../storage/services/imap-profile.js';
 import { resolveSecret } from './secret-source.js';
 import { readAccessTokenFile } from './credential-file.js';
-import { withAccessToken, withAccount, requireAccess, hasAccessContext } from './access.js';
+import { withAccessToken, withAccount, hasAccessContext } from './access.js';
 
 export async function checkCollectorRuntime(accountId: number): Promise<{ ready: true; accountId: number; uid: number }> {
   if (hasAccessContext()) throw new Error('Runtime maintenance requires the local OS owner');
@@ -15,11 +16,11 @@ export async function checkCollectorRuntime(accountId: number): Promise<{ ready:
   // Key validation is needed only when OAuth ciphertext is present.
   if (getDatabase().prepare('SELECT 1 FROM accounts WHERE access_token IS NOT NULL OR refresh_token IS NOT NULL LIMIT 1').get()) getMasterKey();
   return withAccessToken(readAccessTokenFile(), () => withAccount(accountId, async () => {
-    requireAccess('read', 'sync');
+    requireIngestionPolicy(accountId);
     const profile = getImapProfile(accountId);
     if (!profile) throw new Error('Read-only IMAP profile required');
     await resolveSecret(profile.connection.password);
-    requireAccess('read', 'sync');
+    requireIngestionPolicy(accountId);
     return { ready: true as const, accountId, uid };
   }));
 }

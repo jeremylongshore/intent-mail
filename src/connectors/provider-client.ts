@@ -7,8 +7,10 @@
  * refresh-persist hook wired.
  */
 
+import { requireConsent } from '../security/oauth-consent.js';
+import { refreshAccountTokens } from './oauth-refresh.js';
 import { AccountBackend, EmailProvider, defaultBackend, requireBackendCapability, type ProviderCapability } from '../types/account.js';
-import { getAccountById, updateTokens } from '../storage/services/account-storage.js';
+import { getAccountById } from '../storage/services/account-storage.js';
 import { createGmailOAuth, getGmailOAuthConfigFromEnv } from './gmail/oauth.js';
 import { createOutlookOAuth, getOutlookOAuthConfigFromEnv } from './outlook/oauth.js';
 import { createGmailClient, GmailClient } from './gmail/client.js';
@@ -56,43 +58,19 @@ export async function getProviderClientForAccount(accountId: number, capability:
     );
   }
 
+  const consent = requireConsent(accountId, capability === 'send' ? 'send' : ['flags', 'delete'].includes(capability) ? 'write' : 'read');
+  const tokens = await refreshAccountTokens(accountId);
   if (account.provider === EmailProvider.GMAIL) {
-    const oauth = createGmailOAuth(getGmailOAuthConfigFromEnv());
-    oauth.setCredentials(account.tokens);
-    if (oauth.isTokenExpired(account.tokens)) {
-      const newTokens = await oauth.refreshAccessToken(account.tokens.refreshToken);
-      updateTokens({ accountId: account.id, tokens: newTokens });
-      oauth.setCredentials(newTokens);
-    }
-    return {
-      provider: account.provider,
-      backend,
-      accountId: account.id,
-      email: account.email,
-      gmail: createGmailClient(oauth),
-    };
+    const oauth = createGmailOAuth(getGmailOAuthConfigFromEnv(consent.profile));
+    oauth.bindAccountRefresh(async () => refreshAccountTokens(accountId, oauth.getCredentials()?.accessToken));
+    oauth.setCredentials(tokens);
+    return { provider: account.provider, backend, accountId: account.id, email: account.email, gmail: createGmailClient(oauth) };
   }
-
   if (account.provider === EmailProvider.OUTLOOK) {
-    const oauth = createOutlookOAuth(getOutlookOAuthConfigFromEnv());
-    oauth.setCredentials(account.tokens);
-    if (oauth.isTokenExpired(account.tokens)) {
-      const newTokens = await oauth.refreshAccessToken(account.tokens.refreshToken);
-      updateTokens({ accountId: account.id, tokens: newTokens });
-      oauth.setCredentials(newTokens);
-    }
-    const outlook = createOutlookClient(oauth, {
-      onTokensRefreshed: (tokens) => {
-        updateTokens({ accountId: account.id, tokens });
-      },
-    });
-    return {
-      provider: account.provider,
-      backend,
-      accountId: account.id,
-      email: account.email,
-      outlook,
-    };
+    const oauth = createOutlookOAuth(getOutlookOAuthConfigFromEnv(consent.profile));
+    oauth.bindAccountRefresh(async () => refreshAccountTokens(accountId, oauth.getCredentials()?.accessToken));
+    oauth.setCredentials(tokens);
+    return { provider: account.provider, backend, accountId: account.id, email: account.email, outlook: createOutlookClient(oauth) };
   }
 
   throw new Error(`Unsupported provider: ${account.provider}`);

@@ -8,6 +8,7 @@ const directory = mkdtempSync(join(tmpdir(), 'intentmail-imap-entry-'));
 const oldMask = process.umask();
 process.env.INTENTMAIL_DB_PATH = join(directory, 'state', 'mail.db');
 process.env.TEST_SYNC_PASSWORD = 'synthetic-password';
+const { approveFixtureAccount } = await import('../../tests/helpers/account-permissions.js');
 const { initDatabase, closeDatabase, getDatabase } = await import('../storage/database.js');
 const { registerImapAccount, runImapSync } = await import('../cli/commands/imap.js');
 const { issueAccessGrant, revokeAccessGrant, withAccessToken } = await import('../security/access.js');
@@ -34,7 +35,8 @@ afterAll(async () => { closeDatabase(); await server.close(); cert.cleanup(); pr
 
 describe('IMAP CLI and MCP', () => {
   it('registers only secret references and reports partial MCP progress without OAuth', async () => {
-    expect(readContentPolicy(id)).toEqual({ cloudProviders: [], externalClients: [], localModel: null });
+    expect(readContentPolicy(id)).toEqual({ cloudProviders: [], externalClients: [], localModel: null, exportsAllowed: false, archive: null });
+    approveFixtureAccount(id);
     server.append('INBOX', 'first'); server.append('INBOX', 'second'); server.append('Sent', 'sent');
     // Even malformed OAuth token fields must not be decrypted for an IMAP account.
     getDatabase().prepare("UPDATE accounts SET access_token='enc:v1:bad',refresh_token='enc:v1:bad',token_enc_version=1 WHERE id=?").run(id);

@@ -9,6 +9,7 @@ const directory = mkdtempSync(join(tmpdir(), 'intentmail-imap-sync-'));
 const oldMask = process.umask();
 process.env.INTENTMAIL_DB_PATH = join(directory, 'mail.db');
 process.env.TEST_SYNC_PASSWORD = 'synthetic-password';
+const { approveFixtureAccount } = await import('../../tests/helpers/account-permissions.js');
 const { initDatabase, closeDatabase, getDatabase } = await import('../storage/database.js');
 const { runMigrations } = await import('../storage/migrations.js');
 const { createAccount, getAccountById } = await import('../storage/services/account-storage.js');
@@ -26,6 +27,7 @@ let counter = 0;
 async function setup(options: Record<string, unknown> = {}, idle = true) {
   const server = await imapServer(certificates, idle); servers.push(server);
   const account = createAccount({ provider: EmailProvider.IMAP, email: `fixture-${++counter}@example.test` });
+  approveFixtureAccount(account.id);
   const connection = { host: '127.0.0.1', port: server.port, tls: 'implicit', user: account.email,
     password: { kind: 'env', name: 'TEST_SYNC_PASSWORD' }, preset: 'generic', readOnly: true, ca: certificates.cert.toString() };
   saveImapProfile(account.id, connection, options);
@@ -36,6 +38,18 @@ function emails(accountId: number) {
 }
 
 describe('read-only incremental IMAP archive', () => {
+  it('stops collection before opening IDLE when the owner revokes ingestion approval', async () => {
+    const { server, account } = await setup(); server.append('INBOX', 'before revocation');
+    const { writeContentPolicy } = await import('../security/content-policy.js');
+    const codes: string[] = [];
+    const collector = startImapCollector(account.id, () => writeContentPolicy(account.id, {}), code => codes.push(code));
+    await expect(collector.done).rejects.toThrow('disclosure');
+    expect(codes).toEqual(['IMAP_COLLECTOR_POLICY_DENIED']);
+    expect(server.commands.some(command => command.verb === 'IDLE')).toBe(false);
+    await vi.waitFor(() => expect(server.connections()).toBe(0));
+    expect(emails(account.id)).toHaveLength(1);
+  });
+
   it('backfills only the window, resumes bounded pages across restart, and later fetches only new UIDs', async () => {
     const { server, account } = await setup({ pageSize: 1, maxPages: 1 });
     server.append('INBOX', 'outside window', new Date(Date.now() - 60 * 86400_000));

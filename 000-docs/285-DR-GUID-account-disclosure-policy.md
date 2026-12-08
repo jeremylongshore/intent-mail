@@ -11,6 +11,8 @@ MCP, HTTP and Discord access. Malformed stored policies fail closed.
 
 | Permission | Required in addition to it | Effect |
 | --- | --- | --- |
+| `archive` | Account/provider authorization and application `read,sync` | Records personal/managed ownership and approval reference before ingestion |
+| `exportsAllowed` | Application `export` | Allows export operations |
 | `cloudProviders` | A valid account credential with `read,ai`, and provider credentials | Allows selected mail fields to the named model provider |
 | `localModel` | `read,ai`, an installed model and an owner-operated local Ollama service | Allows inference through the exact approved loopback endpoint and model |
 | `externalClients` | A valid credential with the capabilities needed by the operation | Allows account content and metadata to the named MCP, HTTP or Discord client surface |
@@ -40,7 +42,8 @@ intentmail policy show 1
 intentmail policy set 1 --file /private/intentmail/account-1-policy.json
 ```
 
-For private CLI access with no model use and no external clients, the file is:
+For reads of an existing private archive, with no model use, exports, ingestion,
+or external clients, the file is:
 
 ```json
 {}
@@ -68,7 +71,9 @@ the downstream client.
 
 During an upgrade, existing MCP/HTTP/Discord sessions stop returning account
 content until the local owner explicitly enables the intended client. Local CLI
-archive reads and independently authorized mail-provider sync continue to work.
+archive reads continue to work. Schema 13 additionally requires explicit
+`archive` approval before provider sync and `exportsAllowed` before exports;
+OAuth accounts need profile consent. See [headless consent](286-DR-GUID-headless-account-consent.md).
 Registration-only credentials have no existing account content to disclose;
 after registration, issue an account credential and set that account's policy.
 

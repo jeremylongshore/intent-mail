@@ -6,7 +6,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomBytes } from 'node:crypto';
 import { getDatabase } from '../storage/database.js';
-import { requireClientDisclosure, type ClientAudience } from './content-policy.js';
+import { requireClientDisclosure, requireExportPolicy, type ClientAudience } from './content-policy.js';
 
 export const CAPABILITIES = ['read', 'draft', 'write', 'send', 'sync', 'export', 'ai', 'contexts', 'manage-accounts', 'manage-rules'] as const;
 export type Capability = typeof CAPABILITIES[number];
@@ -114,6 +114,7 @@ export function requireAccess(...required: Capability[]): AccessGrant {
   const grant = lookup(context.hash);
   if (!required.every(c => grant.capabilities.includes(c))) deny();
   if (context.accountId !== undefined && !grant.accountIds.includes(context.accountId)) deny();
+  if (required.includes('export')) requireExportPolicy(context.accountId === undefined ? grant.accountIds : [context.accountId]);
   requireClientDisclosure(context.accountId === undefined ? grant.accountIds : [context.accountId], context.audience);
   return grant;
 }

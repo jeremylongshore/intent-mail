@@ -27,6 +27,7 @@ beforeAll(async () => {
     INSERT INTO rules (id, account_id, name, trigger, conditions, actions) VALUES
     (31, 1, 'allowed rule', 'manual', '[]', '[]'), (32, 2, 'forbidden rule', 'manual', '[]', '[]');
     INSERT INTO audit_log (id, rule_id, email_id, execution_result, state_before) VALUES (41, 32, 21, '{}', '{}');`);
+  (await import('../../tests/helpers/account-permissions.js')).approveFixtureAccount(1);
   readToken = issueAccessGrant({ label: 'read-only MCP', accountIds: [1] }).token;
   ownerToken = issueAccessGrant({ label: 'full scoped fixture', accountIds: [1], capabilities: [...CAPABILITIES] }).token;
 });

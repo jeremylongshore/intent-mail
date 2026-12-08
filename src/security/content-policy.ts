@@ -23,9 +23,12 @@ export const ContentPolicySchema = z.object({
   cloudProviders: z.array(z.enum(CLOUD_PROVIDERS)).max(5).default([]),
   externalClients: z.array(z.enum(['mcp', 'http', 'discord'])).max(3).default([]),
   localModel: local.nullable().default(null),
+  exportsAllowed: z.boolean().default(false),
+  archive: z.object({ ownership: z.enum(['personal', 'managed']), allowed: z.boolean(),
+    approvalReference: z.string().trim().min(1).max(200) }).strict().nullable().default(null),
 }).strict();
 export type ContentPolicy = z.infer<typeof ContentPolicySchema>;
-const empty: ContentPolicy = { cloudProviders: [], externalClients: [], localModel: null };
+const empty: ContentPolicy = { cloudProviders: [], externalClients: [], localModel: null, exportsAllowed: false, archive: null };
 export function readContentPolicy(accountId: number): ContentPolicy {
   try {
     const row = getDatabase().prepare('SELECT policy FROM account_content_policy WHERE account_id = ?').get(accountId) as { policy: string } | undefined;
@@ -70,4 +73,13 @@ export function rethrowDisclosure(error: unknown): void {
     if (e instanceof DisclosureDeniedError || e instanceof AccessDeniedError) throw e;
     seen.add(e);
   }
+}
+
+/** Explicit owner approval is required before ingestion, including trusted collectors. */
+export function requireIngestionPolicy(accountId: number): void {
+  if (hasAccessContext()) { requireAccess('read', 'sync'); requireAccount(accountId); }
+  if (!readContentPolicy(accountId).archive?.allowed) throw new DisclosureDeniedError();
+}
+export function requireExportPolicy(ids: readonly number[]): void {
+  if (!ids.length || !ids.every(id => readContentPolicy(id).exportsAllowed)) throw new DisclosureDeniedError();
 }

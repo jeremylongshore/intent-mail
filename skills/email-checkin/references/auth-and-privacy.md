@@ -30,11 +30,18 @@ that content remains local unless local inference is actually selected.
 
 1. Configure provider client credentials outside the conversation using the
    repository's `.env.example` and setup guide.
-2. Start the explicit `mail_auth_start` flow for Gmail or Outlook.
-3. Complete consent through the provider page and callback.
-4. Verify the account appears in `mail_list_accounts` before syncing.
-5. If authorization expires, restart the documented OAuth flow; never ask the
-   user to provide access or refresh tokens in chat.
+2. Start `mail_auth_start` for Gmail or Outlook with the default `archive`
+   profile. It returns a browser URL and session ID; it does not launch a browser.
+3. Complete consent through the provider page and loopback callback, then poll
+   `mail_auth_complete` with only `sessionId`. For SSH, forward the registered
+   callback port from the laptop; see the headless consent guide in `000-docs/286`.
+4. Verify account consent and `ingestionApproved` in `mail_list_accounts` before
+   syncing. The owner must explicitly record personal/managed archive approval;
+   application `sync` alone does not approve ingestion. MCP content access also
+   needs the account's `mcp` disclosure permission.
+5. Renew an existing account using its ID and an authorized `manage-accounts`
+   credential. Never ask for authorization codes, PKCE verifiers, or tokens in
+   chat. A broader write/send profile requires a new explicit consent flow.
 
 ## Safe sync defaults
 

@@ -242,6 +242,7 @@ export function updateTokens(input: UpdateTokensInput): void {
         refresh_token = ?,
         token_expires_at = ?,
         token_enc_version = 1,
+        token_revision = token_revision + 1,
         updated_at = datetime('now')
     WHERE id = ?
   `);

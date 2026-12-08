@@ -1,3 +1,4 @@
+import { requireIngestionPolicy, rethrowDisclosure } from '../../security/content-policy.js';
 import { safeDiagnostic } from '../../security/diagnostics.js';
 /**
  * Outlook Delta Sync
@@ -28,6 +29,7 @@ async function fetchAttachmentMetadata(
       providerAttachmentId: att.id,
     }));
   } catch (error) {
+    rethrowDisclosure(error);
     console.error(`Failed to fetch attachments for message ${messageId}:`, safeDiagnostic(error));
     return [];
   }
@@ -110,6 +112,7 @@ export class OutlookSync {
     deltaLink: string;
     syncedAt: string;
   }> {
+    requireIngestionPolicy(this.accountId);
     console.error('Starting initial Outlook sync...');
 
     let messagesAdded = 0;
@@ -117,6 +120,7 @@ export class OutlookSync {
 
     // Fetch messages in pages
     while (messagesAdded < maxMessages) {
+      requireIngestionPolicy(this.accountId);
       const response = await this.client.listMessages({
         maxResults: Math.min(250, maxMessages - messagesAdded),
         pageToken: nextPageToken,
@@ -125,11 +129,14 @@ export class OutlookSync {
       // Process messages
       for (const message of response.value) {
         const emailInput = graphMessageToEmail(message, this.accountId);
+        requireIngestionPolicy(this.accountId);
         const email = upsertEmail(emailInput);
 
         // Fetch and save attachment metadata if message has attachments
         if (message.hasAttachments) {
+          requireIngestionPolicy(this.accountId);
           const attachmentMetadata = await fetchAttachmentMetadata(this.client, message.id);
+          requireIngestionPolicy(this.accountId);
           if (attachmentMetadata.length > 0) {
             upsertAttachmentsForEmail(email.id!, attachmentMetadata);
           }
@@ -153,9 +160,11 @@ export class OutlookSync {
     }
 
     // Get delta link for future incremental syncs
+    requireIngestionPolicy(this.accountId);
     const deltaResponse = await this.client.getDelta();
     const deltaLink = deltaResponse['@odata.deltaLink'] || '';
 
+    requireIngestionPolicy(this.accountId);
     return {
       messagesAdded,
       deltaLink,
@@ -183,6 +192,7 @@ export class OutlookSync {
 
     // Fetch delta changes
     while (true) {
+      requireIngestionPolicy(this.accountId);
       const response = await this.client.getDelta(currentDeltaLink);
 
       // Process changes
@@ -195,11 +205,14 @@ export class OutlookSync {
         }
 
         const emailInput = graphMessageToEmail(message, this.accountId);
+        requireIngestionPolicy(this.accountId);
         const email = upsertEmail(emailInput);
 
         // Fetch and save attachment metadata if message has attachments
         if (message.hasAttachments) {
+          requireIngestionPolicy(this.accountId);
           const attachmentMetadata = await fetchAttachmentMetadata(this.client, message.id);
+          requireIngestionPolicy(this.accountId);
           if (attachmentMetadata.length > 0) {
             upsertAttachmentsForEmail(email.id!, attachmentMetadata);
           }
@@ -221,6 +234,7 @@ export class OutlookSync {
       }
     }
 
+    requireIngestionPolicy(this.accountId);
     return {
       messagesAdded,
       messagesDeleted,

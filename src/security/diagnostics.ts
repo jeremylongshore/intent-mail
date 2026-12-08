@@ -3,6 +3,11 @@ import { ZodError } from 'zod';
 import { AccessDeniedError } from './access.js';
 const messages: Readonly<Record<string, string>> = Object.freeze({
   ACCESS_DENIED: 'Access denied',
+  OAUTH_REAUTHORIZE_REQUIRED: 'Account consent needs renewal; run auth connect for this account',
+  OAUTH_REFRESH_BUSY: 'Account token refresh is busy; retry shortly',
+  OAUTH_CONSENT_DENIED: 'Account consent does not permit this operation',
+  OAUTH_SESSION_INVALID: 'Authorization session is invalid, expired or already used',
+  OAUTH_CONFIGURATION: 'OAuth configuration or provider response is invalid',
   DISCLOSURE_DENIED: 'Account disclosure policy denies this destination',
   ARCHIVE_KEY_UNAVAILABLE: 'Archive key is missing, unsafe or incorrect',
   SECRET_UNAVAILABLE: 'Secret source is missing, unsafe, revoked or invalid',

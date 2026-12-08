@@ -28,6 +28,9 @@ export function rotateArchiveKey(referenceFile: string): { accounts: number; rot
       const rekey = (value: string | null) => value === null ? null : encryptWithKey(decryptWithKey(value, old), next);
       update.run(rekey(row.access_token), rekey(row.refresh_token), row.id);
     }
+    if (db.prepare("SELECT 1 FROM sqlite_schema WHERE name='oauth_sessions'").get()) {
+      db.prepare("UPDATE oauth_sessions SET status='expired',verifier=NULL WHERE status IN ('pending','exchanging')").run();
+    }
     db.prepare("UPDATE credential_key_state SET key_check=?,updated_at=datetime('now') WHERE singleton=1").run(keyCheck(next));
     return { accounts: rows.length, rotated: true as const, restartRequired: true as const };
   }).immediate();

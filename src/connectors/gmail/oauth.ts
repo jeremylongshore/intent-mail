@@ -7,6 +7,8 @@
 import { randomBytes, createHash } from 'crypto';
 import { google } from 'googleapis';
 import { GmailOAuthConfig, GmailTokens } from './types.js';
+import { consentScopes, ConsentError, type OAuthProfile } from '../../security/oauth-consent.js';
+import { guardOAuthRequest } from '../../security/provider-policy.js';
 import { guardArchiveKeyAvailable } from '../../security/provider-policy.js';
 
 // Use OAuth2Client type from googleapis to avoid version conflicts
@@ -16,12 +18,7 @@ type OAuth2Client = InstanceType<typeof google.auth.OAuth2>;
  * Required Gmail API scopes
  * https://developers.google.com/gmail/api/auth/scopes
  */
-export const GMAIL_SCOPES = [
-  'https://www.googleapis.com/auth/gmail.readonly', // Read emails
-  'https://www.googleapis.com/auth/gmail.modify', // Modify labels
-  'https://www.googleapis.com/auth/gmail.send', // Send emails
-  'https://www.googleapis.com/auth/gmail.labels', // Manage labels
-];
+export const GMAIL_SCOPES = consentScopes('gmail', 'archive');
 
 /**
  * PKCE code verifier generator
@@ -45,6 +42,8 @@ function generateCodeChallenge(verifier: string): string {
 export class GmailOAuth {
   private oauth2Client: OAuth2Client;
   private codeVerifier?: string;
+  private credentials: GmailTokens | null = null;
+  private accountRefresh?: () => Promise<GmailTokens>;
 
   constructor(private config: GmailOAuthConfig) {
     this.oauth2Client = new google.auth.OAuth2(
@@ -55,10 +54,11 @@ export class GmailOAuth {
     const transport = this.oauth2Client.transporter;
     const request = transport.request.bind(transport);
     transport.request = <T>(options: Parameters<typeof transport.request>[0] = {}) => {
-      guardArchiveKeyAvailable();
+      guardArchiveKeyAvailable(); guardOAuthRequest();
       const adapter = options.adapter;
-      return request<T>({ ...options, adapter: (attempt, defaultAdapter) => {
-        try { guardArchiveKeyAvailable(); }
+      const tokenRequest = /\/(token|tokeninfo)$/.test(new URL(String(options.url)).pathname);
+      return request<T>({ ...options, timeout: 20000, ...(tokenRequest ? { retry: false, maxRedirects: 0 } : {}), adapter: (attempt, defaultAdapter) => {
+        try { guardArchiveKeyAvailable(); guardOAuthRequest(); }
         catch (error) { attempt.retry = false; throw error; }
         return adapter ? adapter(attempt, defaultAdapter) : defaultAdapter(attempt);
       } });
@@ -69,17 +69,20 @@ export class GmailOAuth {
    * Generate authorization URL with PKCE
    * User should be redirected to this URL to grant access
    */
-  getAuthorizationUrl(): { url: string; codeVerifier: string } {
+  getAuthorizationUrl(state: string): { url: string; codeVerifier: string } {
+    if (!/^[A-Za-z0-9_-]{43}$/.test(state)) throw new ConsentError('OAUTH_SESSION_INVALID');
     // Generate PKCE parameters
     this.codeVerifier = generateCodeVerifier();
     const codeChallenge = generateCodeChallenge(this.codeVerifier);
 
     const url = this.oauth2Client.generateAuthUrl({
+      state,
+      include_granted_scopes: false,
       access_type: 'offline', // Request refresh token
       scope: this.config.scopes,
       prompt: 'consent', // Force consent screen to get refresh token
       code_challenge: codeChallenge,
-      code_challenge_method: 'S256' as any, // PKCE SHA-256 (type not properly exported by google-auth-library)
+      code_challenge_method: 'S256' as NonNullable<Parameters<OAuth2Client['generateAuthUrl']>[0]>['code_challenge_method'], // PKCE SHA-256 (type not properly exported by google-auth-library)
     });
 
     return {
@@ -105,15 +108,17 @@ export class GmailOAuth {
       throw new Error('Failed to obtain access token or refresh token');
     }
 
+    if (!tokens.scope) tokens.scope = (await this.oauth2Client.getTokenInfo(tokens.access_token)).scopes.join(' ');
     // Calculate expiration time
     const expiresAt = new Date(
-      Date.now() + (tokens.expiry_date || 3600 * 1000)
+      tokens.expiry_date ?? (Date.now() + 3600 * 1000)
     ).toISOString();
 
     return {
       accessToken: tokens.access_token,
       refreshToken: tokens.refresh_token,
       expiresAt,
+      grantedScopes: tokens.scope?.split(/\s+/).filter(Boolean),
     };
   }
 
@@ -121,6 +126,8 @@ export class GmailOAuth {
    * Refresh access token using refresh token
    */
   async refreshAccessToken(refreshToken: string): Promise<GmailTokens> {
+    guardOAuthRequest();
+    if (this.accountRefresh) return this.accountRefresh();
     this.oauth2Client.setCredentials({
       refresh_token: refreshToken,
     });
@@ -133,13 +140,14 @@ export class GmailOAuth {
 
     // Calculate expiration time
     const expiresAt = new Date(
-      Date.now() + (credentials.expiry_date || 3600 * 1000)
+      credentials.expiry_date ?? (Date.now() + 3600 * 1000)
     ).toISOString();
 
     return {
       accessToken: credentials.access_token,
-      refreshToken: refreshToken, // Refresh token doesn't change
+      refreshToken: credentials.refresh_token || refreshToken,
       expiresAt,
+      grantedScopes: credentials.scope?.split(/\s+/).filter(Boolean),
     };
   }
 
@@ -148,11 +156,25 @@ export class GmailOAuth {
    * Used before making API calls
    */
   setCredentials(tokens: GmailTokens): void {
+    this.credentials = { ...tokens };
+    const expiry = Date.parse(tokens.expiresAt);
     this.oauth2Client.setCredentials({
       access_token: tokens.accessToken,
-      refresh_token: tokens.refreshToken,
-      expiry_date: new Date(tokens.expiresAt).getTime(),
+      ...(this.accountRefresh ? {} : { refresh_token: tokens.refreshToken }),
+      // Google treats zero/NaN as "no expiry"; force expired tokens to refresh.
+      expiry_date: Number.isFinite(expiry) ? Math.max(1, expiry) : 1,
     });
+  }
+
+  getCredentials(): GmailTokens | null { return this.credentials ? { ...this.credentials } : null; }
+  bindAccountRefresh(refresh: () => Promise<GmailTokens>): void {
+    this.accountRefresh = refresh;
+    this.oauth2Client.forceRefreshOnFailure = true;
+    this.oauth2Client.refreshHandler = async () => {
+      const tokens = await refresh(); this.setCredentials(tokens);
+      return { access_token: tokens.accessToken, expiry_date: Date.parse(tokens.expiresAt) };
+    };
+    if (this.credentials) this.setCredentials(this.credentials);
   }
 
   /**
@@ -172,7 +194,7 @@ export class GmailOAuth {
     const now = Date.now();
     const fiveMinutes = 5 * 60 * 1000;
 
-    return expiresAt - now < fiveMinutes;
+    return !Number.isFinite(expiresAt) || expiresAt - now < fiveMinutes;
   }
 
   /**
@@ -194,7 +216,7 @@ export function createGmailOAuth(config: GmailOAuthConfig): GmailOAuth {
 /**
  * Get OAuth config from environment variables
  */
-export function getGmailOAuthConfigFromEnv(): GmailOAuthConfig {
+export function getGmailOAuthConfigFromEnv(profile: OAuthProfile = 'archive'): GmailOAuthConfig {
   const clientId = process.env.GMAIL_CLIENT_ID;
   const clientSecret = process.env.GMAIL_CLIENT_SECRET;
   const redirectUri = process.env.GMAIL_REDIRECT_URI || 'http://localhost:3000/oauth/callback';
@@ -209,6 +231,6 @@ export function getGmailOAuthConfigFromEnv(): GmailOAuthConfig {
     clientId,
     clientSecret,
     redirectUri,
-    scopes: GMAIL_SCOPES,
+    scopes: consentScopes('gmail', profile),
   };
 }

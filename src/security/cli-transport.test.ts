@@ -55,7 +55,7 @@ describe('CLI authorization and archive parity', () => {
     expect(JSON.parse((await cli(['policy', 'show', '1'])).stdout).policy.cloudProviders).toEqual(['openai']);
     writeFileSync(policyFile, '{}');
     const cleared = await cli(['policy', 'set', '1', '--file', policyFile]);
-    expect(cleared.code).toBe(0); expect(JSON.parse(cleared.stdout).policy).toEqual({ cloudProviders: [], externalClients: [], localModel: null });
+    expect(cleared.code).toBe(0); expect(JSON.parse(cleared.stdout).policy).toEqual({ cloudProviders: [], externalClients: [], localModel: null, exportsAllowed: false, archive: null });
     for (const account of ['0', 'not-an-id', '9007199254740992']) expect((await cli(['policy', 'show', account])).code).toBe(1);
   }, 30_000);
   it('fails closed without a credential for inbox, search, compose and IMAP collection', async () => {

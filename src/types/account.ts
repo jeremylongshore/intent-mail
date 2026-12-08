@@ -64,6 +64,7 @@ export const OAuthTokensSchema = z.object({
   accessToken: z.string(),
   refreshToken: z.string(),
   expiresAt: z.string(),  // ISO 8601
+  grantedScopes: z.array(z.string()).optional(),
 });
 
 export type OAuthTokens = z.infer<typeof OAuthTokensSchema>;

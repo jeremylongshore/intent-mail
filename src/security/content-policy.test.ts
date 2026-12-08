@@ -89,7 +89,7 @@ describe('account disclosure and real model adapters', () => {
     rawPolicy({ cloudProviders: ['unknown'] }); expect(() => readContentPolicy(1)).toThrow('disclosure');
     expect(() => writeContentPolicy(99, {})).toThrow('unavailable');
     expect(() => writeContentPolicy(1, { telemetry: true })).toThrow();
-    expect(readContentPolicy(2)).toEqual({ cloudProviders: [], externalClients: [], localModel: null });
+    expect(readContentPolicy(2)).toEqual({ cloudProviders: [], externalClients: [], localModel: null, exportsAllowed: false, archive: null });
     getDatabase().exec('DELETE FROM account_content_policy WHERE account_id=2');
     expect(readContentPolicy(2).cloudProviders).toEqual([]);
   });

@@ -121,7 +121,7 @@ npm install
 3. Enable **Gmail API**: https://console.cloud.google.com/apis/library/gmail.googleapis.com
 4. Create **OAuth 2.0 Client ID**:
    - Application type: **Web application**
-   - Authorized redirect URIs: `http://localhost:3000/oauth/callback`
+   - Authorized redirect URIs: `http://127.0.0.1:3000/oauth/callback`
 5. Copy the **Client ID** and **Client Secret**
 
 **Configure environment:**
@@ -135,7 +135,7 @@ cp .env.example .env
 # .env
 GMAIL_CLIENT_ID=your-client-id.apps.googleusercontent.com
 GMAIL_CLIENT_SECRET=your-client-secret
-GMAIL_REDIRECT_URI=http://localhost:3000/oauth/callback
+GMAIL_REDIRECT_URI=http://127.0.0.1:3000/oauth/callback
 ```
 
 **Set up OAuth consent screen** (required by Google):
@@ -199,9 +199,13 @@ In Claude Desktop:
 Use mail_auth_start with provider: gmail
 ```
 
-Complete the OAuth flow and record the resulting account ID. As the local owner,
+Open the returned `authUrl`, then poll `mail_auth_complete` with its `sessionId`.
+The default `archive` profile requests read-only mail scopes. For a laptop browser
+while using SSH, follow the [headless consent guide](000-docs/286-DR-GUID-headless-account-consent.md).
+Record the resulting account ID. As the local owner,
 issue a separate read credential for that ID and update the MCP credential-file
-path. Explicitly enable `mcp` in that account's disclosure policy before reading
+path. Record explicit `archive` approval before syncing, including for IMAP;
+existing OAuth accounts require fresh consent evidence after upgrading. Explicitly enable `mcp` in that account's disclosure policy before reading
 mail through the agent. Revoke the registration credential when setup is complete. Use the
 [account access guide](000-docs/281-DR-GUID-account-access-credentials.md) for
 capability selection, revocation and the private web workflow.

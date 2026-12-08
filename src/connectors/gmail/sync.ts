@@ -1,3 +1,4 @@
+import { requireIngestionPolicy, rethrowDisclosure } from '../../security/content-policy.js';
 import { safeDiagnostic } from '../../security/diagnostics.js';
 /**
  * Gmail Delta Sync
@@ -208,6 +209,7 @@ export class GmailSync {
 
     do {
       // List messages (defaults to inbox)
+      requireIngestionPolicy(this.accountId);
       const listResult = await this.client.listMessages({
         maxResults: Math.min(100, maxMessages - messagesAdded),
         pageToken,
@@ -219,6 +221,7 @@ export class GmailSync {
 
       // Fetch full message details
       const messageIds = listResult.messages.map((m) => m.id);
+      requireIngestionPolicy(this.accountId);
       const messages = await this.client.batchGetMessages(
         messageIds,
         GmailMessageFormat.FULL
@@ -228,16 +231,19 @@ export class GmailSync {
       for (const gmailMessage of messages) {
         try {
           const emailData = parseGmailMessage(gmailMessage, this.accountId);
+          requireIngestionPolicy(this.accountId);
           const email = await upsertEmail(emailData);
 
           // Extract and save attachment metadata
           const attachmentMetadata = extractAttachmentMetadata(gmailMessage);
           if (attachmentMetadata.length > 0) {
+            requireIngestionPolicy(this.accountId);
             upsertAttachmentsForEmail(email.id!, attachmentMetadata);
           }
 
           messagesAdded++;
         } catch (error) {
+          rethrowDisclosure(error);
           console.error(
             `Failed to parse message ${gmailMessage.id}:`,
             safeDiagnostic(error)
@@ -251,11 +257,15 @@ export class GmailSync {
     } while (pageToken && messagesAdded < maxMessages);
 
     // Get current historyId for future delta syncs
+    requireIngestionPolicy(this.accountId);
+    const lastList = await this.client.listMessages({ maxResults: 1 });
+    requireIngestionPolicy(this.accountId);
     const lastMessage = await this.client.getMessage(
-      (await this.client.listMessages({ maxResults: 1 })).messages[0].id,
+      lastList.messages[0].id,
       GmailMessageFormat.MINIMAL
     );
 
+    requireIngestionPolicy(this.accountId);
     return {
       messagesAdded,
       messagesDeleted: 0,
@@ -285,6 +295,7 @@ export class GmailSync {
 
     do {
       // Get history changes
+      requireIngestionPolicy(this.accountId);
       const historyResult = await this.client.listHistory({
         startHistoryId,
         historyTypes: [
@@ -308,21 +319,25 @@ export class GmailSync {
             processedMessageIds.add(added.message.id);
 
             try {
+              requireIngestionPolicy(this.accountId);
               const gmailMessage = await this.client.getMessage(
                 added.message.id,
                 GmailMessageFormat.FULL
               );
               const emailData = parseGmailMessage(gmailMessage, this.accountId);
+              requireIngestionPolicy(this.accountId);
               const email = await upsertEmail(emailData);
 
               // Extract and save attachment metadata
               const attachmentMetadata = extractAttachmentMetadata(gmailMessage);
               if (attachmentMetadata.length > 0) {
+                requireIngestionPolicy(this.accountId);
                 upsertAttachmentsForEmail(email.id!, attachmentMetadata);
               }
 
               messagesAdded++;
             } catch (error) {
+              rethrowDisclosure(error);
               console.error(
                 `Failed to sync added message ${added.message.id}:`,
                 safeDiagnostic(error)
@@ -340,10 +355,12 @@ export class GmailSync {
                 (m) => m.getEmailByProviderMessageId(this.accountId, deleted.message.id)
               );
               if (email) {
+                requireIngestionPolicy(this.accountId);
                 await deleteEmail(email.id);
                 messagesDeleted++;
               }
             } catch (error) {
+              rethrowDisclosure(error);
               console.error(
                 `Failed to delete message ${deleted.message.id}:`,
                 safeDiagnostic(error)
@@ -365,21 +382,25 @@ export class GmailSync {
 
             try {
               // Re-fetch message to get updated labels
+              requireIngestionPolicy(this.accountId);
               const gmailMessage = await this.client.getMessage(
                 messageId,
                 GmailMessageFormat.FULL
               );
               const emailData = parseGmailMessage(gmailMessage, this.accountId);
+              requireIngestionPolicy(this.accountId);
               const email = await upsertEmail(emailData);
 
               // Extract and save attachment metadata
               const attachmentMetadata = extractAttachmentMetadata(gmailMessage);
               if (attachmentMetadata.length > 0) {
+                requireIngestionPolicy(this.accountId);
                 upsertAttachmentsForEmail(email.id!, attachmentMetadata);
               }
 
               labelsChanged++;
             } catch (error) {
+              rethrowDisclosure(error);
               console.error(
                 `Failed to update labels for message ${messageId}:`,
                 safeDiagnostic(error)
@@ -396,6 +417,7 @@ export class GmailSync {
       `Delta sync complete: +${messagesAdded} -${messagesDeleted} ~${labelsChanged} messages`
     );
 
+    requireIngestionPolicy(this.accountId);
     return {
       messagesAdded,
       messagesDeleted,

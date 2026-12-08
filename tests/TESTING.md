@@ -27,7 +27,7 @@ security policy is weakened to run nested namespaces. See
 Model disclosure tests use synthetic accounts and canary content with all six real
 provider adapters and an intercepted network boundary. MCP/HTTP transport tests
 require explicit client opt-in in positive fixtures and test default denial and
-revocation. Local-only policy still permits the synthetic TLS IMAP collector.
+revocation. Explicit archive approval permits the synthetic TLS IMAP collector while model/client disclosure remains denied.
 See [guide 285](../000-docs/285-DR-GUID-account-disclosure-policy.md).
 
 ## Thresholds
@@ -167,3 +167,9 @@ each file clears `low: 60`.
 
 No `RTM.md` / `PERSONAS.md` / `JOURNEYS.md` yet (no MUST/SHOULD requirements
 declared). Add when formal requirements traceability is needed.
+
+Consent regression evidence lives in `src/security/oauth-consent.test.ts`: synthetic
+provider exchanges, real loopback CLI callbacks, independent process refresh races,
+SDK/Graph retry integration, and mid-flight revocation. Positive ingestion/export
+fixtures explicitly approve isolated temporary accounts; no live policy is changed.
+See [guide 286](../000-docs/286-DR-GUID-headless-account-consent.md).

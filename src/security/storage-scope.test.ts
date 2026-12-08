@@ -136,6 +136,7 @@ describe('account scope before data retrieval', () => {
   }, writeToken));
 
   it('scopes shared analytics sync/counts/queries and exports only the selected account', async () => {
+    (await import('../../tests/helpers/account-permissions.js')).approveFixtureAccount(1);
     await syncAllEmails();
     await scoped(async () => {
       expect(await getSyncStatus()).toMatchObject({ sqliteEmails: 2, duckdbEmails: 2, sqliteAttachments: 2, duckdbAttachments: 2 });

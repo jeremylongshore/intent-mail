@@ -46,7 +46,17 @@ access.command('revoke <id>').description('Revoke a credential immediately').act
   const { revokeCredential } = await import('./commands/access.js'); await revokeCredential(id);
 });
 
-const policy = program.command('policy').description('Manage per-account AI and client disclosure permissions as the local owner');
+const auth = program.command('auth').description('Authorize read-only archive access from a laptop through SSH');
+auth.command('connect <provider>').option('--profile <profile>', 'Explicit consent: archive, write, send, full', 'archive')
+  .option('--account <id>', 'Renew this authorized account; provider identity must match')
+  .option('--port <port>', 'Loopback callback port forwarded from your laptop', '3000')
+  .option('--display-name <name>', 'Account display name')
+  .action(async (provider: string, options) => { const { connectAccount } = await import('./commands/auth.js'); await connectAccount(provider, options); });
+auth.command('status <accountId>').action(async (accountId: string) => {
+  const { showConsent } = await import('./commands/auth.js'); await showConsent(accountId);
+});
+
+const policy = program.command('policy').description('Manage per-account archive, export, AI and client permissions as the local owner');
 policy.command('show <accountId>').action(async (accountId: string) => {
   const { manageContentPolicy } = await import('./commands/policy.js'); await manageContentPolicy(accountId);
 });

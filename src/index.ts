@@ -21,6 +21,7 @@ import { allTools } from './mcp/registry.js';
 import { canDiscoverTool } from './security/tool-policy.js';
 import { withAccessToken, requireAccess } from './security/access.js';
 import { readAccessTokenFile } from './security/credential-file.js';
+import { shutdownConsentListeners } from './connectors/oauth-session.js';
 import { initDatabase, closeDatabase } from './storage/database.js';
 import { runMigrations } from './storage/migrations.js';
 import { initSyncMetricsTable } from './storage/services/sync-metrics.js';
@@ -85,20 +86,20 @@ export function runServer(): void {
   // Graceful shutdown handler
   process.on('SIGINT', () => {
     console.error('Shutting down gracefully...');
-    closeDatabase();
+    shutdownConsentListeners(); closeDatabase();
     process.exit(0);
   });
 
   process.on('SIGTERM', () => {
     console.error('Shutting down gracefully...');
-    closeDatabase();
+    shutdownConsentListeners(); closeDatabase();
     process.exit(0);
   });
 
   // Run server
   startServer().catch((error) => {
     console.error('Server error:', safeDiagnostic(error));
-    closeDatabase();
+    shutdownConsentListeners(); closeDatabase();
     process.exit(1);
   });
 }

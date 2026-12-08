@@ -21,6 +21,7 @@ export interface GmailTokens {
   accessToken: string;
   refreshToken: string;
   expiresAt: string; // ISO 8601
+  grantedScopes?: string[];
 }
 
 /**

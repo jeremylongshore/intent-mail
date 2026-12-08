@@ -258,6 +258,28 @@ migrations.push({ version: 12, name: 'account_content_disclosure_policy', checks
   );
 ` });
 
+migrations.push({ version: 13, name: 'provider_consent_and_oauth_sessions', checksum: '', up: `
+  ALTER TABLE accounts ADD COLUMN token_revision INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE account_consent (
+    account_id INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+    profile TEXT NOT NULL, scopes TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('active','reauthorize','revoked')),
+    revision INTEGER NOT NULL DEFAULT 1,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE TABLE oauth_sessions (
+    id TEXT PRIMARY KEY, state_hash TEXT NOT NULL UNIQUE, principal TEXT NOT NULL,
+    provider TEXT NOT NULL, profile TEXT NOT NULL, redirect_uri TEXT NOT NULL,
+    verifier TEXT, account_id INTEGER REFERENCES accounts(id) ON DELETE CASCADE,
+    display_name TEXT, status TEXT NOT NULL, expires_at INTEGER NOT NULL,
+    result_account_id INTEGER REFERENCES accounts(id) ON DELETE CASCADE
+  );
+  CREATE TABLE oauth_refresh_leases (
+    account_id INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+    owner TEXT NOT NULL, expires_at INTEGER NOT NULL
+  );
+` });
+
 // Calculate checksums for all migrations
 migrations.forEach((migration) => {
   migration.checksum = calculateChecksum(migration.up);

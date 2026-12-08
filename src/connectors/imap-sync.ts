@@ -1,3 +1,4 @@
+import { requireIngestionPolicy, DisclosureDeniedError } from '../security/content-policy.js';
 import type { ImapFlow, FetchMessageObject, ListResponse } from 'imapflow';
 import { simpleParser, type AddressObject } from 'mailparser';
 import { createHash } from 'node:crypto';
@@ -21,6 +22,7 @@ export class ImapSyncError extends Error {
 }
 function fail(code: string): never { throw new ImapSyncError(code); }
 function active(accountId: number, signal?: AbortSignal): void {
+  requireIngestionPolicy(accountId);
   if (signal?.aborted) fail('CANCELLED');
   if (!getAccountById(accountId)?.isActive) fail('ACCOUNT_INACTIVE');
 }
@@ -163,7 +165,7 @@ export async function syncImapAccount(accountId: number, options: { maxMessages?
     options.signal?.addEventListener('abort', abort, { once: true });
     return await syncImapSession(client, profile, options);
   } catch (error) {
-    if (error instanceof ImapSyncError) throw error;
+    if (error instanceof ImapSyncError || error instanceof DisclosureDeniedError) throw error;
     return fail('PROVIDER_OR_STORAGE_FAILURE');
   } finally {
     options.signal?.removeEventListener('abort', abort);

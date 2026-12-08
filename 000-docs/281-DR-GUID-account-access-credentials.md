@@ -280,3 +280,7 @@ with stub transports. `tui-actions.test.ts` drives actual Ink keyboard input to
 verify failed mutations do not appear successful. `ai-dispatch.test.ts` verifies
 authorization at the real model router's dispatch and failover boundaries.
 The IMAP entry-point test also verifies watch termination on revocation.
+
+Schema 13 adds provider consent independently of these access credentials. Use
+[guide 286](286-DR-GUID-headless-account-consent.md) for SSH consent, existing-account
+renewal, explicit ingestion/export approval, and managed-account records.

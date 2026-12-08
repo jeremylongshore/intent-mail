@@ -1,3 +1,4 @@
+import { requireIngestionPolicy, DisclosureDeniedError } from '../security/content-policy.js';
 import type { ImapFlow } from 'imapflow';
 import { connectImapSession } from '../connectors/imap-session.js';
 import { syncImapAccount, type ImapSyncResult } from '../connectors/imap-sync.js';
@@ -67,9 +68,11 @@ export function startImapCollector(accountId: number, onResult: (result: ImapSyn
         onResult(result);
         if (signal.aborted) return;
         if (!result.caughtUp) { await delay(10, signal); continue; }
+        requireIngestionPolicy(accountId);
         client = await connectImapSession(profile.connection);
         await waitForImapChange(client, Math.max(0, started + interval - Date.now()), signal);
       } catch (error) {
+        if (error instanceof DisclosureDeniedError) { onError('IMAP_COLLECTOR_POLICY_DENIED'); throw error; }
         if (error instanceof AccessDeniedError) { onError('IMAP_COLLECTOR_ACCESS_DENIED'); return; }
         if (error instanceof SecretUnavailableError) { onError('IMAP_COLLECTOR_SECRET_UNAVAILABLE'); return; }
         if (!signal.aborted) { onError('IMAP_COLLECTOR_RETRY'); await delay(interval, signal); }

@@ -8,7 +8,11 @@ import { OutlookOAuth } from '../connectors/outlook/oauth.js';
 import { OutlookClient } from '../connectors/outlook/client.js';
 let db: ReturnType<typeof accessFixture>;
 vi.mock('../storage/database.js', () => ({ getDatabase: () => db, isDatabaseOpen: () => !!db }));
-beforeAll(() => { db = accessFixture(); });
+beforeAll(() => {
+  db = accessFixture();
+  db.exec(`CREATE TABLE account_consent(account_id INTEGER PRIMARY KEY,profile TEXT,scopes TEXT,status TEXT,revision INTEGER);
+    INSERT INTO account_consent VALUES(1,'full','["synthetic-scope"]','active',1);`);
+});
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 afterAll(() => db.close());
 const grant = (capabilities: ('read' | 'write' | 'send' | 'sync')[]) => issueAccessGrant({ label: 'provider fixture', accountIds: [1], capabilities });

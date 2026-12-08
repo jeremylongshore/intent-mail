@@ -12,7 +12,7 @@ process.env.INTENTMAIL_MASTER_KEY_FILE = oldFile;
 const { initDatabase, getDatabase, closeDatabase } = await import('./database.js');
 const { runMigrations } = await import('./migrations.js');
 const { createArchiveKeyFile, rotateArchiveKey } = await import('./key-rotation.js');
-const { getMasterKey, decryptToken } = await import('./token-crypto.js');
+const { getMasterKey, decryptToken, encryptToken } = await import('./token-crypto.js');
 const { createAccount, getAccountById, updateTokens } = await import('./services/account-storage.js');
 const { issueAccessGrant, withAccessToken } = await import('../security/access.js');
 let backup: string;
@@ -24,6 +24,8 @@ beforeAll(async () => {
   for (const email of ['one@example.invalid', 'two@example.invalid']) createAccount({ provider: 'gmail' as never, email,
     tokens: { accessToken: 'ACCESS_CANARY', refreshToken: 'REFRESH_CANARY', expiresAt: '2099-01-01' } });
   getDatabase().exec("INSERT INTO emails(account_id,provider_message_id,from_address,to_addresses,subject,date) VALUES(1,'fixture','sender@example.invalid','[]','preserved mail','2026-01-01')");
+  getDatabase().prepare(`INSERT INTO oauth_sessions(id,state_hash,principal,provider,profile,redirect_uri,verifier,status,expires_at)
+    VALUES('synthetic-session','synthetic-state','owner','gmail','archive','http://127.0.0.1:3000/oauth/callback',?,'pending',?)`).run(encryptToken('SYNTHETIC_PKCE_CANARY'), Date.now() + 300000);
   backup = join(root, 'archive-backup.db'); await getDatabase().backup(backup); chmodSync(backup, 0o600);
 });
 afterAll(() => { closeDatabase(); process.umask(mask); delete process.env.INTENTMAIL_MASTER_KEY_FILE; rmSync(root, { recursive: true, force: true }); });
@@ -43,6 +45,7 @@ describe('archive key lifecycle', () => {
     const before = tokens(); const binding = getDatabase().prepare('SELECT * FROM credential_key_state').all();
     getDatabase().exec("CREATE TRIGGER abort_rekey BEFORE UPDATE OF access_token ON accounts WHEN OLD.id=2 BEGIN SELECT RAISE(ABORT,'injected failure'); END;");
     expect(() => rotateArchiveKey(nextRef)).toThrow('injected failure');
+    expect(getDatabase().prepare("SELECT status FROM oauth_sessions WHERE id='synthetic-session'").get()).toEqual({ status: 'pending' });
     expect(tokens()).toEqual(before); expect(getDatabase().prepare('SELECT * FROM credential_key_state').all()).toEqual(binding);
     expect(getAccountById(1, true)?.tokens?.refreshToken).toBe('REFRESH_CANARY');
     getDatabase().exec('DROP TRIGGER abort_rekey');
@@ -53,6 +56,7 @@ describe('archive key lifecycle', () => {
     const before = tokens();
     expect(rotateArchiveKey(nextRef)).toEqual({ accounts: 2, rotated: true, restartRequired: true });
     expect(tokens()).not.toEqual(before);
+    expect(getDatabase().prepare("SELECT status,verifier FROM oauth_sessions WHERE id='synthetic-session'").get()).toEqual({ status: 'expired', verifier: null });
     expect(() => getAccountById(1, true)).toThrow('Archive key');
     expect(() => updateTokens({ accountId: 1, tokens: { accessToken: 'STALE', refreshToken: 'STALE', expiresAt: '2099-01-01' } })).toThrow('Archive key');
     process.env.INTENTMAIL_MASTER_KEY_FILE = nextFile;

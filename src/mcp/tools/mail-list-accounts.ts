@@ -1,3 +1,5 @@
+import { consentStatus } from '../../security/oauth-consent.js';
+import { readContentPolicy } from '../../security/content-policy.js';
 import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail List Accounts Tool
@@ -33,6 +35,8 @@ const MailListAccountsOutputSchema = z.object({
       unreadCount: z.number().int().nonnegative(),
       lastSyncAt: z.string().optional(),
       createdAt: z.string(),
+      consent: z.object({ status: z.string(), profile: z.string().optional(), nextAction: z.string().optional() }),
+      ingestionApproved: z.boolean(),
     })
   ),
   totalAccounts: z.number().int().nonnegative(),
@@ -79,6 +83,8 @@ export const mailListAccountsTool = secureTool({
         unreadCount: account.unreadCount,
         lastSyncAt: account.syncState?.lastSyncAt,
         createdAt: account.createdAt,
+        consent: account.provider === EmailProvider.IMAP ? { status: 'not_required' } : consentStatus(account.id),
+        ingestionApproved: readContentPolicy(account.id).archive?.allowed ?? false,
       })),
       totalAccounts: accounts.length,
     };

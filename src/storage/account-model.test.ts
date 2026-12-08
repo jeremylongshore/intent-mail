@@ -57,7 +57,7 @@ describe('v0.5.1 account migration', () => {
   it('preserves tokens, mail, references, custom objects, counters and historical checksums', () => {
     runMigrations();
     const db = getDatabase();
-    expect(getCurrentVersion()).toBe(12);
+    expect(getCurrentVersion()).toBe(13);
     expect(getMigrationHistory().slice(0, 6).map((m) => m.checksum)).toEqual(legacyChecksums);
     expect(db.prepare("SELECT rowid FROM emails_fts WHERE emails_fts MATCH 'Keep'").all()).toEqual([]);
     expect(db.prepare("SELECT rowid FROM emails_fts WHERE emails_fts MATCH 'replacementsubject'").all()).toEqual([{ rowid: 1 }]);
