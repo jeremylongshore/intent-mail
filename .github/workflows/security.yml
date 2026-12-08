@@ -1,7 +1,7 @@
 name: Security
 
 # L5 security-scan layer (tests/TESTING.md "Backlog → L5 security").
-# Gitleaks, blocking npm lockfile audit, and independent report-only OSV scan.
+# Gitleaks plus two independent blocking dependency scans: npm and OSV.
 # Warranted because this repo handles OAuth tokens.
 
 on:
@@ -35,11 +35,9 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
-      # Independent report-only scanner. The npm-audit job below is blocking.
-      # See report 280 for the current dependency audit and SBOM; historical
-      # native-build exceptions do not waive the new npm gate.
+      # Report 280 verifies the former native-build findings are removed.
+      # Keep both independent scans blocking; there is no exception list.
       - name: Run OSV scanner
-        continue-on-error: true
         uses: google/osv-scanner-action/osv-scanner-action@v2.7.1
         with:
           scan-args: |-

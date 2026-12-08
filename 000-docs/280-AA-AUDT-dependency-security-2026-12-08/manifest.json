@@ -29,6 +29,7 @@
     "github-reconciliation.json": "ff6758def8cd81fd20ed3425dc40d6ae2a0f60e2b4e4c816d550425da1a166fd",
     "npm-after.json": "32b7a84cd77adfa52231ff69bf5dbf6deb9f51b34f64675ac549642a5bb4ce04",
     "npm-before.json": "ac621a5bb60032cf5431ddc315d10fd609d1bc91f334d45304e582439381419e",
-    "sbom.cdx.json.gz": "caa738921357e97113eaf8b68d0b505317e108201658e71c4f9caab202f117e4"
+    "sbom.cdx.json.gz": "caa738921357e97113eaf8b68d0b505317e108201658e71c4f9caab202f117e4",
+    "remote-security.json": "d7389b8bf6a26ef216d2b68819724c627f6b0477453563a9480053d58e7aef61"
   }
 }

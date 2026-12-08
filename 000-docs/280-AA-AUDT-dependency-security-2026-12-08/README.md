@@ -22,7 +22,9 @@ lockfile; none match the replacement lockfile. This comparison normalizes
 GitHub's comma-separated range constraints before evaluating them. Some direct
 manifest floors were also old despite patched lockfile resolutions; SDK, Zod
 and YAML floors now reflect the tested versions. Remote alert state is a
-separate provider observation, not inferred from these range checks. No alert
+separate provider observation, not inferred from these range checks. After the
+implementation push, GitHub still returned 42 open alerts; the independent npm
+and OSV jobs both completed with zero findings. No alert
 was dismissed, ignored or manually marked fixed.
 
 ## Reachability and remediation
@@ -82,8 +84,8 @@ which cannot be changed from a worker thread. Mutation thresholds are unchanged.
 - Docker build passed. An offline (`--network none`), non-root runtime smoke applied all eight SQLite migrations, opened DuckDB v1.4.4, round-tripped a synthetic row through Parquet and loaded keytar.
 
 The Security workflow now has a blocking full-lockfile npm audit at the **low**
-threshold and emits an SBOM. The existing independent OSV job remains report-only;
-its result must not be represented as an enforced security gate. No dependency
+threshold and emits an SBOM. The independent OSV job is also blocking after its remote scan of all 929
+packages returned "No issues found" with exit code 0. No dependency
 finding remains in the captured npm inventory or in the captured GitHub ranges
 applied to the new lockfile. New findings or unreachable audit services fail the
 new check; the archive release still needs its other Beads and pilot evidence.
@@ -109,3 +111,12 @@ Upstream references: [tar 8 migration](https://github.com/isaacs/node-tar/releas
 [minimatch escaping advisory](https://github.com/advisories/GHSA-c859-jr93-m5j4),
 [Zod constrained-collection advisory](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5).
 The complete advisory URLs, rather than only these examples, are in the receipts.
+
+## Remote qualification
+
+Implementation commit: `de702bf2551b02a1d2efdc42b7e39b6242f791f0`.
+[Security run 48027358154](https://github.com/jeremylongshore/intent-mail/actions/runs/48027358154)
+passed all three jobs, including the actual OSV scan step (not just its enclosing
+job). The former OSV continue-on-error exception was removed after observing
+that clean scan. [CI run 48027358079](https://github.com/jeremylongshore/intent-mail/actions/runs/48027358079)
+provides the remote install, lint, type, coverage and build evidence.

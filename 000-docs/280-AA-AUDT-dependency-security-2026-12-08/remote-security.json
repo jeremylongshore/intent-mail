@@ -1,0 +1,108 @@
+{
+  "run": 48027358154,
+  "commit": "de702bf2551b02a1d2efdc42b7e39b6242f791f0",
+  "url": "https://github.com/jeremylongshore/intent-mail/actions/runs/48027358154",
+  "conclusion": "success",
+  "jobs": [
+    {
+      "name": "Lockfile dependency audit",
+      "conclusion": "success",
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout@v7",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-node@v7",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run npm audit --package-lock-only --audit-level=low",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run npm sbom --package-lock-only --sbom-format cyclonedx > \"$RUNNER_TEMP/intentmail-sbom.cdx.json\"",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/setup-node@v7",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/checkout@v7",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "name": "Secret scan (gitleaks)",
+      "conclusion": "success",
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "name": "Checkout code",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run gitleaks",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Checkout code",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "name": "Dependency scan (OSV)",
+      "conclusion": "success",
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "name": "Pull ghcr.io/google/osv-scanner-action:v2.7.1",
+          "conclusion": "success"
+        },
+        {
+          "name": "Checkout code",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run OSV scanner",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Checkout code",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ]
+    }
+  ],
+  "osv": {
+    "packages": 929,
+    "findings": 0,
+    "exitCode": 0
+  },
+  "githubAlertsStillOpen": 42
+}

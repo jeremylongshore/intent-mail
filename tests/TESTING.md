@@ -65,8 +65,8 @@ The full lockfile audit is **zero findings** after compatible updates, removal
 of unused dependencies, a same-engine DuckDB Neo migration, and tested matcher
 upgrades. Complete advisory/path reconciliation and the CycloneDX SBOM are in
 [report 280](../000-docs/280-AA-AUDT-dependency-security-2026-12-08/README.md).
-The Security workflow now enforces npm audit at the low threshold. OSV remains
-an independent report-only check. Node 22.23.1 is verified locally and in the
+The Security workflow now enforces npm audit at the low threshold and an
+independent OSV scan. Node 22.23.1 is verified locally and in the
 container; the package requires Node ^22.18.0 or >=24.11.0.
 
 Stryker uses a process pool and a restricted sandbox input set. Its dry run
