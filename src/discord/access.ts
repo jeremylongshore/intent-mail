@@ -59,7 +59,7 @@ export function requireDiscordAccess(userId: string, ...capabilities: Capability
 }
 export async function withDiscordUser<T>(userId: string, capabilities: readonly Capability[], operation: (connector: EmailConnector, binding: DiscordBinding) => Promise<T>): Promise<T> {
   const binding = bindingFor(userId);
-  const connector = await openArchiveConnector(binding);
+  const connector = await openArchiveConnector({ ...binding, audience: 'discord' });
   return withConnectorAccess(connector, ['read', ...capabilities], () => identities.run({ userId, binding, grantId: requireAccess().id, credentialHash: credentialHash(binding), connector }, async () => {
     requireDiscordAccess(userId, ...capabilities);
     const result = await operation(connector, binding);

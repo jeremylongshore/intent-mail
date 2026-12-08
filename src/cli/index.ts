@@ -46,6 +46,15 @@ access.command('revoke <id>').description('Revoke a credential immediately').act
   const { revokeCredential } = await import('./commands/access.js'); await revokeCredential(id);
 });
 
+const policy = program.command('policy').description('Manage per-account AI and client disclosure permissions as the local owner');
+policy.command('show <accountId>').action(async (accountId: string) => {
+  const { manageContentPolicy } = await import('./commands/policy.js'); await manageContentPolicy(accountId);
+});
+policy.command('set <accountId>').requiredOption('--file <path>', 'JSON policy replacing all disclosure permissions for this account')
+  .action(async (accountId: string, options: { file: string }) => {
+    const { manageContentPolicy } = await import('./commands/policy.js'); await manageContentPolicy(accountId, options.file);
+  });
+
 const imap = program.command('imap').description('Register and synchronize a private read-only IMAP archive');
 const keys = program.command('keys').description('Provision and rotate archive encryption keys as the local OS owner');
 program.command('runtime-check <accountId>').description('Validate unattended collector credentials without reading provider mail')

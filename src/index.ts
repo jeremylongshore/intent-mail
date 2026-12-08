@@ -34,7 +34,7 @@ export async function startServer(): Promise<void> {
   initSyncMetricsTable();
   await initAttachmentCache();
   console.error('Database ready');
-  await withAccessToken(readAccessTokenFile(), () => requireAccess());
+  await withAccessToken(readAccessTokenFile(), () => requireAccess(), 'mcp');
 
   // Create MCP server instance
   const server = new Server(
@@ -52,7 +52,7 @@ export async function startServer(): Promise<void> {
   // Register tool list handler
   server.setRequestHandler(ListToolsRequestSchema, async () => withAccessToken(readAccessTokenFile(), () => ({
     tools: allTools.filter(tool => canDiscoverTool(tool.definition.name)).map(tool => tool.definition),
-  })));
+  }), 'mcp'));
 
   // Register tool call handler
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
@@ -60,7 +60,7 @@ export async function startServer(): Promise<void> {
 
     const tool = allTools.find((t) => t.definition.name === name);
     if (tool) {
-      return await withAccessToken(readAccessTokenFile(), () => tool.handler(args));
+      return await withAccessToken(readAccessTokenFile(), () => tool.handler(args), 'mcp');
     }
 
     throw new Error('Unknown tool');

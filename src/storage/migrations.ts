@@ -250,6 +250,14 @@ migrations.push({ version: 11, name: 'archive_credential_key_binding', checksum:
   );
 ` });
 
+migrations.push({ version: 12, name: 'account_content_disclosure_policy', checksum: '', up: `
+  CREATE TABLE account_content_policy (
+    account_id INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+    policy TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+` });
+
 // Calculate checksums for all migrations
 migrations.forEach((migration) => {
   migration.checksum = calculateChecksum(migration.up);

@@ -12,6 +12,7 @@ const { initDatabase, closeDatabase, getDatabase } = await import('../storage/da
 const { runMigrations } = await import('../storage/migrations.js');
 const { issueAccessGrant, revokeAccessGrant } = await import('./access.js');
 const { writeAccessTokenFile } = await import('./credential-file.js');
+const { writeContentPolicy } = await import('./content-policy.js');
 const tokenFile = join(root, 'client.token');
 
 beforeAll(async () => {
@@ -21,6 +22,7 @@ beforeAll(async () => {
     INSERT INTO emails (id, account_id, provider_message_id, from_address, to_addresses, subject, date) VALUES
     (11, 1, 'one', 'first@example.invalid', '[]', 'first account fixture', '2026-01-01'),
     (21, 2, 'two', 'second@example.invalid', '[]', 'second account fixture', '2026-01-02');`);
+  for (const id of [1, 2]) writeContentPolicy(id, { externalClients: ['mcp'] });
 });
 afterAll(() => { closeDatabase(); process.umask(oldMask); rmSync(root, { recursive: true, force: true }); });
 
@@ -54,6 +56,10 @@ describe('real MCP stdio authorization', () => {
       writeFileSync(tokenFile, `${second.token}\n`, { mode: 0o600 });
       const rotated = await client.callTool({ name: 'mail_search', arguments: {} });
       expect(JSON.stringify(rotated)).toContain('second account fixture'); expect(JSON.stringify(rotated)).not.toContain('first account fixture');
+      writeContentPolicy(2, {});
+      await expect(client.callTool({ name: 'mail_search', arguments: {} })).rejects.toThrow('disclosure');
+      await expect(client.listTools()).rejects.toThrow('disclosure');
+      writeContentPolicy(2, { externalClients: ['mcp'] });
       revokeAccessGrant(second.grant.id);
       await expect(client.listTools()).rejects.toThrow('Access denied');
       await expect(client.callTool({ name: 'mail_search', arguments: {} })).rejects.toThrow('Access denied');
@@ -61,6 +67,14 @@ describe('real MCP stdio authorization', () => {
     } finally { await client.close(); }
   }, 30_000);
 
+  it('refuses a valid credential until the account explicitly permits MCP output', async () => {
+    writeContentPolicy(1, {});
+    const file = join(root, 'denied.token');
+    writeAccessTokenFile(file, issueAccessGrant({ label: 'denied MCP fixture', accountIds: [1] }).token);
+    const { client, transport } = connection(file);
+    try { await expect(client.connect(transport)).rejects.toThrow(); }
+    finally { await client.close(); writeContentPolicy(1, { externalClients: ['mcp'] }); }
+  }, 30_000);
   it('refuses to start without a private credential file', async () => {
     const { client, transport } = connection('');
     try { await expect(client.connect(transport)).rejects.toThrow(); }

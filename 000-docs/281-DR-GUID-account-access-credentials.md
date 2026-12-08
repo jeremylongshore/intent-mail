@@ -74,8 +74,10 @@ protocol metadata and does not expose mailbox data.
 The browser keeps the credential in JavaScript memory and clears it on sign-out;
 it does not write it to browser storage. A read-only credential opens archive
 search. AI-enabled credentials can open daily review; mutation controls require
-`write`. AI capabilities currently permit the configured model provider; the
-per-account local-only AI policy is separate work under `intent-mail-2sx`.
+`write`. AI capabilities additionally require the account's model disclosure
+policy. MCP, HTTP and Discord access each require a named client opt-in; existing
+accounts default to denying those clients. Follow [guide 285](285-DR-GUID-account-disclosure-policy.md)
+for owner configuration and the limits of local-only inference.
 
 ## Mailbox CLI and migration
 

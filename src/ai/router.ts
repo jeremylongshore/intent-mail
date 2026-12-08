@@ -1,5 +1,6 @@
 import { safeDiagnostic } from '../security/diagnostics.js';
-import { AccessDeniedError, hasAccessContext, requireAccess } from '../security/access.js';
+import { requireAccess } from '../security/access.js';
+import { CLOUD_PROVIDERS, currentLocalModel, requireModelPolicy, DisclosureDeniedError, rethrowDisclosure, type ModelProvider } from '../security/content-policy.js';
 import type {
   AIProvider,
   EmailContext,
@@ -53,23 +54,9 @@ const DEFAULT_CONFIG: Required<RouterConfig> = {
 /**
  * MultiProviderRouter - Intelligent AI provider fallback chain
  *
- * Implements AIProvider interface with automatic failover:
- * 1. Groq (primary) - 14,400 req/day, fastest
- * 2. Cerebras (secondary) - 1M tokens/day, very fast
- * 3. Ollama (offline) - unlimited, always available
- *
- * Features:
- * - Automatic failover on provider errors
- * - Health tracking with circuit breaker pattern
- * - Statistics and usage tracking
- * - Zero-cost operation using free tiers
- *
- * @example
- * ```typescript
- * const router = await MultiProviderRouter.create();
- * const draft = await router.generateDraft({ to: 'user@example.com', context: 'Meeting follow-up' });
- * console.log(router.getStats()); // See provider usage
- * ```
+ * Eligible providers are the intersection of account policies and configured
+ * credentials. Local inference is attempted first when explicitly configured.
+ * Policy and authorization are rechecked on every attempt and after completion.
  */
 export class MultiProviderRouter implements AIProvider {
   readonly name = 'router';
@@ -119,7 +106,7 @@ export class MultiProviderRouter implements AIProvider {
    * Initialize providers based on available API keys/config
    */
   private async initializeProviders(): Promise<void> {
-    // Priority order: Vertex AI (GCP) → Groq (fast + free) → Cerebras (most tokens) → Ollama (offline)
+    // Credentials populate the candidate list; policy determines eligibility at dispatch.
 
     // 1. Try Vertex AI (uses ADC - Application Default Credentials)
     // Works with: gcloud auth application-default login, WIF, service accounts
@@ -132,7 +119,7 @@ export class MultiProviderRouter implements AIProvider {
           location: process.env.GCP_LOCATION || process.env.GOOGLE_CLOUD_REGION || 'us-central1',
         });
         this.addProvider(provider);
-        console.error(`[router] Vertex AI enabled for project: ${gcpProject}`);
+        console.error(`[router] Vertex AI credentials configured; account policy required`);
       } catch (error) {
         console.error('[router] Vertex AI not available:', safeDiagnostic(error));
       }
@@ -152,6 +139,17 @@ export class MultiProviderRouter implements AIProvider {
       const { CerebrasProvider } = await import('./cerebras.js');
       const provider = new CerebrasProvider({ apiKey: cerebrasKey });
       this.addProvider(provider);
+    }
+
+    const openaiKey = process.env.OPENAI_API_KEY || await this.safeGetCredential('openai-api-key');
+    if (openaiKey) {
+      const { OpenAIProvider } = await import('./openai.js');
+      this.addProvider(new OpenAIProvider({ apiKey: openaiKey }));
+    }
+    const anthropicKey = process.env.ANTHROPIC_API_KEY || await this.safeGetCredential('anthropic-api-key');
+    if (anthropicKey) {
+      const { AnthropicProvider } = await import('./anthropic.js');
+      this.addProvider(new AnthropicProvider({ apiKey: anthropicKey }));
     }
 
     // Verify at least one provider is available
@@ -230,6 +228,33 @@ export class MultiProviderRouter implements AIProvider {
     delete health.lastError;
   }
 
+  private assertProvider(provider: AIProvider): void {
+    requireAccess('read', 'ai');
+    if (provider.name === 'none') return;
+    if (provider.name !== 'ollama' && !CLOUD_PROVIDERS.includes(provider.name as typeof CLOUD_PROVIDERS[number])) throw new DisclosureDeniedError();
+    requireModelPolicy(provider.name as ModelProvider);
+  }
+
+  private async eligibleProviders(): Promise<AIProvider[]> {
+    requireAccess('read', 'ai');
+    const result: AIProvider[] = [];
+    try {
+      const local = currentLocalModel();
+      const { OllamaProvider } = await import('./ollama.js');
+      result.push(new OllamaProvider({ host: local.endpoint, model: local.model }));
+      if (!this.health.has('ollama')) {
+        this.health.set('ollama', { healthy: true, lastCheck: Date.now(), failureCount: 0 });
+        this.stats.providerUsage.ollama = 0;
+      }
+    } catch (error) { if (!(error instanceof DisclosureDeniedError)) throw error; }
+    for (const provider of this.providers) {
+      try { this.assertProvider(provider); result.push(provider); }
+      catch (error) { if (!(error instanceof DisclosureDeniedError)) throw error; }
+    }
+    if (!result.length) throw new DisclosureDeniedError();
+    return result;
+  }
+
   /**
    * Execute an operation with automatic fallback
    */
@@ -240,20 +265,20 @@ export class MultiProviderRouter implements AIProvider {
     this.stats.totalRequests++;
     const startTime = Date.now();
 
-    for (const provider of this.providers) {
+    for (const provider of await this.eligibleProviders()) {
       if (!this.isProviderHealthy(provider.name)) {
         continue;
       }
 
       try {
-        if (hasAccessContext()) requireAccess('read', 'ai');
+        this.assertProvider(provider);
         const result = await operation(provider);
-        if (hasAccessContext()) requireAccess('read', 'ai');
+        this.assertProvider(provider);
 
         // Success - update stats
         this.markProviderSuccess(provider.name);
         this.stats.successfulRequests++;
-        this.stats.providerUsage[provider.name]++;
+        this.stats.providerUsage[provider.name] = (this.stats.providerUsage[provider.name] ?? 0) + 1;
 
         const latency = Date.now() - startTime;
         this.latencySum += latency;
@@ -261,7 +286,8 @@ export class MultiProviderRouter implements AIProvider {
 
         return result;
       } catch (error) {
-        if (error instanceof AccessDeniedError) throw error;
+        rethrowDisclosure(error);
+        this.assertProvider(provider);
         const err = error instanceof Error ? error : new Error(String(error));
         console.error(`[router] ${provider.name}.${operationName} failed:`, safeDiagnostic(err));
         this.markProviderFailed(provider.name, err);
@@ -317,8 +343,11 @@ export class MultiProviderRouter implements AIProvider {
 
   async isConfigured(): Promise<boolean> {
     // Router is configured if at least one provider works
-    for (const provider of this.providers) {
-      if (await provider.isConfigured()) {
+    for (const provider of await this.eligibleProviders()) {
+      this.assertProvider(provider);
+      const configured = await provider.isConfigured();
+      this.assertProvider(provider);
+      if (configured) {
         return true;
       }
     }
@@ -360,9 +389,11 @@ export class MultiProviderRouter implements AIProvider {
   async checkHealth(): Promise<Record<string, boolean>> {
     const results: Record<string, boolean> = {};
 
-    for (const provider of this.providers) {
+    for (const provider of await this.eligibleProviders()) {
       try {
+        this.assertProvider(provider);
         const isHealthy = await provider.isConfigured();
+        this.assertProvider(provider);
         results[provider.name] = isHealthy;
 
         if (isHealthy) {
@@ -371,6 +402,8 @@ export class MultiProviderRouter implements AIProvider {
           this.markProviderFailed(provider.name, new Error('isConfigured returned false'));
         }
       } catch (error) {
+        rethrowDisclosure(error);
+        this.assertProvider(provider);
         results[provider.name] = false;
         const err = error instanceof Error ? error : new Error(String(error));
         this.markProviderFailed(provider.name, err);

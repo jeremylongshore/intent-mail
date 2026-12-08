@@ -18,7 +18,7 @@ export function runAnalyticsSandbox(input: string, script = workerPath, deadline
   if (Buffer.byteLength(input) > 64 * 1024 * 1024) return Promise.reject(new Error('Analytics snapshot budget exceeded'));
   let args: string[];
   try {
-    args = ['--unshare-all', '--die-with-parent', '--new-session', '--cap-drop', 'ALL', '--clearenv',
+    args = ['--unshare-all', '--die-with-parent', '--cap-drop', 'ALL', '--clearenv',
       '--setenv', 'PATH', '/usr/bin', '--setenv', 'HOME', '/nonexistent', '--setenv', 'TZ', 'UTC',
       '--proc', '/proc', '--dev', '/dev', '--size', '16777216', '--tmpfs', '/tmp', '--dir', '/app', '--chdir', '/app'];
     args.push('--ro-bind', realpathSync(process.execPath), '/usr/bin/node',
@@ -48,12 +48,24 @@ export function runAnalyticsSandbox(input: string, script = workerPath, deadline
       '--', '/usr/bin/node', '--max-old-space-size=128', `/app/${basename(script)}`);
   } catch { return Promise.reject(new AnalyticsIsolationError()); }
   return new Promise((resolve, reject) => {
-    const child = spawn('/usr/bin/bwrap', args, { env: {}, stdio: ['pipe', 'pipe', 'pipe'] });
+    // Start the OUTER supervisor in its own session/process group. Let the
+    // namespace init inherit that group: bwrap --new-session would move it to
+    // another group and make early supervisor cancellation leak descendants.
+    const child = spawn('/usr/bin/bwrap', args, { detached: true, env: {}, stdio: ['pipe', 'pipe', 'pipe'] });
     const chunks: Buffer[] = []; let bytes = 0; let failure: Error | undefined;
-    const timer = setTimeout(() => { failure = new Error('Analytics query timed out'); child.kill('SIGKILL'); }, deadlineMs);
+    const cancel = (error: Error): void => {
+      failure ??= error;
+      // Killing the namespace init also kills descendants that created their
+      // own process groups. Do not rely on bubblewrap's startup PDEATHSIG race.
+      if (child.pid) {
+        try { process.kill(-child.pid, 'SIGKILL'); }
+        catch (cause) { if ((cause as NodeJS.ErrnoException).code !== 'ESRCH') child.kill('SIGKILL'); }
+      }
+    };
+    const timer = setTimeout(() => cancel(new Error('Analytics query timed out')), deadlineMs);
     child.stdout.on('data', (chunk: Buffer) => {
       bytes += chunk.length;
-      if (bytes > 2 * 1024 * 1024) { failure = new Error('Analytics result budget exceeded'); child.kill('SIGKILL'); }
+      if (bytes > 2 * 1024 * 1024) { cancel(new Error('Analytics result budget exceeded')); }
       else chunks.push(chunk);
     });
     child.stderr.resume(); // Drain without retaining OS/native errors or query text.

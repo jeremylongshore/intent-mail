@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { createHash } from 'node:crypto';
 import { ZodError } from 'zod';
 import { route, type ApiRequest } from './router.js';
+import { DisclosureDeniedError } from '../../security/content-policy.js';
 import { AccessDeniedError, withAccessToken } from '../../security/access.js';
 
 export interface ApiServerOptions {
@@ -102,7 +103,7 @@ export function createApiServer(options: ApiServerOptions = {}): Server {
         const body = req.method === 'POST' ? await readBody(req) : undefined;
         const request: ApiRequest = { method: req.method!, path: url.pathname, query, body };
         return route(request);
-      });
+      }, 'http');
       if (!res.destroyed) { res.writeHead(result.status); res.end(JSON.stringify(result.body)); }
     } catch (error) {
       const searchErrors = {
@@ -112,8 +113,8 @@ export function createApiServer(options: ApiServerOptions = {}): Server {
       };
       const code = error instanceof Error && 'code' in error ? String(error.code) : '';
       const searchError = Object.hasOwn(searchErrors, code) ? searchErrors[code as keyof typeof searchErrors] : undefined;
-      const status = error instanceof AccessDeniedError ? 401 : error instanceof HttpError ? error.status : error instanceof ZodError ? 400 : searchError?.status ?? 500;
-      const message = error instanceof AccessDeniedError ? 'Access denied' : error instanceof HttpError ? error.message : searchError?.message ?? (status === 400 ? 'Invalid request' : 'Request failed');
+      const status = error instanceof DisclosureDeniedError ? 403 : error instanceof AccessDeniedError ? 401 : error instanceof HttpError ? error.status : error instanceof ZodError ? 400 : searchError?.status ?? 500;
+      const message = error instanceof DisclosureDeniedError ? 'Account disclosure policy denies this destination' : error instanceof AccessDeniedError ? 'Access denied' : error instanceof HttpError ? error.message : searchError?.message ?? (status === 400 ? 'Invalid request' : 'Request failed');
       if (!res.destroyed) {
         if (status === 429) res.setHeader('Retry-After', '60');
         if (status === 401) res.setHeader('WWW-Authenticate', 'Bearer');

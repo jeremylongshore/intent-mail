@@ -123,3 +123,27 @@ passing qualification. Final qualification uses concurrent normal-speed tests,
 exercising 20 real native queries in the isolated fixture plus file, extension,
 account and resource-denial checks. Neither the probe diagnosis nor green tests
 replace the separate OS boundary for hostile SQL.
+
+## Cancellation lifecycle correction (2026-12-08)
+
+`intent-mail-293` records an early-cancellation race discovered by the mandatory
+commit gate while implementing disclosure policy. Killing only the outer
+bubblewrap supervisor could orphan its child and leave the output pipes open;
+a longer test timeout did not resolve it. This matches the upstream
+[bubblewrap startup race](https://github.com/containers/bubblewrap/issues/633).
+
+The application now launches the outer supervisor in a dedicated session and
+process group (`spawn` with `detached: true`). It omits bubblewrap's additional
+inner `--new-session` so the namespace init remains in that owned group.
+Timeout/output overflow kills the whole group, including namespace init; the
+kernel then terminates its namespace descendants, including workers that create
+another process group. `--unshare-all`, `--die-with-parent`, all mount/capability
+restrictions and resource limits remain enabled. Stdio remains pipes, with no
+inherited controlling terminal.
+
+Regression probes repeat startup cancellation at 1–300 ms, inspect only uniquely
+marked synthetic processes, prove cleanup of a worker-spawned detached child,
+and run a healthy query afterward. The existing output-overflow, crash and
+network/filesystem isolation tests remain required. This addresses application
+cancellation; abrupt host-process death still uses bubblewrap's parent-death
+mechanism and host service supervision.

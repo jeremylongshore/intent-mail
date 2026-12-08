@@ -48,9 +48,11 @@ A complete email management platform:
 ## Use as a Claude Code plugin
 
 IntentMail ships as a self-hosted Claude Code plugin: *you* hold the OAuth
-token, and the database and full-text index stay on your machine. Requested AI
-triage, summaries, and drafts send selected message content to your configured
-cloud AI provider; choose local Ollama when content must remain local.
+token, and the database and full-text index stay on your machine. Model calls and
+MCP/HTTP/Discord content access require explicit per-account disclosure permission,
+in addition to credential capabilities. Cloud models are disabled by default.
+MCP output consumed by a cloud agent can leave the host even when IntentMail uses
+a local model. See the [disclosure policy guide](000-docs/285-DR-GUID-account-disclosure-policy.md).
 
 ```bash
 git clone https://github.com/jeremylongshore/intent-mail
@@ -76,7 +78,9 @@ with `INTENTMAIL_ACCESS_TOKEN_FILE`. Follow the
 [account access guide](000-docs/281-DR-GUID-account-access-credentials.md) to issue
 an account-scoped credential; AI, sync and mailbox writes require separate
 capabilities. CLI reads use the local archive; Discord additionally requires a
-private binding from each Discord user to an account and credential file.
+private binding from each Discord user to an account and credential file. Enable
+the intended external client with `intentmail policy set <accountId> --file <policy.json>`;
+existing accounts default to local CLI access until explicitly opted in.
 
 Arbitrary analytics SQL requires Linux, `bubblewrap`, and `util-linux` with working
 user namespaces. It runs in a separate worker with no host network or archive/key
@@ -197,7 +201,8 @@ Use mail_auth_start with provider: gmail
 
 Complete the OAuth flow and record the resulting account ID. As the local owner,
 issue a separate read credential for that ID and update the MCP credential-file
-path. Revoke the registration credential when setup is complete. Use the
+path. Explicitly enable `mcp` in that account's disclosure policy before reading
+mail through the agent. Revoke the registration credential when setup is complete. Use the
 [account access guide](000-docs/281-DR-GUID-account-access-credentials.md) for
 capability selection, revocation and the private web workflow.
 

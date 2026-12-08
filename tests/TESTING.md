@@ -24,6 +24,12 @@ reach that listener. Other tests retain their normal host environment. No host
 security policy is weakened to run nested namespaces. See
 [guide 284](../000-docs/284-DR-GUID-analytics-os-isolation.md).
 
+Model disclosure tests use synthetic accounts and canary content with all six real
+provider adapters and an intercepted network boundary. MCP/HTTP transport tests
+require explicit client opt-in in positive fixtures and test default denial and
+revocation. Local-only policy still permits the synthetic TLS IMAP collector.
+See [guide 285](../000-docs/285-DR-GUID-account-disclosure-policy.md).
+
 ## Thresholds
 
 Coverage floor (enforced by `npm run test:cov` via `vitest.config.ts`), pinned

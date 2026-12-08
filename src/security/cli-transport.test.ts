@@ -11,6 +11,7 @@ process.env.INTENTMAIL_DB_PATH = join(root, 'mail.db');
 const { initDatabase, getDatabase, closeDatabase } = await import('../storage/database.js');
 const { runMigrations } = await import('../storage/migrations.js');
 const { issueAccessGrant, revokeAccessGrant, withAccessToken } = await import('./access.js');
+const { writeContentPolicy } = await import('./content-policy.js');
 const { writeAccessTokenFile } = await import('./credential-file.js');
 const { mailSearchTool } = await import('../mcp/tools/mail-search.js');
 const { route } = await import('../web/server/router.js');
@@ -42,6 +43,21 @@ beforeAll(async () => {
 });
 afterAll(() => { closeDatabase(); process.umask(mask); rmSync(root, { recursive: true, force: true }); });
 describe('CLI authorization and archive parity', () => {
+  it('persists owner-managed disclosure choices through the real CLI and replaces them atomically', async () => {
+    const policyFile = join(root, 'policy.json');
+    const initial = await cli(['policy', 'show', '1']);
+    expect(initial.code).toBe(0); expect(JSON.parse(initial.stdout).policy.cloudProviders).toEqual([]);
+    writeFileSync(policyFile, JSON.stringify({ cloudProviders: ['openai'], externalClients: ['mcp'] }), { mode: 0o600 });
+    const approved = await cli(['policy', 'set', '1', '--file', policyFile]);
+    expect(approved.code).toBe(0); expect(JSON.parse(approved.stdout).policy.cloudProviders).toEqual(['openai']);
+    writeFileSync(policyFile, JSON.stringify({ cloudProviders: ['unsupported'] }));
+    expect((await cli(['policy', 'set', '1', '--file', policyFile])).code).toBe(1);
+    expect(JSON.parse((await cli(['policy', 'show', '1'])).stdout).policy.cloudProviders).toEqual(['openai']);
+    writeFileSync(policyFile, '{}');
+    const cleared = await cli(['policy', 'set', '1', '--file', policyFile]);
+    expect(cleared.code).toBe(0); expect(JSON.parse(cleared.stdout).policy).toEqual({ cloudProviders: [], externalClients: [], localModel: null });
+    for (const account of ['0', 'not-an-id', '9007199254740992']) expect((await cli(['policy', 'show', account])).code).toBe(1);
+  }, 30_000);
   it('fails closed without a credential for inbox, search, compose and IMAP collection', async () => {
     for (const args of [['inbox', '--json'], ['search', 'needle', '--json'], ['compose'], ['imap', 'sync', '1']]) {
       const result = await cli(args); expect(result.code).toBe(1); expect(result.stdout).toBe('');
@@ -57,6 +73,7 @@ describe('CLI authorization and archive parity', () => {
     expect(JSON.parse(search.stdout).emails.map((r: { id: number }) => r.id)).toEqual(mcp.emails.map((e: { id: number }) => e.id));
     const web = await withAccessToken(grant.token, () => route({ method: 'GET', path: '/api/messages', query: { query: 'needle' }, body: {} }));
     expect(web.body).toMatchObject({ emails: [{ id: 11 }] });
+    writeContentPolicy(1, { externalClients: ['discord'] });
     const bindings = join(root, 'discord.json'); process.env.INTENTMAIL_DISCORD_BINDINGS_FILE = bindings;
     writeFileSync(bindings, JSON.stringify({ users: { '111111111111111111': { accountId: 1, credentialFile: grant.file } } }), { mode: 0o600 });
     let chat = '';
@@ -84,6 +101,7 @@ describe('CLI authorization and archive parity', () => {
     expect(mcp.emails).toEqual(continued.emails);
     const web = await withAccessToken(grant.token, () => route({ method: 'GET', path: '/api/messages', query: { cursor: page.nextCursor } }));
     expect(web.body).toMatchObject({ emails: continued.emails, snapshotId: page.snapshotId });
+    writeContentPolicy(1, { externalClients: ['discord'] });
     const bindings = join(root, 'discord-cursor.json'); process.env.INTENTMAIL_DISCORD_BINDINGS_FILE = bindings;
     writeFileSync(bindings, JSON.stringify({ users: { '111111111111111111': { accountId: 1, credentialFile: grant.file } } }), { mode: 0o600 });
     let chat = '';

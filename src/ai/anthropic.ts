@@ -1,3 +1,5 @@
+import { requireModelPolicy, rethrowDisclosure } from '../security/content-policy.js';
+import { modelFetch } from '../security/model-transport.js';
 import { safeDiagnostic } from '../security/diagnostics.js';
 import Anthropic from '@anthropic-ai/sdk';
 import type {
@@ -32,7 +34,9 @@ export class AnthropicProvider implements AIProvider {
   constructor(config: AnthropicConfig) {
     this.model = config.model ?? 'claude-3-5-sonnet-latest';
     this.client = new Anthropic({
+      baseURL: 'https://api.anthropic.com',
       apiKey: config.apiKey,
+      fetch: modelFetch('anthropic'), timeout: 30000, maxRetries: 0,
     });
   }
 
@@ -42,22 +46,27 @@ export class AnthropicProvider implements AIProvider {
   }
 
   async generateDraft(context: EmailContext): Promise<string> {
+    requireModelPolicy(this.name);
     const prompt = buildDraftPrompt(context);
 
     try {
+      requireModelPolicy(this.name);
       const response = await this.client.messages.create({
         model: this.model,
         max_tokens: 1000,
         messages: [{ role: 'user', content: prompt }],
       });
+      requireModelPolicy(this.name);
       return this.extractText(response);
     } catch (error) {
+      rethrowDisclosure(error);
       console.error(`[${this.name}] Error in generateDraft:`, safeDiagnostic(error));
-      return 'Error: AI provider failed to generate content.';
+      throw error;
     }
   }
 
   async summarize(emails: Email[]): Promise<string> {
+    requireModelPolicy(this.name);
     if (emails.length === 0) {
       return 'No emails to summarize.';
     }
@@ -65,19 +74,23 @@ export class AnthropicProvider implements AIProvider {
     const prompt = buildSummarizePrompt(emails);
 
     try {
+      requireModelPolicy(this.name);
       const response = await this.client.messages.create({
         model: this.model,
         max_tokens: 1000,
         messages: [{ role: 'user', content: prompt }],
       });
+      requireModelPolicy(this.name);
       return this.extractText(response);
     } catch (error) {
+      rethrowDisclosure(error);
       console.error(`[${this.name}] Error in summarize:`, safeDiagnostic(error));
-      return 'Error: AI provider failed to summarize emails.';
+      throw error;
     }
   }
 
   async search(query: string, emails: Email[]): Promise<SearchResult[]> {
+    requireModelPolicy(this.name);
     if (emails.length === 0) {
       return [];
     }
@@ -85,6 +98,7 @@ export class AnthropicProvider implements AIProvider {
     const prompt = buildSearchPrompt(query, emails);
 
     try {
+      requireModelPolicy(this.name);
       const response = await this.client.messages.create({
         model: this.model,
         max_tokens: 1000,
@@ -92,6 +106,7 @@ export class AnthropicProvider implements AIProvider {
       });
       const text = this.extractText(response);
 
+      requireModelPolicy(this.name);
       const rankings = parseSearchRankings(text);
 
       return rankings
@@ -103,12 +118,15 @@ export class AnthropicProvider implements AIProvider {
           snippet: r.reason,
         }));
     } catch (error) {
+      rethrowDisclosure(error);
       console.error(`[${this.name}] Error in search, falling back to keyword search:`, safeDiagnostic(error));
+      requireModelPolicy(this.name);
       return keywordSearch(query, emails);
     }
   }
 
   async suggestReply(thread: EmailThread): Promise<string> {
+    requireModelPolicy(this.name);
     if (thread.messages.length === 0) {
       return '';
     }
@@ -116,25 +134,30 @@ export class AnthropicProvider implements AIProvider {
     const prompt = buildReplyPrompt(thread);
 
     try {
+      requireModelPolicy(this.name);
       const response = await this.client.messages.create({
         model: this.model,
         max_tokens: 1000,
         messages: [{ role: 'user', content: prompt }],
       });
+      requireModelPolicy(this.name);
       return this.extractText(response);
     } catch (error) {
+      rethrowDisclosure(error);
       console.error(`[${this.name}] Error in suggestReply:`, safeDiagnostic(error));
-      return 'Error: AI provider failed to generate reply.';
+      throw error;
     }
   }
 
   async isConfigured(): Promise<boolean> {
     try {
+      requireModelPolicy(this.name);
       const response = await this.client.messages.create({
         model: this.model,
         max_tokens: 10,
         messages: [{ role: 'user', content: 'Say "ok"' }],
       });
+      requireModelPolicy(this.name);
       return response.content.length > 0;
     } catch {
       return false;

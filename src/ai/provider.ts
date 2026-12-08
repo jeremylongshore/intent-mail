@@ -1,4 +1,5 @@
 import Conf from 'conf';
+import { currentLocalModel } from '../security/content-policy.js';
 import { getSecureCredential } from '../cli/commands/config.js';
 
 /**
@@ -173,9 +174,8 @@ export async function createProvider(config?: ProviderConfig): Promise<AIProvide
 
     case 'ollama': {
       const { OllamaProvider } = await import('./ollama.js');
-      return new OllamaProvider({
-        host: providerConfig.ollamaHost ?? 'http://localhost:11434',
-      });
+      const local = currentLocalModel();
+      return new OllamaProvider({ host: local.endpoint, model: local.model });
     }
 
     case 'groq': {

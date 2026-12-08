@@ -11,6 +11,7 @@ process.env.TEST_SYNC_PASSWORD = 'synthetic-password';
 const { initDatabase, closeDatabase, getDatabase } = await import('../storage/database.js');
 const { registerImapAccount, runImapSync } = await import('../cli/commands/imap.js');
 const { issueAccessGrant, revokeAccessGrant, withAccessToken } = await import('../security/access.js');
+const { readContentPolicy } = await import('../security/content-policy.js');
 const { mailSyncTool } = await import('../mcp/tools/mail-sync.js');
 const { getFolderCursor } = await import('../storage/services/folder-state.js');
 let cert: ReturnType<typeof testTls>;
@@ -33,6 +34,7 @@ afterAll(async () => { closeDatabase(); await server.close(); cert.cleanup(); pr
 
 describe('IMAP CLI and MCP', () => {
   it('registers only secret references and reports partial MCP progress without OAuth', async () => {
+    expect(readContentPolicy(id)).toEqual({ cloudProviders: [], externalClients: [], localModel: null });
     server.append('INBOX', 'first'); server.append('INBOX', 'second'); server.append('Sent', 'sent');
     // Even malformed OAuth token fields must not be decrypted for an IMAP account.
     getDatabase().prepare("UPDATE accounts SET access_token='enc:v1:bad',refresh_token='enc:v1:bad',token_enc_version=1 WHERE id=?").run(id);

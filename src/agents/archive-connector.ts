@@ -2,6 +2,7 @@
 import type { EmailConnector, Email, EmailDraft, EmailThread, EmailSearchOptions, EmailSearchResult } from './email-connector.js';
 import { EmailFlag, type Email as StoredEmail } from '../types/email.js';
 import { AccessDeniedError, requireAccess, requireAccount, withAccessToken } from '../security/access.js';
+import type { ClientAudience } from '../security/content-policy.js';
 import { readAccessTokenFile } from '../security/credential-file.js';
 import { bindConnectorSession, ConnectorSession } from '../security/connector-session.js';
 import { initDatabase } from '../storage/database.js';
@@ -120,7 +121,7 @@ export class ArchiveEmailConnector implements EmailConnector {
   async deleteDraft(_id: string): Promise<void> { await this.session.run(['read', 'draft'], () => unavailable('Deleting provider drafts')); }
 }
 
-export interface ArchiveConnectorOptions { accountId?: number; credentialFile?: string }
+export interface ArchiveConnectorOptions { accountId?: number; credentialFile?: string; audience?: ClientAudience }
 export async function openArchiveConnector(options: ArchiveConnectorOptions = {}): Promise<ArchiveEmailConnector> {
   const file = options.credentialFile ?? process.env.INTENTMAIL_ACCESS_TOKEN_FILE;
   const token = readAccessTokenFile(file); // Missing/unsafe credentials fail before opening storage.
@@ -128,6 +129,6 @@ export async function openArchiveConnector(options: ArchiveConnectorOptions = {}
   return withAccessToken(token, () => {
     requireAccess('read'); const id = requireAccount(options.accountId);
     const account = getAccountById(id)!;
-    return new ArchiveEmailConnector(account.provider, new ConnectorSession(id, file!));
-  });
+    return new ArchiveEmailConnector(account.provider, new ConnectorSession(id, file!, options.audience));
+  }, options.audience);
 }

@@ -6,6 +6,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomBytes } from 'node:crypto';
 import { getDatabase } from '../storage/database.js';
+import { requireClientDisclosure, type ClientAudience } from './content-policy.js';
 
 export const CAPABILITIES = ['read', 'draft', 'write', 'send', 'sync', 'export', 'ai', 'contexts', 'manage-accounts', 'manage-rules'] as const;
 export type Capability = typeof CAPABILITIES[number];
@@ -22,7 +23,7 @@ interface GrantRow {
   id: string; label: string; token_hash: string; capabilities: string;
   created_at: number; expires_at: number; revoked_at: number | null;
 }
-interface RequestAccess { readonly hash: string; readonly accountId?: number }
+interface RequestAccess { readonly hash: string; readonly accountId?: number; readonly audience: ClientAudience }
 const requests = new AsyncLocalStorage<RequestAccess>();
 const TOKEN_PATTERN = /^im1_[A-Za-z0-9_-]{43}$/;
 const DAY = 86_400_000;
@@ -95,10 +96,12 @@ export function revokeAccessGrant(id: string): boolean {
 }
 
 /** Transport boundary: never accept a caller-supplied capability snapshot. */
-export async function withAccessToken<T>(token: string, operation: () => Promise<T> | T): Promise<T> {
+export async function withAccessToken<T>(token: string, operation: () => Promise<T> | T, requestedAudience?: ClientAudience): Promise<T> {
+  const audience = requestedAudience ?? requests.getStore()?.audience ?? 'local';
   const hash = tokenHash(token);
   lookup(hash);
-  return requests.run(Object.freeze({ hash }), async () => {
+  return requests.run(Object.freeze({ hash, audience }), async () => {
+    requireAccess();
     const result = await operation();
     requireAccess(); // Revocation while awaiting a provider must suppress the response.
     return result;
@@ -111,6 +114,7 @@ export function requireAccess(...required: Capability[]): AccessGrant {
   const grant = lookup(context.hash);
   if (!required.every(c => grant.capabilities.includes(c))) deny();
   if (context.accountId !== undefined && !grant.accountIds.includes(context.accountId)) deny();
+  requireClientDisclosure(context.accountId === undefined ? grant.accountIds : [context.accountId], context.audience);
   return grant;
 }
 export function hasAccessContext(): boolean { return requests.getStore() !== undefined; }
@@ -134,7 +138,7 @@ export function requireAccount(requested?: number): number {
 export async function withAccount<T>(accountId: number, operation: () => Promise<T> | T): Promise<T> {
   const id = requireAccount(accountId);
   const context = requests.getStore()!;
-  return requests.run(Object.freeze({ hash: context.hash, accountId: id }), async () => {
+  return requests.run(Object.freeze({ hash: context.hash, accountId: id, audience: context.audience }), async () => {
     const result = await operation();
     requireAccount(id);
     return result;

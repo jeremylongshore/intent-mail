@@ -20,6 +20,7 @@ const { executeSearchCommand } = await import('../discord/commands/search.js');
 const { executeComposeCommand, getUserDraft, updateUserDraft, clearUserDraft, sendUserDraft } = await import('../discord/commands/compose.js');
 const { NotificationManager } = await import('../discord/notifications.js');
 const { MockEmailConnector } = await import('../agents/email-connector.js');
+const { writeContentPolicy } = await import('./content-policy.js');
 type Binding = { accountId: number; credentialFile: string; notifications?: boolean };
 const users: Record<string, Binding> = {};
 const userA = '111111111111111111'; const userB = '222222222222222222';
@@ -48,6 +49,7 @@ beforeAll(async () => {
     INSERT INTO emails(id,account_id,provider_message_id,thread_id,from_address,to_addresses,subject,body_text,snippet,date,flags,labels) VALUES
     (11,1,'a-one','shared','a@example.invalid','[{"address":"recipient@example.invalid"}]','allowed subject','allowed body','allowed snippet','2026-01-01','','["INBOX"]'),
     (21,2,'b-one','shared','b@example.invalid','[]','forbidden subject','forbidden body','forbidden snippet','2026-01-02','','["INBOX"]');`);
+  for (const id of [1, 2]) writeContentPolicy(id, { externalClients: ['discord'] });
   bind(userA); bind(userB, 2);
 });
 afterAll(() => { closeDatabase(); vi.unstubAllGlobals(); process.umask(mask); rmSync(root, { recursive: true, force: true }); });
@@ -64,6 +66,21 @@ describe('Discord boundaries with synthetic interactions and zero live transport
     writeFileSync(path, JSON.stringify({ users: { invalid: users[userA] } })); expect(() => readDiscordBindings()).toThrow();
     delete process.env.INTENTMAIL_DISCORD_BINDINGS_FILE;
     expect(() => readDiscordBindings()).toThrow(); process.env.INTENTMAIL_DISCORD_BINDINGS_FILE = path; saveBindings();
+  });
+  it('checks disclosure before fetching content and before retained callbacks can reply', async () => {
+    writeContentPolicy(1, {}); const denied = interaction();
+    try {
+      await expect(executeInboxCommand(denied.value)).rejects.toThrow('disclosure');
+      expect(denied.state.deferReply).not.toHaveBeenCalled(); expect(denied.state.editReply).not.toHaveBeenCalled();
+    } finally { writeContentPolicy(1, { externalClients: ['discord'] }); }
+    const request = interaction();
+    try {
+      await expect(withDiscordInteraction(request.value, [], async guarded => {
+        getDatabase().prepare('UPDATE account_content_policy SET policy=? WHERE account_id=1').run('{}');
+        await guarded.reply('SYNTHETIC_MUST_NOT_ESCAPE');
+      })).rejects.toThrow('disclosure');
+      expect(request.state.reply).not.toHaveBeenCalled();
+    } finally { writeContentPolicy(1, { externalClients: ['discord'] }); }
   });
   it('scopes inbox, keyword, message and shared-thread replies and never marks a read-only message read', async () => {
     for (const [handler, opts] of [[executeInboxCommand, {}], [executeSearchCommand, { subcommand: 'keyword', query: 'subject' }],

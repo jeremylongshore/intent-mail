@@ -1,7 +1,7 @@
-import { afterAll, describe, expect, it } from 'vitest';
-import { mkdtempSync, writeFileSync, rmSync, readlinkSync } from 'node:fs';
+import { afterAll, describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, writeFileSync, rmSync, readlinkSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, basename } from 'node:path';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { runAnalyticsSandbox } from './sandbox.js';
@@ -34,12 +34,13 @@ describe('real OS analytics isolation, independent of DuckDB settings', () => {
           throughInit:readable('/proc/1/root'+p.secret),environment:process.env.INTENTMAIL_SANDBOX_CANARY??null,
           netNamespace:fs.readlinkSync('/proc/self/ns/net'),reachable,appWritable:writable('/app/injected'),
           devWritable:writable('/dev/injected'),packageExtras:readable('/app/node_modules/@duckdb/node-api/lib/index.d.ts'),
+          ttyNumber:Number(fs.readFileSync('/proc/self/stat','utf8').split(') ')[1].split(' ')[4]),
           tmpBytes:tmp.blocks*tmp.bsize,limits:fs.readFileSync('/proc/self/limits','utf8')}));
       `);
       const result = JSON.parse(await runAnalyticsSandbox(JSON.stringify({ secret, pid: process.pid,
         port: (server.address() as AddressInfo).port }), probe));
       expect(result).toMatchObject({ secret: false, parent: false, throughInit: false, environment: null,
-        reachable: false, appWritable: false, devWritable: false, packageExtras: false });
+        reachable: false, appWritable: false, devWritable: false, packageExtras: false, ttyNumber: 0 });
       expect(result.netNamespace).not.toBe(readlinkSync('/proc/self/ns/net'));
       expect(result.tmpBytes).toBeLessThanOrEqual(16 * 1024 * 1024);
       expect(result.limits).toMatch(/Max address space\s+2147483648\s+2147483648/);
@@ -58,7 +59,45 @@ describe('real OS analytics isolation, independent of DuckDB settings', () => {
     await expect(runAnalyticsSandbox('{}', join(root, 'missing.js'))).rejects.toMatchObject({ code: 'ANALYTICS_ISOLATION_UNAVAILABLE' });
     await expect(runAnalyticsSandbox('{}', script('crash', 'process.abort()'))).rejects.toMatchObject({ code: 'ANALYTICS_ISOLATION_UNAVAILABLE' });
     expect(JSON.parse(await runAnalyticsSandbox(healthy))).toEqual([{ healthy: 7 }]);
-  });
+  }, 30_000); // Five sandbox invocations; individual worker deadlines remain enforced.
+  it('cancels early startup repeatedly and kills a descendant that creates a separate process group', async () => {
+    const marker = `cancel-${basename(root)}`;
+    function livingFixtures(): { pid: number; command: string }[] {
+      return readdirSync('/proc').filter(name => /^\d+$/.test(name)).flatMap(name => {
+        try {
+          const command = readFileSync(`/proc/${name}/cmdline`, 'utf8').replaceAll('\0', ' ');
+          const stat = readFileSync(`/proc/${name}/stat`, 'utf8');
+          return command.includes(marker) && !stat.slice(stat.lastIndexOf(')') + 2).startsWith('Z ')
+            ? [{ pid: Number(name), command }] : [];
+        } catch { return []; }
+      });
+    }
+    const early = script(`${marker}-early`, 'setInterval(()=>{},1000)');
+    try {
+      for (const deadline of [1, 2, 5, 10, 20, 100, 300]) {
+        await expect(runAnalyticsSandbox('{}', early, deadline)).rejects.toThrow('timed out');
+        await vi.waitFor(() => expect(livingFixtures()).toEqual([]), { timeout: 2000 });
+      }
+      for (const trigger of ['timeout', 'overflow']) {
+        const escaped = script(`${marker}-parent-${trigger}`, `
+          import {spawn} from 'node:child_process';
+          spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)', '${marker}-descendant'], {detached:true,stdio:'inherit'});
+          ${trigger === 'overflow' ? "setTimeout(()=>process.stdout.write('x'.repeat(3*1024*1024)),1200);" : ''}
+          setInterval(()=>{},1000);
+        `);
+        const canceled = runAnalyticsSandbox('{}', escaped, 2500);
+        // Attach the rejection handler immediately, before waiting for the child.
+        const settled = expect(canceled).rejects.toThrow(trigger === 'timeout' ? 'timed out' : 'result budget');
+        await vi.waitFor(() => expect(livingFixtures().some(p => p.command.includes(`${marker}-descendant`))).toBe(true), { timeout: 2000 });
+        await settled;
+        await vi.waitFor(() => expect(livingFixtures()).toEqual([]), { timeout: 2000 });
+      }
+      expect(JSON.parse(await runAnalyticsSandbox(healthy))).toEqual([{ healthy: 7 }]);
+    } finally {
+      // Only these uniquely marked synthetic processes; never a broad pkill.
+      for (const { pid } of livingFixtures()) { try { process.kill(pid, 'SIGKILL'); } catch { /* Already reaped. */ } }
+    }
+  }, 30_000);
   it('uses the built worker and preserves non-ASCII data across stdin chunks', async () => {
     const subject = 'é🦊'.repeat(12000);
     const data = { sql: 'SELECT subject FROM emails_analytics', limit: 1,

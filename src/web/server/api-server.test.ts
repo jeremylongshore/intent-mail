@@ -13,6 +13,7 @@ const { runMigrations } = await import('../../storage/migrations.js');
 const { issueAccessGrant, revokeAccessGrant, withAccessToken, CAPABILITIES } = await import('../../security/access.js');
 const { createApiServer, startApiServer } = await import('./api-server.js');
 const { route } = await import('./router.js');
+const { writeContentPolicy } = await import('../../security/content-policy.js');
 let server: Server;
 let port: number;
 let token: string;
@@ -29,6 +30,7 @@ beforeAll(async () => {
     INSERT INTO emails (id, account_id, provider_message_id, from_address, to_addresses, subject, body_text, date) VALUES
     (11, 1, 'one', 'allowed@example.invalid', '[]', 'allowed message', 'fixture', '2026-01-01'),
     (21, 2, 'two', 'forbidden@example.invalid', '[]', 'forbidden message', 'fixture', '2026-12-01');`);
+  for (const id of [1, 2]) writeContentPolicy(id, { externalClients: ['http'] });
   token = issueAccessGrant({ label: 'web reader', accountIds: [1] }).token;
   owner = issueAccessGrant({ label: 'web owner', accountIds: [1], capabilities: [...CAPABILITIES] }).token;
   server = createApiServer();
@@ -82,6 +84,19 @@ describe('HTTP authorization at transport and direct-router boundaries', () => {
     expect((await request('POST', '/api/send', { token: owner, body: JSON.stringify({ accountId: 2 }) })).status).toBe(401);
     await expect(withAccessToken(owner, () => route({ method: 'POST', path: '/api/draft', query: {}, body: { emailId: 21, mode: 'quick_reply' } }))).rejects.toThrow('Access denied');
     expect(outbound).not.toHaveBeenCalled();
+  });
+  it('requires explicit HTTP disclosure independently of a valid credential and revokes immediately', async () => {
+    writeContentPolicy(1, {});
+    try {
+      const denied = await request('GET', '/api/messages', { token });
+      expect(denied.status).toBe(403); expect(JSON.stringify(denied.body)).not.toContain('allowed message');
+      // Owner's local direct calls are still available under the same capability grant.
+      expect((await withAccessToken(token, () => route({ method: 'GET', path: '/api/messages', query: {} }))).status).toBe(200);
+      const broad = issueAccessGrant({ label: 'mixed HTTP fixture', accountIds: [1, 2] });
+      expect((await request('GET', '/api/messages?accountId=2', { token: broad.token })).status).toBe(403);
+      expect(outbound).not.toHaveBeenCalled();
+    } finally { writeContentPolicy(1, { externalClients: ['http'] }); }
+    expect((await request('GET', '/api/messages', { token })).status).toBe(200);
   });
   it('honors revocation on the next request without restarting the server', async () => {
     const grant = issueAccessGrant({ label: 'revocable web client', accountIds: [1] });

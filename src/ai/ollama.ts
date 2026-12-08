@@ -1,4 +1,6 @@
 import { safeDiagnostic } from '../security/diagnostics.js';
+import { currentLocalModel, DisclosureDeniedError, rethrowDisclosure } from '../security/content-policy.js';
+import { modelFetch } from '../security/model-transport.js';
 import type {
   AIProvider,
   EmailContext,
@@ -39,8 +41,21 @@ export class OllamaProvider implements AIProvider {
     this.model = config.model ?? 'llama3.2';
   }
 
+  private assertConfiguration(): void {
+    const policy = currentLocalModel();
+    if (this.host !== policy.endpoint || this.model !== policy.model) throw new DisclosureDeniedError();
+  }
+
   private async generate(prompt: string): Promise<string> {
-    const response = await fetch(`${this.host}/api/generate`, {
+    this.assertConfiguration();
+    const request = modelFetch('ollama');
+    // Check installed model metadata without disclosing prompt/mail content.
+    const show = await request(`${this.host}/api/show`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model: this.model }) });
+    if (!show.ok) throw new Error('Local model is unavailable');
+    const metadata = await show.json() as { remote_host?: unknown; remote_model?: unknown; model_info?: unknown };
+    if (metadata.remote_host || metadata.remote_model || !metadata.model_info || typeof metadata.model_info !== 'object' || !Object.keys(metadata.model_info).length) throw new DisclosureDeniedError();
+    this.assertConfiguration();
+    const response = await request(`${this.host}/api/generate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -55,21 +70,25 @@ export class OllamaProvider implements AIProvider {
     }
 
     const data = await response.json() as OllamaResponse;
+    this.assertConfiguration();
     return data.response;
   }
 
   async generateDraft(context: EmailContext): Promise<string> {
+    this.assertConfiguration();
     const prompt = buildDraftPrompt(context);
 
     try {
       return await this.generate(prompt);
     } catch (error) {
+      rethrowDisclosure(error);
       console.error(`[${this.name}] Error in generateDraft:`, safeDiagnostic(error));
-      return 'Error: AI provider failed to generate content.';
+      throw error;
     }
   }
 
   async summarize(emails: Email[]): Promise<string> {
+    this.assertConfiguration();
     if (emails.length === 0) {
       return 'No emails to summarize.';
     }
@@ -79,12 +98,14 @@ export class OllamaProvider implements AIProvider {
     try {
       return await this.generate(prompt);
     } catch (error) {
+      rethrowDisclosure(error);
       console.error(`[${this.name}] Error in summarize:`, safeDiagnostic(error));
-      return 'Error: AI provider failed to summarize emails.';
+      throw error;
     }
   }
 
   async search(query: string, emails: Email[]): Promise<SearchResult[]> {
+    this.assertConfiguration();
     if (emails.length === 0) {
       return [];
     }
@@ -105,12 +126,15 @@ export class OllamaProvider implements AIProvider {
           snippet: r.reason,
         }));
     } catch (error) {
+      rethrowDisclosure(error);
       console.error(`[${this.name}] Error in search, falling back to keyword search:`, safeDiagnostic(error));
+      this.assertConfiguration();
       return keywordSearch(query, emails);
     }
   }
 
   async suggestReply(thread: EmailThread): Promise<string> {
+    this.assertConfiguration();
     if (thread.messages.length === 0) {
       return '';
     }
@@ -120,14 +144,17 @@ export class OllamaProvider implements AIProvider {
     try {
       return await this.generate(prompt);
     } catch (error) {
+      rethrowDisclosure(error);
       console.error(`[${this.name}] Error in suggestReply:`, safeDiagnostic(error));
-      return 'Error: AI provider failed to generate reply.';
+      throw error;
     }
   }
 
   async isConfigured(): Promise<boolean> {
     try {
-      const response = await fetch(`${this.host}/api/tags`, {
+      const policy = currentLocalModel();
+      if (this.host !== policy.endpoint || this.model !== policy.model) return false;
+      const response = await modelFetch('ollama')(`${this.host}/api/tags`, {
         method: 'GET',
       });
       return response.ok;
