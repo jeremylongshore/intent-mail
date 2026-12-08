@@ -11,6 +11,7 @@ process.env.INTENTMAIL_DB_PATH = join(directory, 'mail.db');
 process.env.TEST_SYNC_PASSWORD = 'synthetic-password';
 const { approveFixtureAccount } = await import('../../tests/helpers/account-permissions.js');
 const { initDatabase, closeDatabase, getDatabase } = await import('../storage/database.js');
+const { listSyncFailures, retrySyncItem } = await import('../sync/quarantine.js');
 const { runMigrations } = await import('../storage/migrations.js');
 const { createAccount, getAccountById } = await import('../storage/services/account-storage.js');
 const { saveImapProfile, getImapProfile } = await import('../storage/services/imap-profile.js');
@@ -251,12 +252,54 @@ describe('read-only incremental IMAP archive', () => {
     expect(emails(account.id)).toHaveLength(1);
   });
 
+  it('keeps poison messages visible, continues healthy folders and resolves deleted or replaced UIDs on explicit retry', async () => {
+    const { server, account } = await setup({ maxMessageBytes: 1024 });
+    server.append('INBOX', 'too large', new Date(), rawMessage('too large', 'x'.repeat(2048)));
+    server.append('Sent', 'healthy');
+    expect(await syncImapAccount(account.id)).toMatchObject({ caughtUp: false, messagesAdded: 1 });
+    const first = listSyncFailures(account.id).items[0]; expect(first).toMatchObject({ remoteId: '1', status: 'blocked' });
+    const count = server.commands.length;
+    expect((await syncImapAccount(account.id)).coverage).toContainEqual(expect.objectContaining({ folderId: 'INBOX', reason: 'SYNC_ITEM_QUARANTINED' }));
+    expect(server.commands.slice(count).some(c => c.args.includes('BODY.PEEK['))).toBe(false);
+    closeDatabase(); await initDatabase();
+    server.boxes.get('INBOX')!.messages = []; retrySyncItem(account.id, first.id);
+    expect((await syncImapAccount(account.id)).caughtUp).toBe(true);
+    expect(listSyncFailures(account.id, { includeResolved: true }).items[0]).toMatchObject({ resolution: 'absent' });
+    server.append('INBOX', 'too large again', new Date(), rawMessage('too large again', 'x'.repeat(2048)));
+    await syncImapAccount(account.id);
+    const second = listSyncFailures(account.id).items[0];
+    const box = server.boxes.get('INBOX')!; box.epoch++; box.next = 1; box.messages = []; server.append('INBOX', 'new epoch');
+    retrySyncItem(account.id, second.id);
+    expect((await syncImapAccount(account.id)).caughtUp).toBe(true);
+    expect(listSyncFailures(account.id, { includeResolved: true }).items.find(i => i.id === second.id)).toMatchObject({ resolution: 'superseded' });
+    expect(emails(account.id)).toEqual(expect.arrayContaining([expect.objectContaining({ subject: 'new epoch' })]));
+  });
+
+  it('requires an explicit retry to acknowledge a failed source in a removed folder', async () => {
+    const { server, account } = await setup({ maxMessageBytes: 1024 });
+    server.append('Sent', 'too large', new Date(), rawMessage('too large', 'x'.repeat(2048)));
+    await syncImapAccount(account.id);
+    const failure = listSyncFailures(account.id).items[0];
+    server.boxes.delete('Sent');
+    const results: boolean[] = [];
+    const collector = startImapCollector(account.id, result => results.push(result.caughtUp));
+    try {
+      await vi.waitFor(() => expect(results).toEqual([false]), { timeout: 1000, interval: 10 });
+      await new Promise(resolve => setTimeout(resolve, 100));
+      expect(results).toEqual([false]); // Quarantine cannot enter the 10 ms partial-backfill loop.
+    } finally { await collector.stop(); }
+    retrySyncItem(account.id, failure.id);
+    expect((await syncImapAccount(account.id)).caughtUp).toBe(true);
+    expect(listSyncFailures(account.id, { includeResolved: true }).items[0]).toMatchObject({ resolution: 'superseded' });
+  });
+
   it('rejects oversized messages without skipping them and stores decoded MIME text and metadata', async () => {
     const { server, account, connection } = await setup({ maxMessageBytes: 1024 });
     server.append('INBOX', 'too large', new Date(), rawMessage('too large', 'x'.repeat(2048)));
     expect((await syncImapAccount(account.id)).coverage).toContainEqual(expect.objectContaining({ reason: 'MESSAGE_TOO_LARGE' }));
     expect(getFolderCursor(account.id, 'INBOX')).toBeNull(); expect(emails(account.id)).toHaveLength(0);
     saveImapProfile(account.id, connection, { maxMessageBytes: 4096 });
+    retrySyncItem(account.id, listSyncFailures(account.id).items[0].id);
     const raw = Buffer.from('From: Sender <sender@example.test>\r\nTo: owner@example.test\r\nSubject: =?UTF-8?B?Q2Fmw6k=?=\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary="fixture"\r\n\r\n--fixture\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nHello caf=C3=A9\r\n--fixture\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename="fixture.txt"\r\nContent-Transfer-Encoding: base64\r\n\r\nZml4dHVyZQ==\r\n--fixture--\r\n');
     server.append('Sent', 'mime', new Date(), raw);
     await syncImapAccount(account.id);

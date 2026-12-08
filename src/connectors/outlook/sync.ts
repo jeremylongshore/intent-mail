@@ -1,3 +1,4 @@
+import { readSyncItem, resolveSyncItem, resolveRetiredSyncItems, pendingSyncRetries, hasSyncFailures } from '../../sync/quarantine.js';
 import { randomUUID } from 'node:crypto';
 import { requireIngestionPolicy } from '../../security/content-policy.js';
 import { getDatabase } from '../../storage/database.js';
@@ -134,6 +135,9 @@ export class OutlookSync {
       }
       if (!queue.length) {
         db.prepare('UPDATE graph_folder_inventory SET present=0 WHERE account_id=? AND generation<>?').run(this.accountId, job.state.cycle);
+        const retired = db.prepare(`SELECT f.folder_id FROM mail_folders f JOIN graph_folder_inventory i USING(account_id,folder_id)
+          WHERE f.account_id=? AND (f.selected=0 OR i.present=0)`).all(this.accountId) as Array<{ folder_id: string }>;
+        for (const folder of retired) resolveRetiredSyncItems(this.accountId, folder.folder_id);
         db.prepare(`UPDATE message_sources SET present=0 WHERE account_id=? AND folder_id IN
           (SELECT folder_id FROM graph_folder_inventory WHERE account_id=? AND present=0)`).run(this.accountId, this.accountId);
         const folders = db.prepare(`SELECT f.folder_id FROM mail_folders f JOIN graph_folder_inventory i USING(account_id,folder_id)
@@ -141,29 +145,35 @@ export class OutlookSync {
         state = { ...state, folders: folders.map(f => f.folder_id), index: 0, phase: folders.length ? 'sync' : 'ready' };
         // Same transaction/revision: finish discovery after its inventory writes.
         db.prepare('UPDATE graph_sync_jobs SET state_json=? WHERE account_id=?').run(JSON.stringify(state), this.accountId);
-        if (state.phase === 'ready') updateSyncState({ accountId: this.accountId, syncState: { lastSyncAt: new Date().toISOString() } });
+        if (state.phase === 'ready' && !hasSyncFailures(this.accountId)) updateSyncState({ accountId: this.accountId, syncState: { lastSyncAt: new Date().toISOString() } });
       }
     });
   }
   private async fetch(ids: string[], folderId: string): Promise<Fetched[]> {
     const records: Fetched[] = [];
     for (const id of ids) {
-      this.active(); let message: GraphMessage;
-      try { message = await this.client.getMessage(id); }
-      catch (error) { if (missing(error)) { records.push({ id, deleted: true }); continue; } throw error; }
-      this.active();
-      if (message.id !== id || !message.parentFolderId) fail('MESSAGE_IDENTITY_MISMATCH');
-      if (message.parentFolderId !== folderId) { records.push({ id }); continue; }
-      const email = parseMessage(message, this.accountId);
-      this.active();
-      const attachments = await this.client.listAttachments(id);
-      email.hasAttachments = attachments.length > 0;
-      this.active();
-      records.push({ id, email, attachments: attachments.map(a => ({ filename: a.name ?? 'attachment', mimeType: a.contentType ?? 'application/octet-stream',
-        sizeBytes: a.size, contentId: a.contentId, providerAttachmentId: a.id })) });
+      records.push(await readSyncItem({ accountId: this.accountId, folderId, epoch: 'immutable', remoteId: id }, async (): Promise<Fetched> => {
+        this.active(); let message: GraphMessage;
+        try { message = await this.client.getMessage(id); }
+        catch (error) { if (missing(error)) return { id, deleted: true }; throw error; }
+        this.active();
+        if (!message || message.id !== id || !message.parentFolderId) fail('MESSAGE_IDENTITY_MISMATCH');
+        if (message.parentFolderId !== folderId) return { id };
+        let email: EmailUpsertInput;
+        try { email = parseMessage(message, this.accountId); }
+        catch (error) { if (error instanceof GraphSyncError) throw error; fail('INVALID_MESSAGE_STRUCTURE'); }
+        this.active();
+        const attachments = await this.client.listAttachments(id);
+        if (attachments.some(a => !a || typeof a.id !== 'string' || !a.id || !Number.isSafeInteger(a.size) || a.size < 0)) fail('INVALID_ATTACHMENT_METADATA');
+        email.hasAttachments = attachments.length > 0;
+        this.active();
+        return { id, email, attachments: attachments.map(a => ({ filename: a.name ?? 'attachment', mimeType: a.contentType ?? 'application/octet-stream',
+          sizeBytes: a.size, contentId: a.contentId, providerAttachmentId: a.id })) };
+      }, error => error instanceof GraphSyncError ? error.reason : undefined));
     }
     return records;
   }
+
   private commitPage(job: VersionedGraphJob, folderId: string, stored: VersionedCursor | null, cursor: GraphCursor, records: Fetched[], done: boolean): Pick<GraphSyncResult, 'messagesAdded' | 'messagesDeleted' | 'labelsChanged'> {
     const result = { messagesAdded: 0, messagesDeleted: 0, labelsChanged: 0 };
     const state = { ...job.state, index: job.state.index + Number(done) };
@@ -172,6 +182,7 @@ export class OutlookSync {
       this.active(); writeGraphJob(this.accountId, job.revision, state);
       const db = getDatabase();
       for (const record of records) {
+        resolveSyncItem({ accountId: this.accountId, folderId, epoch: 'immutable', remoteId: record.id }, record.email ? 'stored' : 'absent');
         const old = getEmailByProviderMessageId(this.accountId, record.id);
         if (!record.email) {
           const present = db.prepare('SELECT 1 FROM message_sources WHERE account_id=? AND folder_id=? AND remote_id=? AND present=1')
@@ -191,7 +202,7 @@ export class OutlookSync {
         db.prepare('UPDATE message_sources SET present=0 WHERE account_id=? AND email_id=?').run(this.accountId, email.id);
         upsertMessageSource({ accountId: this.accountId, folderId, epoch: 'immutable', remoteId: record.id, emailId: email.id, present: true });
       }
-      if (state.phase === 'ready') updateSyncState({ accountId: this.accountId, syncState: { lastSyncAt: new Date().toISOString() } });
+      if (state.phase === 'ready' && !hasSyncFailures(this.accountId)) updateSyncState({ accountId: this.accountId, syncState: { lastSyncAt: new Date().toISOString() } });
     });
     return result;
   }
@@ -233,7 +244,10 @@ export class OutlookSync {
         this.resetCursor(job, folderId, stored); continue;
       }
       let records: Fetched[]; let next: GraphCursor; let done: boolean;
-      if (cursor.phase === 'delta' && cursor.reconcile && !cursor.pending) {
+      const retries = pendingSyncRetries(this.accountId, folderId, 'immutable', limit);
+      if (retries.length) {
+        records = await this.fetch(retries.map(item => item.remoteId), folderId); next = cursor; done = false;
+      } else if (cursor.phase === 'delta' && cursor.reconcile && !cursor.pending) {
         const known = getDatabase().prepare(`SELECT DISTINCT email_id,remote_id FROM message_sources
           WHERE account_id=? AND folder_id=? AND email_id>? AND email_id<=? ORDER BY email_id LIMIT ?`)
           .all(this.accountId, folderId, cursor.reconcile.afterId, cursor.reconcile.untilId, limit) as Array<{ email_id: number; remote_id: string }>;
@@ -253,7 +267,8 @@ export class OutlookSync {
                 phase: finished ? 'ready' : 'sync' }, () => {
                 const db = getDatabase(); db.prepare('UPDATE graph_folder_inventory SET present=0 WHERE account_id=? AND folder_id=?').run(this.accountId, folderId);
                 db.prepare('UPDATE message_sources SET present=0 WHERE account_id=? AND folder_id=?').run(this.accountId, folderId);
-                if (finished) updateSyncState({ accountId: this.accountId, syncState: { lastSyncAt: new Date().toISOString() } });
+                resolveRetiredSyncItems(this.accountId, folderId);
+                if (finished && !hasSyncFailures(this.accountId)) updateSyncState({ accountId: this.accountId, syncState: { lastSyncAt: new Date().toISOString() } });
               });
               continue;
             }
@@ -284,7 +299,7 @@ export class OutlookSync {
       result.messagesDeleted += counts.messagesDeleted; result.labelsChanged += counts.labelsChanged;
     }
     const final = readGraphJob(this.accountId)!.state;
-    result.phase = final.phase; result.caughtUp = final.phase === 'ready';
+    result.phase = final.phase; result.caughtUp = final.phase === 'ready' && !hasSyncFailures(this.accountId);
     result.foldersCompleted = final.index; result.foldersTotal = final.folders.length;
     return result;
   }

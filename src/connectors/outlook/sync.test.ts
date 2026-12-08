@@ -6,6 +6,7 @@ import type { GraphMessage, GraphMailFolder } from './client.js';
 const root = mkdtempSync(join(tmpdir(), 'intentmail-graph-sync-'));
 const mask = process.umask(); process.env.INTENTMAIL_DB_PATH = join(root, 'mail.db'); process.env.INTENTMAIL_MASTER_KEY = 'c'.repeat(64);
 const { initDatabase, closeDatabase, getDatabase } = await import('../../storage/database.js');
+const { listSyncFailures, retrySyncItem } = await import('../../sync/quarantine.js');
 const { runMigrations } = await import('../../storage/migrations.js');
 const { createAccount, getAccountById } = await import('../../storage/services/account-storage.js');
 const { upsertEmail, getEmailByProviderMessageId } = await import('../../storage/services/email-storage.js');
@@ -95,6 +96,33 @@ beforeAll(async () => {
 afterAll(() => { closeDatabase(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); process.umask(mask); rmSync(root, { recursive: true, force: true }); });
 
 describe('folder-scoped Graph archive qualification', () => {
+  it('quarantines malformed items without stalling another account and explicitly retries repaired or deleted identities', async () => {
+    const bad = message('bad'); bad.receivedDateTime = 'invalid';
+    const f = fixture([bad]); const healthy = fixture([message('healthy')]);
+    const results = await Promise.allSettled([f.run(), healthy.run()]);
+    expect(results[0].status).toBe('rejected'); expect(results[1].status).toBe('fulfilled');
+    expect(healthy.email('healthy')).not.toBeNull(); expect(f.email('bad')).toBeNull();
+    const checkpoint = f.cursor(); const failure = listSyncFailures(f.account.id).items[0];
+    expect(failure).toMatchObject({ remoteId: 'bad', epoch: 'immutable', reason: 'INVALID_MESSAGE_DATE', status: 'blocked' });
+    const count = f.state.calls.length;
+    await expect(f.run()).rejects.toMatchObject({ code: 'SYNC_ITEM_QUARANTINED' });
+    expect(f.cursor()).toEqual(checkpoint);
+    expect(f.state.calls.slice(count).some(c => c.path.endsWith('/messages/bad'))).toBe(false);
+    closeDatabase(); await initDatabase();
+    f.state.messages.set('bad', message('bad')); retrySyncItem(f.account.id, failure.id);
+    getDatabase().exec(`CREATE TRIGGER fail_quarantine_graph BEFORE INSERT ON emails WHEN NEW.account_id=${f.account.id}
+      BEGIN SELECT RAISE(ABORT,'synthetic rollback'); END;`);
+    await expect(f.run()).rejects.toThrow('synthetic rollback');
+    expect(listSyncFailures(f.account.id).items[0].status).toBe('retry'); expect(f.cursor()).toEqual(checkpoint);
+    getDatabase().exec('DROP TRIGGER fail_quarantine_graph');
+    expect(await f.finish()).toMatchObject({ caughtUp: true }); expect(listSyncFailures(f.account.id).items).toEqual([]);
+    const gone = message('gone'); gone.receivedDateTime = 'invalid'; f.state.messages.set('gone', gone);
+    await expect(f.run()).rejects.toThrow('INVALID_MESSAGE_DATE');
+    const absent = listSyncFailures(f.account.id).items[0]; f.state.messages.delete('gone'); retrySyncItem(f.account.id, absent.id);
+    expect(await f.finish()).toMatchObject({ caughtUp: true });
+    expect(listSyncFailures(f.account.id, { includeResolved: true }).items.find(i => i.id === absent.id)).toMatchObject({ status: 'resolved', resolution: 'absent' });
+  });
+
   it('discovers paginated root, nested and hidden folders across restarts and syncs each independent collection', async () => {
     const f = fixture([message('one'), message('sent', 'sent'), message('nested', 'child'), message('junk', 'hidden')], [
       { id: 'inbox', displayName: 'Inbox' }, { id: 'sent', displayName: 'Sent' }, { id: 'child', displayName: 'Project', parentFolderId: 'inbox' },

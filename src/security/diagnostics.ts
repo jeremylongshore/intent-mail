@@ -28,6 +28,7 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
   SYNC_DEFERRED: 'Provider throttling defers this account; saved progress is retained',
   SYNC_LEASE_LOST: 'Sync worker ownership expired; retry from the saved checkpoint',
   SYNC_SCOPE_UNAVAILABLE: 'Account is unavailable for sync',
+  SYNC_ITEM_QUARANTINED: 'A failed message needs explicit retry; inspect sync failures for this account',
   HTTP_RETRY_DEFERRED: 'Provider retry exceeds the current worker budget; saved progress is retained',
   UNSAFE_STATE_PATH: 'Private storage path, ownership, permissions or symlink is unsafe',
   MOVE_DESTINATION_REQUIRED: 'move requires a destination',

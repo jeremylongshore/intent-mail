@@ -7,6 +7,7 @@ import { getAccountById } from '../storage/services/account-storage.js';
 import { AccessDeniedError, hasAccessContext, requireAccess } from '../security/access.js';
 import { SecretUnavailableError } from '../security/secret-source.js';
 import { withIdleSlot } from './idle-lease.js';
+import { hasSyncFailures } from './quarantine.js';
 
 function delay(ms: number, signal: AbortSignal): Promise<void> {
   if (signal.aborted) return Promise.resolve();
@@ -69,7 +70,7 @@ export function startImapCollector(accountId: number, onResult: (result: ImapSyn
         const result = await syncImapAccount(accountId, { signal });
         onResult(result);
         if (signal.aborted) return;
-        if (result.coverage.some(f => f.status === 'failed')) { onError('IMAP_COLLECTOR_RETRY'); await delay(interval, signal); continue; }
+        if (result.coverage.some(f => f.status === 'failed') || hasSyncFailures(accountId)) { onError('IMAP_COLLECTOR_RETRY'); await delay(interval, signal); continue; }
         if (!result.caughtUp) { await delay(10, signal); continue; }
         const folder = result.coverage.find(f => f.folderId === 'INBOX' && f.selected)?.folderId
           ?? result.coverage.find(f => f.selected && f.status === 'complete')?.folderId;

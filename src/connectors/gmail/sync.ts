@@ -1,3 +1,4 @@
+import { readSyncItem, resolveSyncItem, pendingSyncRetries, hasSyncFailures } from '../../sync/quarantine.js';
 import { simpleParser, type AddressObject } from 'mailparser';
 import { requireIngestionPolicy } from '../../security/content-policy.js';
 import { getDatabase } from '../../storage/database.js';
@@ -113,6 +114,7 @@ export class GmailSync {
       this.active();
       const db = getDatabase();
       for (const record of records) {
+        resolveSyncItem({ accountId: this.accountId, folderId: GMAIL_MAILBOX_FOLDER, epoch: '', remoteId: record.id }, 'absent' in record ? 'absent' : 'stored');
         const old = getEmailByProviderMessageId(this.accountId, record.id);
         if ('absent' in record) {
           if (old) {
@@ -141,7 +143,7 @@ export class GmailSync {
           upsertMessageSource({ accountId: this.accountId, folderId, epoch: '', remoteId: record.id, emailId: email.id, present: true });
         }
       }
-      if (cursor.phase === 'ready') updateSyncState({ accountId: this.accountId,
+      if (cursor.phase === 'ready' && !hasSyncFailures(this.accountId)) updateSyncState({ accountId: this.accountId,
         syncState: { lastHistoryId: cursor.historyId, lastSyncAt: result.syncedAt } });
       else if (!(stored?.cursor as GmailCursor | undefined)?.phase) {
         // Legacy checkpoints may come from the old truncated/failed backfill.
@@ -179,30 +181,31 @@ export class GmailSync {
   }
   private async fetch(ids: string[], includeSpamTrash: boolean): Promise<Fetched[]> {
     const records: Fetched[] = [];
-    // Bound provider concurrency and stop at the first failure; no partial page is committed.
     for (const id of ids) {
-      this.active();
-      let message: GmailMessage;
-      try { message = await this.client.getMessage(id, GmailMessageFormat.FULL); }
-      catch (error) { if (status(error) === 404) { records.push({ id, absent: 'deleted' }); continue; } throw error; }
-      this.active();
-      if (message.id !== id) fail('MESSAGE_ID_MISMATCH');
-      if (!includeSpamTrash && message.labelIds?.some(label => ['SPAM', 'TRASH'].includes(label))) records.push({ id, absent: 'excluded' });
-      else {
-        // Gmail can externalize text bodies as MIME attachment parts, too.
+      records.push(await readSyncItem({ accountId: this.accountId, folderId: GMAIL_MAILBOX_FOLDER, epoch: '', remoteId: id }, async (): Promise<Fetched> => {
+        this.active();
+        let message: GmailMessage;
+        try { message = await this.client.getMessage(id, GmailMessageFormat.FULL); }
+        catch (error) { if (status(error) === 404) return { id, absent: 'deleted' }; throw error; }
+        this.active();
+        if (!message || message.id !== id) fail('MESSAGE_ID_MISMATCH');
+        if (message.labelIds !== undefined && !Array.isArray(message.labelIds)) fail('INCOMPLETE_MESSAGE');
+        if (!includeSpamTrash && message.labelIds?.some(label => ['SPAM', 'TRASH'].includes(label))) return { id, absent: 'excluded' };
         const hydrate = async (part: Part): Promise<void> => {
+          if (!part || (part.parts !== undefined && !Array.isArray(part.parts))) fail('INVALID_MESSAGE_STRUCTURE');
           if (bodyPart(part) && part.body?.attachmentId && !part.body.data) {
             this.active();
             const body = await this.client.getAttachment(id, part.body.attachmentId);
             this.active();
-            if (Buffer.from(body.data, 'base64url').length !== part.body.size || body.size !== part.body.size) fail('TRUNCATED_MESSAGE_BODY');
+            if (!body || typeof body.data !== 'string' || Buffer.from(body.data, 'base64url').length !== part.body.size || body.size !== part.body.size) fail('TRUNCATED_MESSAGE_BODY');
             part.body.data = body.data;
           }
           for (const child of part.parts ?? []) await hydrate(child as Part);
         };
         if (message.payload) await hydrate(message.payload);
-        records.push(await parseMessage(message, this.accountId));
-      }
+        try { return await parseMessage(message, this.accountId); }
+        catch (error) { if (error instanceof GmailSyncError) throw error; fail('INVALID_MESSAGE_STRUCTURE'); }
+      }, error => error instanceof GmailSyncError ? error.reason : undefined));
     }
     return records;
   }
@@ -234,7 +237,12 @@ export class GmailSync {
       if (cursor.includeSpamTrash !== selected) fail('CURSOR_SCOPE_CHANGED');
       const limit = Math.min(100, maxMessages - total.messagesProcessed);
       let result: GmailSyncResult;
-      if (cursor.phase === 'backfill') {
+      const retries = pendingSyncRetries(this.accountId, GMAIL_MAILBOX_FOLDER, '', limit);
+      if (retries.length) {
+        result = this.commit(stored, cursor, await this.fetch(retries.map(item => item.remoteId), selected));
+        // Repairing an item is separate from advancing its original page.
+        result.caughtUp = false;
+      } else if (cursor.phase === 'backfill') {
         this.active();
         let listed: Awaited<ReturnType<GmailClient['listMessages']>>;
         try { listed = await this.client.listMessages({ maxResults: limit, pageToken: cursor.pageToken, includeSpamTrash: selected }); }
@@ -296,7 +304,7 @@ export class GmailSync {
     }
     // A reset at the budget boundary must report its durable phase, never a stale ready state.
     total.phase = (this.stored()!.cursor as GmailCursor).phase!;
-    total.caughtUp = total.phase === 'ready';
+    total.caughtUp = total.phase === 'ready' && !hasSyncFailures(this.accountId);
     return total;
   }
 

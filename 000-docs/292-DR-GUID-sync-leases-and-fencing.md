@@ -1,6 +1,6 @@
 # Sync admission, deadlines and recovery
 
-Bead `intent-mail-32o` remains **in development**. Schema v16 implements durable account ownership and a shared active-sync ceiling. [Schema v17 admission and daemon work](293-DR-GUID-fair-sync-queue-and-daemon.md) adds queueing and lifecycle coordination; failed-item quarantine remains required.
+Bead `intent-mail-32o` remains **in development**. Schema v16 implements durable account ownership and a shared active-sync ceiling. [Schema v17 admission and daemon work](293-DR-GUID-fair-sync-queue-and-daemon.md) adds queueing and lifecycle coordination; [schema v18](294-DR-GUID-failed-message-quarantine.md) adds failed-item quarantine.
 
 ## Implemented boundary
 
@@ -28,4 +28,4 @@ npm exec vitest run src/sync/account-lease.test.ts src/connectors/gmail/sync.tes
 
 ## Remaining scheduler scope
 
-The active-turn ceiling covers one archive database, not separate databases or all application network activity. [Guide 293](293-DR-GUID-fair-sync-queue-and-daemon.md) documents subsequent fair admission, a separate IDLE budget, dynamic account registration and daemon shutdown coordination. Scheduler-level failure backoff/classification, Gmail throttle extraction and visible/retryable failed-item quarantine remain part of `intent-mail-32o`. Neither milestone completes the scheduler or constitutes a seven-day operational qualification.
+The active-turn ceiling covers one archive database, not separate databases or all application network activity. [Guide 293](293-DR-GUID-fair-sync-queue-and-daemon.md) documents subsequent fair admission, a separate IDLE budget, dynamic account registration and daemon shutdown coordination. Scheduler-level failure backoff/classification and Gmail throttle extraction remain part of `intent-mail-32o`; [guide 294](294-DR-GUID-failed-message-quarantine.md) covers visible/retryable failed-item quarantine. Neither milestone completes the scheduler or constitutes a seven-day operational qualification.

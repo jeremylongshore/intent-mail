@@ -340,6 +340,26 @@ migrations.push({ version: 17, name: 'fair_sync_admission_queue', checksum: '', 
   );
 ` });
 
+migrations.push({ version: 18, name: 'failed_sync_items', checksum: '', up: `
+  CREATE TABLE sync_quarantine (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    folder_id TEXT NOT NULL,
+    epoch TEXT NOT NULL,
+    remote_id TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 1 CHECK(attempts > 0),
+    status TEXT NOT NULL CHECK(status IN ('blocked','retry','resolved')),
+    first_failed_at INTEGER NOT NULL,
+    last_failed_at INTEGER NOT NULL,
+    resolved_at INTEGER,
+    resolution TEXT CHECK(resolution IN ('stored','absent','superseded')),
+    UNIQUE(account_id,folder_id,epoch,remote_id),
+    FOREIGN KEY(account_id,folder_id) REFERENCES mail_folders(account_id,folder_id) ON DELETE CASCADE
+  );
+  CREATE INDEX sync_quarantine_status ON sync_quarantine(account_id,status,id);
+` });
+
 // Calculate checksums for all migrations
 migrations.forEach((migration) => {
   migration.checksum = calculateChecksum(migration.up);

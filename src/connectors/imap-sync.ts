@@ -1,3 +1,4 @@
+import { readSyncItem, resolveSyncItem, resolveRetiredSyncItems, pendingSyncRetries, hasSyncFailures, SyncItemQuarantinedError, type SyncItem } from '../sync/quarantine.js';
 import { requireIngestionPolicy, DisclosureDeniedError } from '../security/content-policy.js';
 import { AccessDeniedError } from '../security/access.js';
 import type { ImapFlow, FetchMessageObject, ListResponse } from 'imapflow';
@@ -47,7 +48,9 @@ async function parseMessage(message: FetchMessageObject, accountId: number, fold
   if (message.size !== undefined && message.source.length !== message.size) fail('TRUNCATED_MESSAGE');
   const mail = await simpleParser(message.source, { skipHtmlToText: true, skipTextToHtml: true, skipImageLinks: true, skipTextLinks: true });
   const providerMessageId = 'imap:' + createHash('sha256').update(JSON.stringify([folderId, epoch, message.uid])).digest('hex');
-  const receivedAt = new Date(message.internalDate).toISOString();
+  const date = new Date(message.internalDate);
+  if (!Number.isFinite(date.getTime())) fail('INVALID_MESSAGE_DATE');
+  const receivedAt = date.toISOString();
   const email: EmailUpsertInput = {
     accountId, providerMessageId, from: addresses(mail.from)[0] ?? { address: '' },
     to: addresses(mail.to), cc: addresses(mail.cc), bcc: addresses(mail.bcc),
@@ -101,9 +104,12 @@ async function discover(client: ImapFlow, profile: ImapProfile, previous: Versio
         .run(profile.accountId, id, cycle);
     }
     db.prepare("UPDATE imap_folder_inventory SET status='missing',reason='NOT_LISTED' WHERE account_id=? AND generation<>?").run(profile.accountId, cycle);
+    const retired = db.prepare(`SELECT folder_id FROM imap_folder_inventory WHERE account_id=?
+      AND (status IN ('missing','excluded') OR reason='NOT_SELECTABLE')`).all(profile.accountId) as Array<{ folder_id: string }>;
+    for (const folder of retired) resolveRetiredSyncItems(profile.accountId, folder.folder_id);
     db.prepare(`UPDATE message_sources SET present=0 WHERE account_id=? AND folder_id IN
       (SELECT folder_id FROM imap_folder_inventory WHERE account_id=? AND (status='missing' OR reason='NOT_SELECTABLE'))`).run(profile.accountId, profile.accountId);
-    if (state.phase === 'ready' && state.failed === 0) updateSyncState({ accountId: profile.accountId, syncState: { lastSyncAt: new Date().toISOString() } });
+    if (state.phase === 'ready' && state.failed === 0 && !hasSyncFailures(profile.accountId)) updateSyncState({ accountId: profile.accountId, syncState: { lastSyncAt: new Date().toISOString() } });
   });
 }
 function advance(state: ImapJob, done: boolean, failed = false): ImapJob {
@@ -142,7 +148,29 @@ async function folderPage(client: ImapFlow, profile: ImapProfile, job: Versioned
   // Empty/newly caught-up mailboxes need no artificial body page before metadata reconciliation.
   if (!cursor.backfill && cursor.lastUid >= scan.untilUid) scan.phase = 'reconcile';
   let done = false;
-  if (scan.phase === 'new') {
+  const resolved: Array<{ item: SyncItem; resolution: 'absent' | 'superseded' }> = [];
+  let pageBytes = 0;
+  const readBody = async (uid: number, retry = false) => readSyncItem({ accountId, folderId, epoch, remoteId: String(uid) }, async () => {
+    active(accountId, signal);
+    const message = await client.fetchOne(String(uid), { uid: true, flags: true, internalDate: true, size: true,
+      source: { start: 0, maxLength: profile.options.maxMessageBytes + 1 } }, { uid: true });
+    active(accountId, signal);
+    if (!message && retry) { resolved.push({ item: { accountId, folderId, epoch, remoteId: String(uid) }, resolution: 'absent' }); return true; }
+    if (!message || message.uid !== uid) fail('MESSAGE_DISAPPEARED');
+    if (parsed.length && pageBytes + (message.source?.length ?? 0) > profile.options.maxMessageBytes) return false;
+    try { parsed.push(await parseMessage(message, accountId, folderId, epoch, profile.options.maxMessageBytes)); }
+    catch (error) { if (error instanceof ImapSyncError) throw error; fail('INVALID_MESSAGE_STRUCTURE'); }
+    pageBytes += message.source!.length;
+    return true;
+  }, error => error instanceof ImapSyncError ? error.code : undefined);
+  const retries = pendingSyncRetries(accountId, folderId, undefined, limit);
+  if (retries.length) {
+    for (const item of retries) {
+      if (item.epoch !== epoch) resolved.push({ item, resolution: 'superseded' });
+      else if (!await readBody(Number(item.remoteId), true)) break;
+    }
+    // Explicit repairs commit under the unchanged cursor. Normal paging resumes afterwards.
+  } else if (scan.phase === 'new') {
     const target = cursor.backfill?.untilUid ?? scan.untilUid;
     const end = Math.min(target, cursor.lastUid + profile.options.uidWindow);
     const matches = end > cursor.lastUid ? await client.search({ uid: `${cursor.lastUid + 1}:${end}`,
@@ -150,16 +178,7 @@ async function folderPage(client: ImapFlow, profile: ImapProfile, job: Versioned
     if (!Array.isArray(matches)) fail('SEARCH_FAILED');
     if (matches.some(uid => !Number.isInteger(uid) || uid <= cursor.lastUid || uid > end)) fail('INVALID_SEARCH_UID');
     const ids = [...new Set(matches)].sort((a, b) => a - b).slice(0, limit);
-    let pageBytes = 0;
-    for (const uid of ids) {
-      active(accountId, signal);
-      const message = await client.fetchOne(String(uid), { uid: true, flags: true, internalDate: true, size: true,
-        source: { start: 0, maxLength: profile.options.maxMessageBytes + 1 } }, { uid: true });
-      if (!message || message.uid !== uid) fail('MESSAGE_DISAPPEARED');
-      if (parsed.length && pageBytes + (message.source?.length ?? 0) > profile.options.maxMessageBytes) break;
-      parsed.push(await parseMessage(message, accountId, folderId, epoch, profile.options.maxMessageBytes));
-      pageBytes += message.source!.length;
-    }
+    for (const uid of ids) if (!await readBody(uid)) break;
     cursor.lastUid = parsed.length < matches.length ? parsed.at(-1)!.uid : end;
     if (cursor.backfill && cursor.lastUid >= cursor.backfill.untilUid) delete cursor.backfill;
     if (!cursor.backfill && cursor.lastUid >= scan.untilUid) { scan.phase = 'reconcile'; done = scan.untilId === 0; }
@@ -181,11 +200,13 @@ async function folderPage(client: ImapFlow, profile: ImapProfile, job: Versioned
   active(accountId, signal);
   if (!client.mailbox || client.mailbox.uidValidity.toString() !== epoch) fail('UIDVALIDITY_CHANGED');
   const next = advance(job.state, done);
-  const counts = { messagesAdded: 0, messagesDeleted: 0, flagsChanged: 0, messagesProcessed: parsed.length + metadata.length };
+  const counts = { messagesAdded: 0, messagesDeleted: 0, flagsChanged: 0, messagesProcessed: parsed.length + metadata.length + resolved.length };
   commitFolderPage(accountId, folderId, stored?.revision ?? 0, cursor, () => {
     active(accountId, signal); writeImapJob(accountId, job.revision, next);
     if (reset) db.prepare('UPDATE message_sources SET present=0 WHERE account_id=? AND folder_id=? AND epoch<>?').run(accountId, folderId, epoch);
+    for (const { item, resolution } of resolved) resolveSyncItem(item, resolution);
     for (const record of parsed) {
+      resolveSyncItem({ accountId, folderId, epoch, remoteId: String(record.uid) }, 'stored');
       const old = getEmailByProviderMessageId(accountId, record.email.providerMessageId);
       const email = upsertEmail(record.email);
       if (!old) { counts.messagesAdded++; upsertAttachmentsForEmail(email.id, record.attachments); }
@@ -203,7 +224,7 @@ async function folderPage(client: ImapFlow, profile: ImapProfile, job: Versioned
         present: record.present, providerFlags: record.flags });
     }
     status(accountId, folderId, done ? 'complete' : 'partial');
-    if (next.phase === 'ready' && next.failed === 0) updateSyncState({ accountId, syncState: { lastSyncAt: new Date().toISOString() } });
+    if (next.phase === 'ready' && next.failed === 0 && !hasSyncFailures(accountId)) updateSyncState({ accountId, syncState: { lastSyncAt: new Date().toISOString() } });
   });
   return counts;
 }
@@ -237,7 +258,8 @@ async function syncImapPages(client: ImapFlow, profile: ImapProfile,
       const next = advance(job.state, true);
       commitImapJob(profile.accountId, job.revision, next, () => {
         status(profile.accountId, folderId, 'excluded', 'NOT_SELECTED');
-        if (next.phase === 'ready' && next.failed === 0) updateSyncState({ accountId: profile.accountId, syncState: { lastSyncAt: new Date().toISOString() } });
+        resolveRetiredSyncItems(profile.accountId, folderId);
+        if (next.phase === 'ready' && next.failed === 0 && !hasSyncFailures(profile.accountId)) updateSyncState({ accountId: profile.accountId, syncState: { lastSyncAt: new Date().toISOString() } });
       }); continue;
     }
     let lock: Awaited<ReturnType<ImapFlow['getMailboxLock']>> | undefined;
@@ -249,13 +271,13 @@ async function syncImapPages(client: ImapFlow, profile: ImapProfile,
       active(profile.accountId, signal);
       if (error instanceof AccessDeniedError || error instanceof DisclosureDeniedError || error instanceof SyncAdmissionError ||
           (error instanceof Error && 'code' in error && error.code === 'CURSOR_CONFLICT')) throw error;
-      const code = error instanceof ImapSyncError ? error.code : 'PROVIDER_OR_STORAGE_FAILURE';
+      const code = error instanceof ImapSyncError || error instanceof SyncItemQuarantinedError ? error.code : 'PROVIDER_OR_STORAGE_FAILURE';
       commitImapJob(profile.accountId, job.revision, advance(job.state, true, true), () => status(profile.accountId, folderId, 'failed', code));
       if (!client.usable) break;
     } finally { lock?.release(); }
   }
   const final = readImapJob(profile.accountId)!;
-  result.caughtUp = final.state.phase === 'ready' && final.state.failed === 0;
+  result.caughtUp = final.state.phase === 'ready' && final.state.failed === 0 && !hasSyncFailures(profile.accountId);
   result.coverage = imapCoverage(profile.accountId);
   result.folders = result.coverage.filter(f => f.selected).flatMap(f => {
     const cursor = getFolderCursor(profile.accountId, f.folderId)?.cursor;

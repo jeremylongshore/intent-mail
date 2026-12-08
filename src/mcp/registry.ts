@@ -8,6 +8,8 @@ import { mailAuthStartTool } from './tools/mail-auth-start.js';
 import { mailAuthCompleteTool } from './tools/mail-auth-complete.js';
 import { mailSyncTool } from './tools/mail-sync.js';
 import { mailSyncStatsTool } from './tools/mail-sync-stats.js';
+import { mailSyncFailuresTool } from './tools/mail-sync-failures.js';
+import { mailSyncRetryTool } from './tools/mail-sync-retry.js';
 import { mailSendTool } from './tools/mail-send.js';
 import { mailListAttachmentsTool } from './tools/mail-list-attachments.js';
 import { mailGetAttachmentTool } from './tools/mail-get-attachment.js';
@@ -51,6 +53,8 @@ export const allTools = [
   mailListAccountsTool,
   mailSyncTool,
   mailSyncStatsTool,
+  mailSyncFailuresTool,
+  mailSyncRetryTool,
   mailSearchTool,
   mailGetThreadTool,
   mailListLabelsTool,

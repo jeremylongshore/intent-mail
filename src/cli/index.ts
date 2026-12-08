@@ -66,6 +66,18 @@ policy.command('set <accountId>').requiredOption('--file <path>', 'JSON policy r
   });
 
 const imap = program.command('imap').description('Register and synchronize a private read-only IMAP archive');
+const sync = program.command('sync').description('Inspect and retry failed archive messages');
+sync.command('failures <accountId>').option('--after-id <id>', 'Continue after this failure ID', '0')
+  .option('--limit <count>', 'Page size, 1–500', '100').option('--include-resolved', 'Include resolved failures')
+  .action(async (accountId: string, options: { afterId: string; limit: string; includeResolved?: boolean }) => {
+    const { syncFailures } = await import('./commands/sync-failures.js');
+    await syncFailures(Number(accountId), { afterId: Number(options.afterId), limit: Number(options.limit), includeResolved: options.includeResolved });
+  });
+sync.command('retry <accountId> <failureId>').description('Queue one failed item for the next normal sync')
+  .action(async (accountId: string, failureId: string) => {
+    const { syncFailures } = await import('./commands/sync-failures.js');
+    await syncFailures(Number(accountId), {}, Number(failureId));
+  });
 const keys = program.command('keys').description('Provision and rotate archive encryption keys as the local OS owner');
 program.command('runtime-check <accountId>').description('Validate unattended collector credentials without reading provider mail')
   .action(async (accountId: string) => {

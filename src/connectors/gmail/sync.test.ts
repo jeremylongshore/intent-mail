@@ -10,6 +10,7 @@ const { GmailOAuth } = await import('./oauth.js');
 const { GmailClient } = await import('./client.js');
 const { GmailSync, GMAIL_MAILBOX_FOLDER } = await import('./sync.js');
 const { initDatabase, closeDatabase, getDatabase } = await import('../../storage/database.js');
+const { listSyncFailures, retrySyncItem } = await import('../../sync/quarantine.js');
 const { runMigrations } = await import('../../storage/migrations.js');
 const { createAccount, getAccountById } = await import('../../storage/services/account-storage.js');
 const { getEmailByProviderMessageId } = await import('../../storage/services/email-storage.js');
@@ -141,6 +142,17 @@ describe('durable read-only Gmail sync through the real SDK client', () => {
     getDatabase().exec('DROP TRIGGER fail_gmail_page'); expect(await f.run()).toMatchObject({ caughtUp: true, messagesAdded: 2 });
     expect(getDatabase().prepare('SELECT COUNT(*) n FROM message_sources WHERE account_id=?').get(f.account.id)).toEqual({ n: 4 });
   });
+  it('retries a failed backfill identity even if it disappeared from the provider listing', async () => {
+    const bad = message('gone'); bad.internalDate = 'invalid'; const f = fixture([bad]);
+    await expect(f.run()).rejects.toThrow('INVALID_MESSAGE_DATE');
+    const failure = listSyncFailures(f.account.id).items[0]; const cursor = f.cursor();
+    f.state.messages.delete('gone');
+    retrySyncItem(f.account.id, failure.id);
+    expect(await f.run({ maxPages: 1 })).toMatchObject({ caughtUp: false, messagesProcessed: 1 });
+    expect(f.cursor().cursor).toEqual(cursor.cursor);
+    expect(listSyncFailures(f.account.id, { includeResolved: true }).items[0]).toMatchObject({ status: 'resolved', resolution: 'absent' });
+    expect(await f.run()).toMatchObject({ caughtUp: true }); expect(f.email('gone')).toBeNull();
+  });
   it('does not skip provider errors or malformed messages and retains a retryable pending history page', async () => {
     const f = fixture([message('one')]); await f.run();
     f.state.history = () => ({ historyId: '200', history: [{ id: '180', messagesAdded: [{ message: { id: 'two', threadId: 'two' } }] }] });
@@ -148,7 +160,14 @@ describe('durable read-only Gmail sync through the real SDK client', () => {
     await expect(f.run()).rejects.toThrow('synthetic transient'); expect(f.cursor().cursor).toMatchObject({ historyId: '100', pending: { ids: ['two'] } });
     f.state.onGet = undefined; f.state.messages.get('two')!.internalDate = 'bad';
     await expect(f.run()).rejects.toThrow('INVALID_MESSAGE_DATE'); expect(f.email('two')).toBeNull();
-    f.state.messages.get('two')!.internalDate = '1796700000000'; expect(await f.run()).toMatchObject({ caughtUp: true, newHistoryId: '200' });
+    f.state.messages.get('two')!.internalDate = '1796700000000';
+    const failure = listSyncFailures(f.account.id).items[0];
+    expect(failure).toMatchObject({ remoteId: 'two', reason: 'INVALID_MESSAGE_DATE', status: 'blocked', attempts: 1 });
+    const calls = f.state.calls.length;
+    await expect(f.run()).rejects.toMatchObject({ code: 'SYNC_ITEM_QUARANTINED' });
+    expect(f.state.calls.slice(calls).some(c => c.path.endsWith('/messages/two'))).toBe(false);
+    retrySyncItem(f.account.id, failure.id);
+    expect(await f.run()).toMatchObject({ caughtUp: true, newHistoryId: '200' });
     expect(f.state.calls.filter(c => c.path.endsWith('/history'))).toHaveLength(2); // initial plus persisted failed page
   });
   it('slices large history pages durably across restarts without moving the baseline early', async () => {
@@ -251,6 +270,7 @@ describe('durable read-only Gmail sync through the real SDK client', () => {
     f.state.bodies.set('body:part', { size: 4, data: 'YQ' });
     await expect(f.run()).rejects.toThrow('TRUNCATED_MESSAGE_BODY'); expect(f.email(m.id)).toBeNull();
     f.state.bodies.set('body:part', { size: 4, data: Buffer.from('mail').toString('base64url') });
+    retrySyncItem(f.account.id, listSyncFailures(f.account.id).items[0].id);
     expect(await f.run()).toMatchObject({ caughtUp: true }); expect(f.email(m.id)?.bodyText).toBe('mail');
   });
   it('clears unqualified legacy success metadata while the first canonical backfill remains incomplete', async () => {

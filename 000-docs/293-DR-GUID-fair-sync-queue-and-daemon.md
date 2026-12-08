@@ -1,6 +1,6 @@
 # Fair sync admission and daemon lifecycle
 
-Bead `intent-mail-32o` remains **in development**. Schema v17 adds fair admission for waiting account callers and a separate IMAP IDLE budget to the [account leases](292-DR-GUID-sync-leases-and-fencing.md). Retry classification, durable failure backoff and failed-item quarantine are still required before the scheduler workstream is complete.
+Bead `intent-mail-32o` remains **in development**. Schema v17 adds fair admission for waiting account callers and a separate IMAP IDLE budget to the [account leases](292-DR-GUID-sync-leases-and-fencing.md). [Schema v18](294-DR-GUID-failed-message-quarantine.md) adds failed-item quarantine and explicit retry. Retry classification and durable account failure backoff are still required before the scheduler workstream is complete.
 
 ## Account admission
 
@@ -34,4 +34,4 @@ Local qualification on 2026-12-08 passed 796 tests with 9 explicit skips, plus a
 npm exec vitest run src/sync/account-lease.test.ts src/sync/imap-daemon.test.ts src/connectors/imap-sync.test.ts src/connectors/imap-entrypoints.test.ts
 ```
 
-This milestone does not yet implement permanent-failure scheduling, Gmail throttle extraction or inspectable/retryable failed-message quarantine. Their remaining scope and release dependencies remain in Beads.
+Subsequent [schema v18 work](294-DR-GUID-failed-message-quarantine.md) implements inspectable/retryable failed-message quarantine. Permanent-failure scheduling and Gmail throttle extraction remain in Beads.
