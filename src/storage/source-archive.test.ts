@@ -12,6 +12,7 @@ const { initDatabase, getDatabase, closeDatabase } = await import('./database.js
 const { runMigrations } = await import('./migrations.js');
 const { storeBlob, readBlob, MAX_ARCHIVE_BYTES } = await import('./blob-store.js');
 const { captureOriginal, captureArchivePart, readOriginal, readArchivePart, inspectSourceArchive, listSourceArchives, commitSourceArchive, markArchiveParseFailure, markArchivePartUnavailable } = await import('./services/source-archive.js');
+const { readPreservedAttachment, hasPreservedSource } = await import('./services/source-archive.js');
 const { createAccount } = await import('./services/account-storage.js');
 const { upsertEmail } = await import('./services/email-storage.js');
 const { upsertFolder, commitFolderPage, getFolderCursor } = await import('./services/folder-state.js');
@@ -40,6 +41,21 @@ afterEach(async () => {
 afterAll(() => { closeDatabase(); process.umask(mask); rmSync(root, { recursive: true, force: true }); });
 
 describe('immutable original and attachment storage', () => {
+  it('retrieves attachments from the current binding when an older original version is replayed', async () => {
+    const key = identity(); const first = await captureOriginal(key, [Buffer.from('first version')]);
+    const second = await captureOriginal(key, [Buffer.from('second version')]);
+    await captureArchivePart(key.accountId, first, 'part', [Buffer.from('old attachment')]);
+    await captureArchivePart(key.accountId, second, 'part', [Buffer.from('new attachment')]);
+    const email = upsertEmail({ accountId: key.accountId, providerMessageId: 'replayed', from: { address: '' }, to: [], subject: 'replayed', date: '2026-12-08' });
+    const bind = (id: number) => getDatabase().transaction(() => commitSourceArchive(key.accountId, id, email.id))();
+    bind(first); bind(second); expect(readPreservedAttachment(email.id, 'part')?.toString()).toBe('new attachment');
+    bind(first); expect(readPreservedAttachment(email.id, 'part')?.toString()).toBe('old attachment');
+    expect(readArchivePart(key.accountId, second, 'part').toString()).toBe('new attachment');
+    getDatabase().prepare('DELETE FROM archive_sources WHERE id=?').run(first);
+    expect(hasPreservedSource(email.id)).toBe(false); expect(readPreservedAttachment(email.id, 'part')).toBeNull();
+    expect(readArchivePart(key.accountId, second, 'part').toString()).toBe('new attachment');
+    expect(getDatabase().pragma('foreign_key_check')).toEqual([]);
+  });
   it('rolls back every archive metadata write if its lease expires at the database boundary', async () => {
     const key = identity(); const id = await captureOriginal(key, [Buffer.from('fenced original')]);
     const db = getDatabase(); const lease = acquireSyncLease(key.accountId); const signal = new AbortController().signal;

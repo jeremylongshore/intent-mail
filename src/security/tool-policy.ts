@@ -15,6 +15,8 @@ export const TOOL_POLICIES: Readonly<Record<string, Policy>> = Object.freeze({
   mail_search: read(), mail_get_thread: read(), mail_list_labels: read(),
   mail_list_attachments: read(), mail_get_attachment: read(),
   mail_list_originals: read(), mail_get_original: read(),
+  mail_message_group: { capabilities: ['read'], account: false },
+  mail_grouping_set: read('write'), mail_grouping_rebuild: read('sync'),
   mail_list_rules: read(), mail_get_audit_log: read(), mail_attachment_stats: read(),
   mail_find_duplicates: read(), mail_list_staged: read(), mail_deletion_log: read(),
   mail_analytics_summary: read(), mail_analytics_query: read(), mail_watch_status: read(),
@@ -42,7 +44,7 @@ export function canDiscoverTool(name: string): boolean {
   return policy.capabilities.every(c => grant.capabilities.includes(c)) && (!policy.account || grant.accountIds.length > 0);
 }
 const resources: Readonly<Record<string, ResourceKind>> = {
-  emailId: 'email', replyToEmailId: 'email', replyToId: 'email',
+  emailId: 'email', replyToEmailId: 'email', replyToId: 'email', refreshEmailId: 'email',
   ruleId: 'rule', auditLogId: 'audit',
 };
 

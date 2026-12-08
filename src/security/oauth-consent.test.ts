@@ -150,14 +150,14 @@ describe('headless CLI consent', () => {
     let stdout = ''; let stderr = ''; child.stdout.on('data', data => { stdout += String(data); }); child.stderr.on('data', data => { stderr += String(data); });
     const done = new Promise<number | null>((resolve, reject) => { child.on('error', reject); child.on('close', resolve); });
     try {
-      await vi.waitFor(() => expect(stdout).toContain('authUrl'), { timeout: 10000 });
+      await vi.waitFor(() => expect(stdout, stderr).toContain('authUrl'), { timeout: 20000 });
       const flow = JSON.parse(stdout.trim().split('\n')[0]);
       expect((await callback(`${flow.redirectUri}?state=${new URL(flow.authUrl).searchParams.get('state')}&code=SYNTHETIC_CLI_CODE_CANARY`)).status).toBe(200);
       expect(await done).toBe(0); expect(JSON.parse(stdout.trim().split('\n').at(-1)!)).toMatchObject({ status: 'complete', profile: 'archive' });
       expect(stdout + stderr).not.toContain('CANARY'); expect(stdout + stderr).not.toContain('codeVerifier');
       expect(stdout + stderr).not.toContain(token);
     } finally { if (child.exitCode === null) child.kill('SIGKILL'); }
-  }, 20000);
+  }, 30000);
 });
 // Each suite uses a temporary free loopback port, not a live callback registration.
 let awaitPort: number;

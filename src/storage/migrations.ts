@@ -9,6 +9,7 @@ import { getDatabase } from './database.js';
 import { Migration, MigrationRow, StorageError } from '../types/storage.js';
 import { ALL_SCHEMA } from './schema.js';
 import { ACCOUNT_BACKENDS_AND_FOLDER_STATE } from './schema-v7.js';
+import { GROUPING_SCHEMA } from './schema-v21.js';
 
 /**
  * Calculate SHA-256 checksum of SQL string
@@ -400,6 +401,8 @@ migrations.push({ version: 20, name: 'preserved_source_artifacts', checksum: '',
     PRIMARY KEY(source_id,part_id)
   );
 ` });
+
+migrations.push({ version: 21, name: 'reversible_message_groups', checksum: '', up: GROUPING_SCHEMA });
 
 // Calculate checksums for all migrations
 migrations.forEach((migration) => {

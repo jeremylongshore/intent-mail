@@ -88,7 +88,7 @@ describe('read-only incremental IMAP archive', () => {
     closeDatabase(); await initDatabase();
     expect(readOriginal(account.id, sources[0].id)).toEqual(original);
     await syncImapAccount(account.id); expect(listSourceArchives(account.id).items).toHaveLength(2);
-  });
+  }, 15000); // Two TLS syncs, cold tool imports, blob fsync and restart under coverage.
 
   it('keeps raw bytes and a safe diagnostic when MIME parsing fails, then binds an explicit retry', async () => {
     const { server, account } = await setup(); const original = rawMessage('parse failure fixture');

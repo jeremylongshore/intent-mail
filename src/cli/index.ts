@@ -68,6 +68,28 @@ policy.command('set <accountId>').requiredOption('--file <path>', 'JSON policy r
 const imap = program.command('imap').description('Register and synchronize a private read-only IMAP archive');
 const sync = program.command('sync').description('Inspect and retry failed archive messages');
 const archive = program.command('archive').description('Inspect and read preserved originals from private local storage');
+archive.command('group <emailId>').requiredOption('--kind <kind>', 'duplicates or thread')
+  .option('--accounts <ids>', 'Explicit comma-separated account IDs; defaults to the message account')
+  .action(async (emailId: string, options: { kind: string; accounts?: string }) => {
+    const { grouping } = await import('./commands/grouping.js');
+    if (options.kind !== 'duplicates' && options.kind !== 'thread') throw new Error('Group kind must be duplicates or thread');
+    await grouping({ action: 'read', emailId: Number(emailId), kind: options.kind, accountIds: options.accounts?.split(',').map(Number) });
+  });
+archive.command('rebuild-groups <accountId>').option('--limit <count>', 'Local messages to index this turn, 1–500', '100')
+  .option('--refresh-email <id>', 'Requeue one account-owned email after repairing its preserved source')
+  .action(async (accountId: string, options: { limit: string; refreshEmail?: string }) => {
+    const { grouping } = await import('./commands/grouping.js');
+    await grouping({ action: 'rebuild', accountId: Number(accountId), limit: Number(options.limit),
+      refreshEmailId: options.refreshEmail === undefined ? undefined : Number(options.refreshEmail) });
+  });
+archive.command('set-grouping <emailId>').requiredOption('--revision <revision>', 'Current overrideRevision from group output')
+  .requiredOption('--duplicates <mode>', 'auto or separate').requiredOption('--threads <mode>', 'auto or separate')
+  .action(async (emailId: string, options: { revision: string; duplicates: string; threads: string }) => {
+    const { grouping } = await import('./commands/grouping.js');
+    if (![options.duplicates, options.threads].every(v => v === 'auto' || v === 'separate')) throw new Error('Grouping mode must be auto or separate');
+    await grouping({ action: 'set', emailId: Number(emailId), expectedRevision: Number(options.revision),
+      duplicatesEnabled: options.duplicates === 'auto', threadsEnabled: options.threads === 'auto' });
+  });
 archive.command('sources <accountId>').option('--after-id <id>', 'Continue after this source ID', '0')
   .option('--email-id <id>', 'Filter to one normalized email').option('--limit <count>', 'Page size, 1–500', '100')
   .action(async (accountId: string, options: { afterId: string; emailId?: string; limit: string }) => {

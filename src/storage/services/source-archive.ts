@@ -94,6 +94,10 @@ export function commitSourceArchive(accountId: number, sourceId: number, emailId
   for (const part of parts) if (part.sha256 !== null) readBlob({ sha256: part.sha256, size: part.size_bytes! }, () => writable(accountId));
   if (row.email_id !== null && row.email_id !== emailId) throw new BlobError('BLOB_INVALID');
   db.prepare("UPDATE archive_sources SET email_id=?,parse_status='parsed',diagnostic=NULL WHERE account_id=? AND id=?").run(emailId, accountId, sourceId);
+  // Replaying an older byte version can make it current again. Source insertion order
+  // cannot represent that transition; retain every version and bind the current one explicitly.
+  db.prepare('UPDATE emails SET current_source_id=? WHERE account_id=? AND id=?').run(sourceId, accountId, emailId);
+  writable(accountId);
 }
 
 export function readOriginal(accountId: number, sourceId: number): Buffer {
@@ -116,16 +120,18 @@ export function readArchivePart(accountId: number, sourceId: number, partId: str
   return readBlob({ sha256: row.sha256, size: row.size_bytes! }, () => { source(accountId, sourceId); });
 }
 
-/** Local retrieval uses the newest committed source version, never an evictable cache path. */
+/** Local retrieval uses the current committed binding, never insertion order or an evictable cache path. */
 export function hasPreservedSource(emailId: number): boolean {
   guardStorageCapability('read'); guardResource('email', emailId);
-  return !!getDatabase().prepare("SELECT 1 FROM archive_sources WHERE email_id=? AND parse_status='parsed' LIMIT 1").get(emailId);
+  return !!getDatabase().prepare(`SELECT 1 FROM emails e JOIN archive_sources s ON s.id=e.current_source_id AND s.account_id=e.account_id
+    WHERE e.id=? AND s.email_id=e.id AND s.parse_status='parsed'`).get(emailId);
 }
 
 export function readPreservedAttachment(emailId: number, partId: string): Buffer | null {
   guardStorageCapability('read'); guardResource('email', emailId);
-  const row = getDatabase().prepare(`SELECT s.id,s.account_id FROM archive_sources s JOIN archive_parts p ON p.source_id=s.id
-    WHERE s.email_id=? AND s.parse_status='parsed' AND p.part_id=? ORDER BY s.id DESC LIMIT 1`).get(emailId, partId) as
+  const row = getDatabase().prepare(`SELECT s.id,s.account_id FROM emails e
+    JOIN archive_sources s ON s.id=e.current_source_id AND s.account_id=e.account_id AND s.email_id=e.id
+    JOIN archive_parts p ON p.source_id=s.id WHERE e.id=? AND s.parse_status='parsed' AND p.part_id=?`).get(emailId, partId) as
     { id: number; account_id: number } | undefined;
   return row ? readArchivePart(row.account_id, row.id, partId) : null;
 }

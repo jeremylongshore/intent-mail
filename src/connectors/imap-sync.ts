@@ -15,6 +15,7 @@ import { upsertAttachmentsForEmail } from '../storage/services/attachment-storag
 import { EmailFlag, type EmailAddress, type EmailUpsertInput } from '../types/email.js';
 import type { FolderCursor } from '../types/sync-state.js';
 import { recordSyncTurnFailure, assertSyncLease, currentSyncSignal, runAccountSync, SyncAdmissionError, type SyncTurnOptions } from '../sync/account-lease.js';
+import { rebuildMessageEvidence } from '../storage/services/message-groups.js';
 import { SecretUnavailableError } from '../security/secret-source.js';
 import { captureOriginal, captureArchivePart, commitSourceArchive, markArchiveParseFailure } from '../storage/services/source-archive.js';
 
@@ -264,7 +265,10 @@ export async function syncImapSession(client: ImapFlow, profile: ImapProfile,
   return runAccountSync(profile.accountId, async signal => {
     const abort = () => client.close();
     signal.addEventListener('abort', abort, { once: true });
-    try { return await syncImapPages(client, profile, { ...options, signal }); }
+    try {
+      const result = await syncImapPages(client, profile, { ...options, signal });
+      await rebuildMessageEvidence(profile.accountId); return result;
+    }
     finally { signal.removeEventListener('abort', abort); }
   }, options);
 }
@@ -319,7 +323,10 @@ async function syncImapPages(client: ImapFlow, profile: ImapProfile,
 
 export async function syncImapAccount(accountId: number, options: SyncTurnOptions & { maxMessages?: number } = {}): Promise<ImapSyncResult> {
   active(accountId, options.signal);
-  return runAccountSync(accountId, signal => syncConnectedAccount(accountId, { ...options, signal }), options);
+  return runAccountSync(accountId, async signal => {
+    const result = await syncConnectedAccount(accountId, { ...options, signal });
+    await rebuildMessageEvidence(accountId); return result;
+  }, options);
 }
 async function syncConnectedAccount(accountId: number, options: { maxMessages?: number; signal: AbortSignal }): Promise<ImapSyncResult> {
   let client: ImapFlow | undefined;

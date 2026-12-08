@@ -55,10 +55,10 @@ describe('unattended runtime and support boundaries', () => {
   it('boots headlessly with read-only systemd-style credentials and emits only metadata', async () => {
     const result = await cli(['runtime-check', '1']);
     if (process.getuid?.() === 0) { expect(result.code).toBe(1); return; }
-    expect(result.code).toBe(0); expect(JSON.parse(result.stdout)).toMatchObject({ ready: true, accountId: 1 });
+    expect(result.code, result.stderr).toBe(0); expect(JSON.parse(result.stdout)).toMatchObject({ ready: true, accountId: 1 });
     expect(result.stdout + result.stderr).not.toContain('CANARY'); expect(result.stdout + result.stderr).not.toContain(token);
     const diagnostic = await cli(['diagnostics']); expect(diagnostic.code).toBe(0);
-    expect(JSON.parse(diagnostic.stdout)).toMatchObject({ schemaVersion: 1, databaseSchema: 20, accounts: { total: 2, withOAuth: 1, withLegacyPlaintext: 0 } });
+    expect(JSON.parse(diagnostic.stdout)).toMatchObject({ schemaVersion: 1, databaseSchema: 21, accounts: { total: 2, withOAuth: 1, withLegacyPlaintext: 0 } });
     for (const value of ['CANARY', 'private_identity', 'private_oauth', root, token]) expect(diagnostic.stdout).not.toContain(value);
     expect(JSON.stringify(runtimeDiagnostics())).not.toContain('CANARY');
     await expect(withAccessToken(token, () => runtimeDiagnostics())).rejects.toThrow('local OS owner');

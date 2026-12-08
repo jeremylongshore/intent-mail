@@ -11,6 +11,7 @@ import type { FolderCursor, VersionedCursor } from '../../types/sync-state.js';
 import type { GmailClient } from './client.js';
 import { GmailMessageFormat, type GmailMessage, type GmailSyncResult } from './types.js';
 import { assertSyncLease, runAccountSync, type SyncTurnOptions } from '../../sync/account-lease.js';
+import { rebuildMessageEvidence } from '../../storage/services/message-groups.js';
 import { captureOriginal, captureArchivePart, commitSourceArchive, markArchiveParseFailure } from '../../storage/services/source-archive.js';
 import { MAX_ARCHIVE_BYTES } from '../../storage/blob-store.js';
 
@@ -259,7 +260,9 @@ export class GmailSync {
       const client = typeof this.source === 'function' ? await this.source() : this.source;
       this.active();
       this.client = client;
-      return this.runPages(options);
+      const result = await this.runPages(options);
+      await rebuildMessageEvidence(this.accountId);
+      return result;
     }, options);
   }
   private async runPages({ maxMessages = 1000, maxPages = 10, forceInitial = false, includeSpamTrash }: GmailSyncOptions): Promise<GmailSyncResult> {

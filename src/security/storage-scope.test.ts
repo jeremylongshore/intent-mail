@@ -204,5 +204,5 @@ describe('isolated analytics SQL', () => {
       expect(await Promise.all([first, second])).toEqual([[{ n: 1 }], [{ n: 2 }]]);
       expect(await queryAccountAnalytics('SELECT 4 AS n')).toEqual([{ n: 4 }]);
     });
-  });
+  }, 15_000); // Four sandbox process launches; each retains its production query deadline.
 });

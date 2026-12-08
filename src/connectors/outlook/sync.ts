@@ -11,6 +11,7 @@ import { EmailFlag, type EmailUpsertInput } from '../../types/email.js';
 import type { FolderCursor, VersionedCursor } from '../../types/sync-state.js';
 import { OutlookClient, GraphRequestError, graphDeltaUrl, graphFolderUrl, validateGraphLink, type GraphMessage } from './client.js';
 import { assertSyncLease, runAccountSync, type SyncTurnOptions } from '../../sync/account-lease.js';
+import { rebuildMessageEvidence } from '../../storage/services/message-groups.js';
 import { captureOriginal, captureArchivePart, commitSourceArchive, markArchiveParseFailure, markArchivePartUnavailable } from '../../storage/services/source-archive.js';
 import { BlobError, MAX_ARCHIVE_BYTES } from '../../storage/blob-store.js';
 
@@ -248,7 +249,9 @@ export class OutlookSync {
       const client = typeof this.source === 'function' ? await this.source() : this.source;
       this.active();
       this.client = client;
-      return this.runPages(options);
+      const result = await this.runPages(options);
+      await rebuildMessageEvidence(this.accountId);
+      return result;
     }, options);
   }
   private async runPages({ maxMessages = 1000, maxPages = 10, forceInitial = false }: GraphSyncOptions): Promise<GraphSyncResult> {

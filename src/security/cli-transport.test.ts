@@ -116,18 +116,27 @@ describe('CLI authorization and archive parity', () => {
     expect((await cli(['search', '--json', '--cursor', page.nextCursor], grant.file)).code).toBe(1);
     db.exec("DELETE FROM emails WHERE id=12; UPDATE emails SET subject='needle first' WHERE id=11");
   }, 40_000);
-  it('requires explicit multi-account selection and rejects foreign, revoked, disabled or insufficient grants', async () => {
+  it('requires explicit multi-account selection and rejects a foreign account', async () => {
     const both = credential([1, 2]);
     expect((await cli(['inbox', '--json'], both.file)).code).toBe(1);
     const selected = await cli(['inbox', '--json', '--account', '2'], both.file);
     expect(selected.code).toBe(0); expect(selected.stdout).toContain('needle second'); expect(selected.stdout).not.toContain('first body');
     const first = credential([1]);
-    for (const args of [['inbox', '--json', '--account', '2'], ['compose'], ['compose', '--ai'], ['imap', 'sync', '1']]) {
+    const denied = await cli(['inbox', '--json', '--account', '2'], first.file);
+    expect(denied.code).toBe(1); expect(denied.stdout).toBe('');
+  }, 30_000);
+  it('rejects mailbox and AI operations without their capabilities', async () => {
+    const first = credential([1]);
+    for (const args of [['compose'], ['compose', '--ai'], ['imap', 'sync', '1']]) {
       const denied = await cli(args, first.file); expect(denied.code).toBe(1); expect(denied.stdout).toBe('');
     }
     const draft = credential([1], ['read', 'draft']); expect((await cli(['compose', '--ai'], draft.file)).code).toBe(1);
+  }, 40_000);
+  it('rejects revoked credentials and disabled accounts', async () => {
+    const first = credential([1]); const both = credential([1, 2]);
     revokeAccessGrant(first.grant.id); expect((await cli(['search', 'needle', '--json'], first.file)).code).toBe(1);
     getDatabase().exec('UPDATE accounts SET is_active=0 WHERE id=2');
-    expect((await cli(['inbox', '--json', '--account', '2'], both.file)).code).toBe(1);
-  }, 60_000);
+    try { expect((await cli(['inbox', '--json', '--account', '2'], both.file)).code).toBe(1); }
+    finally { getDatabase().exec('UPDATE accounts SET is_active=1 WHERE id=2'); }
+  }, 30_000);
 });
