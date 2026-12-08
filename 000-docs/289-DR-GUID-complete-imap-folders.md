@@ -1,8 +1,11 @@
 # Complete IMAP folder discovery and reconciliation
 
-Status: In development under `intent-mail-fpj`; implementation and synthetic
-Dovecot qualification are present, with final publication gates pending. This
-contract does not certify a live mailbox or a complete backup.
+Status: Existing implementation, qualified by `intent-mail-fpj` at source commit
+`7bc0eb45864c7a40446cbd7eb5c73e534e070a63`. Exact-source CI `48099775364`, including
+the Dovecot job, and Security `48099775559` passed. Local validation: 749 tests
+passed; nine ordinary-suite skips include the six Dovecot cases that passed in
+their separate run. Lint, typecheck, coverage and server/web builds passed.
+This contract does not certify a live mailbox or a complete backup.
 
 ## Folder selection and history scope
 
