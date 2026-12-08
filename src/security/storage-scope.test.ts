@@ -7,6 +7,8 @@ import type { AddressInfo } from 'node:net';
 
 const root = mkdtempSync(join(tmpdir(), 'intentmail-scope-'));
 const oldMask = process.umask();
+const previousProbe = process.env.INTENTMAIL_AUTH_SQL_PROBE;
+process.env.INTENTMAIL_AUTH_SQL_PROBE = 'synthetic-environment-sentinel';
 process.env.INTENTMAIL_DB_PATH = join(root, 'mail.db');
 const { initDatabase, getDatabase, closeDatabase } = await import('../storage/database.js');
 const { runMigrations } = await import('../storage/migrations.js');
@@ -51,7 +53,11 @@ beforeAll(async () => {
   readToken = issueAccessGrant({ label: 'reader', accountIds: [1] }).token;
   writeToken = issueAccessGrant({ label: 'writer', accountIds: [1], capabilities: ['read', 'write', 'export'] }).token;
 });
-afterAll(async () => { await closeDuckDB(); closeDatabase(); process.umask(oldMask); rmSync(root, { recursive: true, force: true }); });
+afterAll(async () => {
+  await closeDuckDB(); closeDatabase(); process.umask(oldMask); rmSync(root, { recursive: true, force: true });
+  if (previousProbe === undefined) delete process.env.INTENTMAIL_AUTH_SQL_PROBE;
+  else process.env.INTENTMAIL_AUTH_SQL_PROBE = previousProbe;
+});
 const scoped = <T>(fn: () => T | Promise<T>, token = readToken) => withAccessToken(token, () => withAccount(1, fn));
 
 describe('account scope before data retrieval', () => {
@@ -164,7 +170,7 @@ describe('isolated analytics SQL', () => {
       `SELECT * FROM read_text('${path}')`, `SELECT * FROM read_blob('${path}')`,
       "SELECT * FROM read_csv('https://example.invalid/private.csv')", 'INSTALL httpfs', 'LOAD httpfs',
       'SELECT 1; SELECT 2', 'DELETE FROM emails_analytics', 'SET enable_external_access = true',
-      "SELECT getenv('INTENTMAIL_MASTER_KEY')",
+      "SELECT getenv('INTENTMAIL_AUTH_SQL_PROBE')",
     ]) await expect(queryAccountAnalytics(sql)).rejects.toThrow();
     expect(await queryAccountAnalytics('SELECT count(*) AS n FROM emails_analytics')).toEqual([{ n: '2' }]);
   }), 30_000);
