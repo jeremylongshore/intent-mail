@@ -188,9 +188,11 @@ describe('consent enforcement, refresh serialization and actionable status', () 
       return { value: [{ id: 'must-not-store', toRecipients: [], from: { emailAddress: { address: 'sender@example.invalid' } },
         body: { contentType: 'text', content: 'private body' }, receivedDateTime: new Date().toISOString(), subject: 'private subject' }] };
     });
-    const sync = new OutlookSync({ listFolderPage } as never, a.id);
+    const client = { listFolderPage, bindArchiveAccount: vi.fn(() => client) };
+    const sync = new OutlookSync(client as never, a.id);
     await expect(withAccessToken(grant.token, () => withAccount(a.id, () => sync.initialSync()))).rejects.toThrow('disclosure');
     expect(listFolderPage).toHaveBeenCalledOnce();
+    expect(client.bindArchiveAccount).toHaveBeenCalledWith(a.id);
     expect(getDatabase().prepare('SELECT count(*) AS n FROM emails WHERE account_id=?').get(a.id)).toEqual({ n: 0 });
   });
   it('does not treat an application write/send grant as provider consent', async () => {

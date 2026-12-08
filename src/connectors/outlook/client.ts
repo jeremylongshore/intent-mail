@@ -16,6 +16,8 @@ import {
 } from '../shared/retry.js';
 import { currentSyncSignal } from '../../sync/account-lease.js';
 import { BlobError, MAX_ARCHIVE_BYTES } from '../../storage/blob-store.js';
+import { guardGraphMessageIdentity } from '../../storage/services/graph-identity.js';
+import { hasAccessContext, requireAccount } from '../../security/access.js';
 
 /**
  * Graph API base URL
@@ -300,6 +302,19 @@ async function consumeGraphBytes<T>(response: Response, check: () => void,
  * Outlook Graph API client
  */
 export class OutlookClient {
+  private archiveAccountId?: number;
+  /** A retained client cannot be repurposed for another archive account. */
+  bindArchiveAccount(accountId: number): this {
+    if (!Number.isSafeInteger(accountId) || accountId < 1 || (this.archiveAccountId !== undefined && this.archiveAccountId !== accountId)) throw new GraphLinkError();
+    this.archiveAccountId = accountId;
+    return this;
+  }
+  private guardIdentity(url: string): void {
+    const parts = JSON.parse(collectionKey(new URL(url).pathname)) as string[];
+    if (parts[2] !== 'messages' || !parts[3]) return;
+    const accountId = this.archiveAccountId ?? (hasAccessContext() ? requireAccount() : undefined);
+    if (accountId !== undefined) guardGraphMessageIdentity(accountId, parts[3]);
+  }
   private oauth: OutlookOAuth;
   private retryPolicy: RetryPolicy;
   private onTokensRefreshed?: (tokens: OAuthTokens) => void | Promise<void>;
@@ -350,6 +365,7 @@ export class OutlookClient {
     const doFetch = (signal: AbortSignal): Promise<Response> => {
       currentSyncSignal()?.throwIfAborted();
       guardProviderRequest('outlook', url, options.method ?? 'GET');
+      this.guardIdentity(url);
       const accessToken = this.oauth.getAccessToken();
       return fetch(url, {
         ...options,
@@ -391,7 +407,7 @@ export class OutlookClient {
   }
 
   private consumeBytes<T>(path: string, consume: (bytes: AsyncIterable<Uint8Array>, expectedSize?: number) => Promise<T>, allowEmpty = true): Promise<T> {
-    const check = () => { currentSyncSignal()?.throwIfAborted(); guardProviderRequest('outlook', `${GRAPH_API_BASE}${path}`, 'GET'); };
+    const check = () => { currentSyncSignal()?.throwIfAborted(); guardProviderRequest('outlook', `${GRAPH_API_BASE}${path}`, 'GET'); this.guardIdentity(`${GRAPH_API_BASE}${path}`); };
     return this.request(path, { headers: { Accept: 'application/octet-stream' } },
       response => consumeGraphBytes(response, check, consume, currentSyncSignal(), allowEmpty));
   }

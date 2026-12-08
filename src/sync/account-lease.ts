@@ -161,13 +161,17 @@ export function withSyncLease<T>(lease: SyncLease, signal: AbortSignal, operatio
 
 export interface SyncTurnOptions { signal?: AbortSignal; maxElapsedMs?: number; maxQueueWaitMs?: number }
 export async function runAccountSync<T>(accountId: number, operation: (signal: AbortSignal) => Promise<T>, options: SyncTurnOptions = {}): Promise<T> {
-  return runAccountTurn(accountId, operation, options, false);
+  return runAccountTurn(accountId, operation, options, 'sync');
 }
 /** Local derived-state work shares admission/fencing, but cannot declare provider recovery. */
 export async function runAccountMaintenance<T>(accountId: number, operation: (signal: AbortSignal) => Promise<T>, options: SyncTurnOptions = {}): Promise<T> {
-  return runAccountTurn(accountId, operation, options, true);
+  return runAccountTurn(accountId, operation, options, 'local');
 }
-async function runAccountTurn<T>(accountId: number, operation: (signal: AbortSignal) => Promise<T>, options: SyncTurnOptions, maintenance: boolean): Promise<T> {
+/** Provider-backed repair must honor new throttles without claiming a successful collector run. */
+export async function runAccountProviderMaintenance<T>(accountId: number, operation: (signal: AbortSignal) => Promise<T>, options: SyncTurnOptions = {}): Promise<T> {
+  return runAccountTurn(accountId, operation, options, 'provider-maintenance');
+}
+async function runAccountTurn<T>(accountId: number, operation: (signal: AbortSignal) => Promise<T>, options: SyncTurnOptions, mode: 'sync' | 'local' | 'provider-maintenance'): Promise<T> {
   const budget = options.maxElapsedMs ?? TURN_MS;
   if (!Number.isSafeInteger(budget) || budget < 1 || budget > 300_000) throw new RangeError('Invalid sync turn budget');
   options.signal?.throwIfAborted();
@@ -206,6 +210,6 @@ async function runAccountTurn<T>(accountId: number, operation: (signal: AbortSig
     clearTimeout(deadline); clearInterval(heartbeat);
     controller.signal.removeEventListener('abort', abort);
     options.signal?.removeEventListener('abort', parentAbort);
-    finishSyncLease(lease, maintenance ? null : turn.failure);
+    finishSyncLease(lease, mode === 'local' || mode === 'provider-maintenance' && turn.failure === undefined ? null : turn.failure);
   }
 }

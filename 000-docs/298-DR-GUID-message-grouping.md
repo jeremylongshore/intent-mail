@@ -1,6 +1,6 @@
 # Reversible message grouping
 
-Status: grouping implementation; the complete `intent-mail-m2h` deliverable remains **in development** until legacy Graph collision recovery and its acceptance evidence are complete. No mailbox migration or live collector deployment is implied.
+Status: implemented grouping and explicit legacy Graph collision recovery; release qualification is recorded in `intent-mail-m2h`. No mailbox migration or live collector deployment is implied.
 
 Duplicate and thread groups are display relationships. Each normalized email, provider identity, folder source, preserved original version and attachment remains independently retrievable. `mail_find_duplicates` continues to mean attachment-content duplicates.
 
@@ -49,4 +49,25 @@ Original hashes describe bytes verified during indexing; they are not a promise 
 
 Rebuilding shares the normal sync admission queue, deadlines and account lease, including existing provider cooldown/blocked-account admission. Local maintenance releases ownership without clearing provider failure history or claiming provider recovery.
 
-Legacy Graph rows that translate to the same immutable provider ID still fail closed with `GRAPH_LEGACY_ID_CONFLICT`. Display grouping does not resolve that migration conflict. Its explicit source-preserving resolution remains part of the active Bead.
+## Recover a legacy Outlook identity collision
+
+Normal sync still fails closed with `GRAPH_LEGACY_ID_CONFLICT` when two older mutable IDs translate to one immutable ID. No row is silently merged or discarded. Display preferences do not resolve provider identity conflicts.
+
+Use `archive recover-graph` with the local email IDs of the copies and the row that should receive future provider updates. The archive must still be in its legacy migration phase. Both preview and apply require `read,sync` and the account's ingestion policy. They share the sync lease, admission deadlines and provider cooldown. If the failed sync is deferred, inspect `sync schedule` and use the existing explicit `sync resume` flow when permitted; recovery does not bypass admission. Provider failures during recovery persist their throttle/authentication state. Successful preview/apply preserves earlier failure history and does not declare the collector healthy.
+
+```sh
+intentmail archive recover-graph 1 --emails 42,53 --canonical 42
+intentmail archive recover-graph 1 --emails 42,53 --canonical 42 --apply-plan HASH_FROM_PREVIEW
+```
+
+The equivalent MCP tool is `mail_graph_recovery`: supply `accountId`, `emailIds`, `canonicalEmailId`, then repeat with the returned `planHash` as `expectedPlanHash` to apply. Preview makes only read-only ID-translation requests. It returns the selected copies, current source IDs, attachment counts, canonical row, verified immutable identity and an evidence hash. Apply repeats provider verification and compares the full local snapshot; any intervening migration, content, attachment, source or translation change rejects the old plan. The selection is bounded to 100 emails, 1,000 attachment rows, 1,000 folder-source rows and 10,000 existing aliases. Translation requests contain at most 1,000 IDs, per [Microsoft's API contract](https://learn.microsoft.com/en-us/graph/api/user-translateexchangeids?view=graph-rest-1.0).
+
+Schema v22 records historical-copy bindings, per-copy aliases and a durable recovery event containing the pre-change folder identities of every selected copy, including the canonical row. Read an applied event with `archive graph-recovery-log 1 HASH_FROM_PREVIEW` or MCP `mail_graph_recovery` with only `accountId` and `inspectPlanHash`; these reads are local and omit cache paths. The MCP recovery surface requires `read,sync` for inspection as well as preview/apply. The canonical row adopts the immutable provider identity. Every other selected row retains its original local email ID, body, provider-era ID, attachment IDs and cache paths. Its folder sources retain their old keys and become non-current. Original byte versions and parts are never renamed or deleted. Canonical attachments retain their local IDs/cache paths while adopting immutable provider IDs; offline retrieval can resolve those IDs to preserved old part keys. Per-copy aliases handle shared old attachment IDs without overwriting another copy's provenance.
+
+Recovery does not advance the migration checkpoint. Resume normal sync afterward; it skips resolved historical copies and already converted canonical rows, and continues the saved migration. Later copies found on another page can be resolved against the same canonical row with a new preview. If an immutable target already belongs to a row, that row must be selected as canonical. Historical rows cannot become canonical, preventing reference chains. Subsequent folder reconciliation excludes historical copies.
+
+Provider reads, attachment fetches and writes through a historical message ID or a superseded canonical mutable ID fail with `GRAPH_HISTORICAL_COPY`, including retained-client retries and streaming reads. Use its canonical email for current provider operations. Offline original/attachment reads still work. A historical member in `archive group` exposes `graphRecovery` with the canonical ID, original and immutable IDs, plan hash and resolution time; rebuild the grouping index first if it is pending. This provenance is account scoped and does not force two differing archived bodies into a duplicate display group.
+
+The canonical row cannot be deleted while historical bindings reference it. Retention must handle those references explicitly. Recovery cannot reconstruct original bytes or attachments that were never captured; null source IDs and missing parts remain explicit. Display grouping remains reversible through `set-grouping`; identity recovery records a verified migration fact and has no automatic undo operation.
+
+Microsoft documents the immutable-ID scope and migration behavior in [Outlook immutable identifiers](https://learn.microsoft.com/en-us/graph/outlook-immutable-id). Recovery never sends mailbox mutations, changes provider delivery, or deploys a collector.

@@ -11,7 +11,8 @@ export function classifySyncFailure(error: unknown): SyncFailure | null {
   if (error instanceof AccessDeniedError || error instanceof DisclosureDeniedError) return null;
   if (!(error instanceof Error)) return { code: 'FAILED' };
   const e = error as Error & { code?: string | number; reason?: string; retryAt?: number };
-  if (e.name === 'AbortError' || e.code === 'CANCELLED' || e.code === 'CURSOR_CONFLICT' || e.reason === 'INVALID_LIMIT' || e.code === 'INVALID_LIMIT') return null;
+  if (e.name === 'AbortError' || e.code === 'CANCELLED' || e.code === 'CURSOR_CONFLICT' || e.reason === 'INVALID_LIMIT' || e.code === 'INVALID_LIMIT' ||
+      e.code === 'GRAPH_RECOVERY_INVALID' || e.code === 'GRAPH_RECOVERY_STALE') return null;
   if (e.code === 'SYNC_ITEM_QUARANTINED' || e.code === 'GMAIL_SYNC_INCOMPLETE' || e.code === 'GRAPH_SYNC_INCOMPLETE' || ['MESSAGE_TOO_LARGE', 'TRUNCATED_MESSAGE_BODY', 'MESSAGE_IDENTITY_MISMATCH', 'INVALID_MESSAGE_STRUCTURE'].includes(String(e.code ?? ''))) return { code: 'CONTENT_BLOCKED' };
   if (['SYNC_IN_PROGRESS', 'SYNC_CAPACITY', 'SYNC_DEFERRED', 'SYNC_BLOCKED', 'SYNC_LEASE_LOST', 'SYNC_SCOPE_UNAVAILABLE', 'SYNC_QUEUE_TIMEOUT'].includes(String(e.code ?? ''))) return null;
   const retryAt = Number.isSafeInteger(e.retryAt) && e.retryAt! > Date.now() ? e.retryAt : undefined;

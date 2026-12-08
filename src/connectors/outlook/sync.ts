@@ -68,7 +68,10 @@ export class OutlookSync {
     const db = getDatabase();
     const rows = db.prepare('SELECT id,provider_message_id FROM emails WHERE account_id=? AND id>? AND id<=? ORDER BY id LIMIT ?')
       .all(this.accountId, job.state.migrationAfter, job.state.migrationUntil, limit) as Array<{ id: number; provider_message_id: string }>;
-    const items = rows.flatMap(row => [
+    const pending = rows.filter(row => !db.prepare(`SELECT 1 FROM graph_historical_copies WHERE account_id=? AND email_id=?
+      UNION ALL SELECT 1 FROM graph_id_aliases WHERE account_id=? AND email_id=? AND resource_type='message' AND immutable_id=?`)
+      .get(this.accountId, row.id, this.accountId, row.id, row.provider_message_id));
+    const items = pending.flatMap(row => [
       { type: 'message' as const, source: row.provider_message_id, emailId: row.id, localId: row.id },
       ...getAttachmentsByEmailId(row.id).filter(a => a.providerAttachmentId).map(a => ({ type: 'attachment' as const, source: a.providerAttachmentId!, emailId: row.id, localId: a.id })),
     ]);
@@ -248,7 +251,7 @@ export class OutlookSync {
       this.active();
       const client = typeof this.source === 'function' ? await this.source() : this.source;
       this.active();
-      this.client = client;
+      this.client = client.bindArchiveAccount(this.accountId);
       const result = await this.runPages(options);
       await rebuildMessageEvidence(this.accountId);
       return result;
@@ -288,8 +291,10 @@ export class OutlookSync {
       if (retries.length) {
         records = await this.fetch(retries.map(item => item.remoteId), folderId); next = cursor; done = false;
       } else if (cursor.phase === 'delta' && cursor.reconcile && !cursor.pending) {
-        const known = getDatabase().prepare(`SELECT DISTINCT email_id,remote_id FROM message_sources
-          WHERE account_id=? AND folder_id=? AND email_id>? AND email_id<=? ORDER BY email_id LIMIT ?`)
+        const known = getDatabase().prepare(`SELECT DISTINCT email_id,remote_id FROM message_sources s
+          WHERE account_id=? AND folder_id=? AND email_id>? AND email_id<=?
+          AND NOT EXISTS (SELECT 1 FROM graph_historical_copies h WHERE h.account_id=s.account_id AND h.email_id=s.email_id)
+          ORDER BY email_id LIMIT ?`)
           .all(this.accountId, folderId, cursor.reconcile.afterId, cursor.reconcile.untilId, limit) as Array<{ email_id: number; remote_id: string }>;
         records = await this.fetch(known.map(r => r.remote_id), folderId);
         done = known.length < limit || known.at(-1)?.email_id === cursor.reconcile.untilId;

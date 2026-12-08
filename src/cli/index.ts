@@ -68,6 +68,18 @@ policy.command('set <accountId>').requiredOption('--file <path>', 'JSON policy r
 const imap = program.command('imap').description('Register and synchronize a private read-only IMAP archive');
 const sync = program.command('sync').description('Inspect and retry failed archive messages');
 const archive = program.command('archive').description('Inspect and read preserved originals from private local storage');
+archive.command('graph-recovery-log <accountId> <planHash>').description('Read a preserved Graph identity-recovery event')
+  .action(async (accountId: string, planHash: string) => {
+    const { graphRecoveryLog } = await import('./commands/graph-recovery.js');
+    await graphRecoveryLog(Number(accountId), planHash);
+  });
+archive.command('recover-graph <accountId>').requiredOption('--emails <ids>', 'Comma-separated local email IDs for a verified identity collision')
+  .requiredOption('--canonical <id>', 'Local email ID to retain for future provider sync')
+  .option('--apply-plan <hash>', 'Apply the exact preview after revalidating its evidence')
+  .action(async (accountId: string, options: { emails: string; canonical: string; applyPlan?: string }) => {
+    const { graphRecovery } = await import('./commands/graph-recovery.js');
+    await graphRecovery(Number(accountId), options.emails.split(',').map(Number), Number(options.canonical), options.applyPlan);
+  });
 archive.command('group <emailId>').requiredOption('--kind <kind>', 'duplicates or thread')
   .option('--accounts <ids>', 'Explicit comma-separated account IDs; defaults to the message account')
   .action(async (emailId: string, options: { kind: string; accounts?: string }) => {

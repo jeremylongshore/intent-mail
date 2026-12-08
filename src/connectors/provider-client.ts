@@ -70,7 +70,7 @@ export async function getProviderClientForAccount(accountId: number, capability:
     const oauth = createOutlookOAuth(getOutlookOAuthConfigFromEnv(consent.profile));
     oauth.bindAccountRefresh(async () => refreshAccountTokens(accountId, oauth.getCredentials()?.accessToken));
     oauth.setCredentials(tokens);
-    return { provider: account.provider, backend, accountId: account.id, email: account.email, outlook: createOutlookClient(oauth) };
+    return { provider: account.provider, backend, accountId: account.id, email: account.email, outlook: createOutlookClient(oauth).bindArchiveAccount(accountId) };
   }
 
   throw new Error(`Unsupported provider: ${account.provider}`);

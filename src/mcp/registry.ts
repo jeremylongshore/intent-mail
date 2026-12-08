@@ -17,6 +17,7 @@ import { mailGetOriginalTool } from './tools/mail-get-original.js';
 import { mailMessageGroupTool } from './tools/mail-message-group.js';
 import { mailGroupingSetTool } from './tools/mail-grouping-set.js';
 import { mailGroupingRebuildTool } from './tools/mail-grouping-rebuild.js';
+import { mailGraphRecoveryTool } from './tools/mail-graph-recovery.js';
 import { mailSendTool } from './tools/mail-send.js';
 import { mailListAttachmentsTool } from './tools/mail-list-attachments.js';
 import { mailGetAttachmentTool } from './tools/mail-get-attachment.js';
@@ -69,6 +70,7 @@ export const allTools = [
   mailMessageGroupTool,
   mailGroupingSetTool,
   mailGroupingRebuildTool,
+  mailGraphRecoveryTool,
   mailSearchTool,
   mailGetThreadTool,
   mailListLabelsTool,

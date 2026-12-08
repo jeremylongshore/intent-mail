@@ -133,7 +133,19 @@ export function readPreservedAttachment(emailId: number, partId: string): Buffer
     JOIN archive_sources s ON s.id=e.current_source_id AND s.account_id=e.account_id AND s.email_id=e.id
     JOIN archive_parts p ON p.source_id=s.id WHERE e.id=? AND s.parse_status='parsed' AND p.part_id=?`).get(emailId, partId) as
     { id: number; account_id: number } | undefined;
-  return row ? readArchivePart(row.account_id, row.id, partId) : null;
+  if (row) return readArchivePart(row.account_id, row.id, partId);
+  // A legacy Graph attachment can acquire an immutable provider ID while its
+  // preserved bytes correctly keep the original part key. Never rename bytes.
+  const aliases = getDatabase().prepare(`SELECT s.id,s.account_id,p.part_id FROM emails e
+    JOIN archive_sources s ON s.id=e.current_source_id AND s.account_id=e.account_id AND s.email_id=e.id
+    JOIN archive_parts p ON p.source_id=s.id
+    WHERE e.id=? AND s.parse_status='parsed' AND p.part_id IN (
+      SELECT source_id FROM graph_id_aliases WHERE account_id=e.account_id AND email_id=e.id AND resource_type='attachment' AND immutable_id=?
+      UNION SELECT source_id FROM graph_recovery_aliases WHERE account_id=e.account_id AND email_id=e.id AND resource_type='attachment' AND immutable_id=?
+    ) LIMIT 2`).all(emailId, partId, partId) as
+    Array<{ id: number; account_id: number; part_id: string }>;
+  if (aliases.length > 1) throw new BlobError('BLOB_INVALID');
+  return aliases.length ? readArchivePart(aliases[0].account_id, aliases[0].id, aliases[0].part_id) : null;
 }
 
 /** Availability is verified on demand, never inferred from a database hash or parse status. */

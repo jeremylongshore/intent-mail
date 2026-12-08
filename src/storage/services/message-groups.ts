@@ -173,7 +173,9 @@ export function getMessageGroup(emailId: number, kind: GroupKind, requestedAccou
         substr(subject,1,1000) subject,substr(from_address,1,500) sender,substr(snippet,1,500) snippet,date,
         (SELECT COUNT(*) FROM archive_sources s WHERE s.account_id=e.account_id AND s.email_id=e.id) originalCount
         FROM emails e WHERE account_id=? AND id=?`).get(row.account_id, id);
-      return { ...summary as object, ...override(row.account_id, id) };
+      const graphRecovery = db.prepare(`SELECT canonical_email_id canonicalEmailId,source_id sourceId,immutable_id immutableId,
+        plan_hash planHash,resolved_at resolvedAt FROM graph_historical_copies WHERE account_id=? AND email_id=?`).get(row.account_id, id) ?? null;
+      return { ...summary as object, ...override(row.account_id, id), graphRecovery };
     });
     accounts.forEach(readable);
     return { ...result, accountIds: accounts.sort((a, b) => a - b), members, evidenceVersion: GROUPING_VERSION };

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { GraphMessage, GraphMailFolder } from './client.js';
@@ -12,16 +13,18 @@ const { runMigrations } = await import('../../storage/migrations.js');
 const { createAccount, getAccountById } = await import('../../storage/services/account-storage.js');
 const { upsertEmail, getEmailByProviderMessageId } = await import('../../storage/services/email-storage.js');
 const { createAttachment, getAttachmentsByEmailId } = await import('../../storage/services/attachment-storage.js');
-const { listSourceArchives, readOriginal, readPreservedAttachment } = await import('../../storage/services/source-archive.js');
-const { getFolderCursor, listFolders, listMessageSources } = await import('../../storage/services/folder-state.js');
+const { listSourceArchives, readOriginal, readPreservedAttachment, captureOriginal, captureArchivePart, commitSourceArchive } = await import('../../storage/services/source-archive.js');
+const { getFolderCursor, listFolders, listMessageSources, upsertFolder, upsertMessageSource } = await import('../../storage/services/folder-state.js');
 const { readGraphJob } = await import('../../storage/services/graph-state.js');
 const { initSyncMetricsTable } = await import('../../storage/services/sync-metrics.js');
-const { issueAccessGrant, withAccessToken, withAccount } = await import('../../security/access.js');
+const { issueAccessGrant, withAccessToken, withAccount, revokeAccessGrant } = await import('../../security/access.js');
 const { approveFixtureAccount } = await import('../../../tests/helpers/account-permissions.js');
 const { EmailProvider } = await import('../../types/account.js');
 const { OutlookOAuth } = await import('./oauth.js');
 const { OutlookClient, validateGraphLink } = await import('./client.js');
 const { OutlookSync } = await import('./sync.js');
+const { recoverGraphCollision, readGraphRecovery } = await import('./recovery.js');
+const { getMessageGroup } = await import('../../storage/services/message-groups.js');
 const { allTools } = await import('../../mcp/registry.js');
 const { pollOutlookAccounts } = await import('../../sync/sync-daemon.js');
 const BASE = 'https://graph.microsoft.com/v1.0/me';
@@ -94,6 +97,31 @@ function fixture(initial: GraphMessage[] = [], folders: Array<GraphMailFolder> =
   return { account, state, client, grant, scoped, run, finish, job: () => readGraphJob(account.id)!, cursor: (id = 'inbox') => getFolderCursor(account.id, id),
     email: (id: string) => getEmailByProviderMessageId(account.id, id) };
 }
+async function collisionFixture(count = 2) {
+  const f = fixture([message('same')]);
+  f.state.attachments.set('same', [{ id: 'same-att', name: 'fixture.bin', contentType: 'application/octet-stream', size: 3, isInline: false }]);
+  upsertFolder({ accountId: f.account.id, folderId: 'inbox', displayName: 'Inbox', selected: true });
+  const rows = [];
+  for (let index = 0; index < count; index++) {
+    const source = `old-${index}`;
+    const email = upsertEmail({ accountId: f.account.id, providerMessageId: source, from: { address: 'sender@example.invalid' }, to: [],
+      subject: source, bodyText: `Historical body ${index}`, date: '2026-12-07T00:00:00Z' });
+    const attachment = createAttachment({ emailId: email.id, providerAttachmentId: `att-${index}`, filename: 'fixture.bin', mimeType: 'application/octet-stream', sizeBytes: 3, localPath: join(root, `cache-${email.id}`) });
+    const original = Buffer.from(`Subject: ${source}\r\n\r\noriginal ${index}`);
+    const part = Buffer.from([index, 0, 255]);
+    writeFileSync(attachment.localPath!, part, { mode: 0o600 });
+    const sourceId = await captureOriginal({ accountId: f.account.id, folderId: 'inbox', epoch: 'legacy', remoteId: source }, [original]);
+    await captureArchivePart(f.account.id, sourceId, `att-${index}`, [part]);
+    getDatabase().transaction(() => commitSourceArchive(f.account.id, sourceId, email.id))();
+    upsertMessageSource({ accountId: f.account.id, emailId: email.id, folderId: 'inbox', epoch: 'legacy', remoteId: source, present: true });
+    f.state.translations.set(source, 'same'); f.state.translations.set(`att-${index}`, 'same-att');
+    rows.push({ email, attachment, original, part, sourceId });
+  }
+  await expect(f.run()).rejects.toThrow('LEGACY_ID_CONFLICT'); resumeAccountSync(f.account.id);
+  const input = { emailIds: rows.map(r => r.email.id), canonicalEmailId: rows[0].email.id };
+  const recover = (expectedPlanHash?: string) => f.scoped(() => recoverGraphCollision(f.account.id, input, async () => f.client, expectedPlanHash));
+  return { ...f, rows, input, recover };
+}
 beforeAll(async () => {
   for (const name of ['OUTLOOK_CLIENT_ID', 'OUTLOOK_CLIENT_SECRET']) vi.stubEnv(name, 'synthetic');
   vi.stubGlobal('fetch', vi.fn(async (input: string | URL, init: RequestInit = {}) => {
@@ -106,6 +134,153 @@ beforeAll(async () => {
 afterAll(() => { closeDatabase(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); process.umask(mask); rmSync(root, { recursive: true, force: true }); });
 
 describe('folder-scoped Graph archive qualification', () => {
+  it('previews and explicitly recovers a collision without losing either archive or cached attachment', async () => {
+    const f = await collisionFixture(); const db = getDatabase(); const revision = f.job().revision;
+    const plan = await f.recover(); expect(plan).toMatchObject({ applied: false, canonicalEmailId: f.rows[0].email.id });
+    expect(f.job().revision).toBe(revision); expect(f.email('same')).toBeNull();
+    expect(await f.recover(plan.planHash)).toMatchObject({ applied: true, planHash: plan.planHash });
+    expect(f.job().state.migrationAfter).toBe(0);
+    expect(f.email('same')?.id).toBe(f.rows[0].email.id);
+    expect(f.email('old-1')).toMatchObject({ id: f.rows[1].email.id, bodyText: 'Historical body 1' });
+    expect(readPreservedAttachment(f.rows[0].email.id, 'same-att')).toEqual(f.rows[0].part);
+    expect(listMessageSources(f.account.id, f.rows[1].email.id)).toMatchObject([{ epoch: 'legacy', remoteId: 'old-1', present: false }]);
+    const row = db.prepare('SELECT * FROM graph_historical_copies WHERE account_id=?').get(f.account.id) as { evidence_json: string; plan_hash: string };
+    expect(row.plan_hash).toBe(plan.planHash);
+    expect(JSON.parse(row.evidence_json)).toMatchObject({ sources: [{ present: 1 }], mappings: [{ source: 'old-1', target: 'same' }, { source: 'att-1', target: 'same-att' }] });
+    const translations = f.state.calls.filter(c => c.path.endsWith('/translateExchangeIds')).length;
+    closeDatabase(); await initDatabase(); await f.finish({ maxMessages: 1 });
+    expect(f.state.calls.filter(c => c.path.endsWith('/translateExchangeIds'))).toHaveLength(translations);
+    expect(f.email('same')?.id).toBe(f.rows[0].email.id);
+    expect(f.email('old-1')?.bodyText).toBe('Historical body 1');
+    expect(getAttachmentsByEmailId(f.rows[0].email.id)[0]).toMatchObject({ id: f.rows[0].attachment.id, providerAttachmentId: 'same-att', localPath: f.rows[0].attachment.localPath });
+    expect(getAttachmentsByEmailId(f.rows[1].email.id)[0]).toMatchObject({ id: f.rows[1].attachment.id, providerAttachmentId: 'att-1', localPath: f.rows[1].attachment.localPath });
+    expect(readPreservedAttachment(f.rows[1].email.id, 'att-1')).toEqual(f.rows[1].part);
+    for (const old of f.rows) {
+      expect(readOriginal(f.account.id, old.sourceId)).toEqual(old.original);
+      expect(readFileSync(old.attachment.localPath!)).toEqual(old.part);
+    }
+    expect(f.state.calls.filter(c => /\/messages\/old-1(?:\/|$)/.test(c.path))).toHaveLength(0);
+    const group = await f.scoped(async () => getMessageGroup(f.rows[1].email.id, 'duplicates'));
+    expect(group.members[0]).toMatchObject({ graphRecovery: { canonicalEmailId: f.rows[0].email.id, immutableId: 'same', planHash: plan.planHash } });
+  });
+  it('blocks historical provider reads and writes at the retained client request boundary', async () => {
+    const f = await collisionFixture(); const plan = await f.recover(); await f.recover(plan.planHash);
+    const before = f.state.calls.length;
+    for (const operation of [() => f.client.getMessage('old-1'), () => f.client.listAttachments('old-1'),
+      () => f.client.getMessage('old-0'),
+      () => f.client.getAttachment('old-1', 'att-1'), () => f.client.deleteMessage('old-1'),
+      () => f.client.setRead('old-1', true), () => f.client.moveMessage('old-1', 'archive'),
+      () => f.client.consumeMessageSource('old-1', async () => undefined)]) {
+      await expect(operation()).rejects.toMatchObject({ code: 'GRAPH_HISTORICAL_COPY' });
+    }
+    expect(f.state.calls).toHaveLength(before);
+    expect(() => f.client.bindArchiveAccount(f.account.id + 1)).toThrow();
+    expect(() => getDatabase().prepare('DELETE FROM emails WHERE id=?').run(f.rows[0].email.id)).toThrow('FOREIGN KEY');
+  });
+  it('handles collisions across earlier migration pages and later additional copies', async () => {
+    const f = await collisionFixture(3);
+    // Migrate only the first row, leaving the next two to collide on a later page.
+    await f.run({ maxPages: 1, maxMessages: 1 }); expect(f.email('same')?.id).toBe(f.rows[0].email.id);
+    const first = { emailIds: f.input.emailIds.slice(0, 2), canonicalEmailId: f.input.canonicalEmailId };
+    const recover = (input: typeof first, hash?: string) => f.scoped(() => recoverGraphCollision(f.account.id, input, async () => f.client, hash));
+    const plan = await recover(first); await recover(first, plan.planHash);
+    const next = { ...first, emailIds: [f.rows[0].email.id, f.rows[2].email.id] };
+    const second = await recover(next); await recover(next, second.planHash);
+    await f.finish({ maxMessages: 1 });
+    expect(getDatabase().prepare('SELECT COUNT(*) n FROM graph_historical_copies WHERE account_id=?').get(f.account.id)).toEqual({ n: 2 });
+    expect(f.rows.slice(1).map(r => f.email(r.email.providerMessageId)?.id)).toEqual(f.rows.slice(1).map(r => r.email.id));
+  });
+  it('rejects stale previews and changed provider evidence without partial recovery', async () => {
+    const f = await collisionFixture(); const plan = await f.recover();
+    getDatabase().prepare('UPDATE attachments SET local_path=? WHERE id=?').run(join(root, 'changed-cache'), f.rows[1].attachment.id);
+    await expect(f.recover(plan.planHash)).rejects.toMatchObject({ code: 'GRAPH_RECOVERY_STALE' });
+    const next = await f.recover(); f.state.translations.set('old-1', 'other');
+    await expect(f.recover(next.planHash)).rejects.toMatchObject({ code: 'GRAPH_RECOVERY_INVALID' });
+    expect(f.email('same')).toBeNull(); expect(f.job().state.migrationAfter).toBe(0);
+    expect(getDatabase().prepare('SELECT COUNT(*) n FROM graph_historical_copies WHERE account_id=?').get(f.account.id)).toEqual({ n: 0 });
+  });
+  it('fences stale asynchronous reads and lease expiry at the recovery transaction boundary', async () => {
+    const f = await collisionFixture(); const db = getDatabase(); const plan = await f.recover();
+    f.state.hook = async path => { if (path.endsWith('/translateExchangeIds')) db.prepare('UPDATE emails SET subject=? WHERE id=?').run('Concurrent edit', f.rows[1].email.id); return undefined; };
+    await expect(f.recover(plan.planHash)).rejects.toMatchObject({ code: 'GRAPH_RECOVERY_STALE' });
+    f.state.hook = undefined; const next = await f.recover(); const revision = f.job().revision;
+    db.exec(`CREATE TRIGGER expire_graph_recovery AFTER INSERT ON graph_historical_copies BEGIN UPDATE sync_schedule SET expires_at=0 WHERE account_id=NEW.account_id; END;`);
+    try { await expect(f.recover(next.planHash)).rejects.toMatchObject({ code: 'SYNC_LEASE_LOST' }); }
+    finally { db.exec('DROP TRIGGER expire_graph_recovery'); }
+    expect(f.job().revision).toBe(revision); expect(f.email('same')).toBeNull();
+    expect(listMessageSources(f.account.id, f.rows[1].email.id)[0].present).toBe(true);
+    expect(db.prepare('SELECT COUNT(*) n FROM graph_historical_copies WHERE account_id=?').get(f.account.id)).toEqual({ n: 0 });
+    expect(db.prepare('SELECT COUNT(*) n FROM graph_recovery_events WHERE account_id=?').get(f.account.id)).toEqual({ n: 0 });
+  });
+  it('rejects forbidden selections before loading credentials or admitting a lease', async () => {
+    const f = await collisionFixture(); const other = await collisionFixture(); const source = vi.fn(async () => f.client);
+    const before = getDatabase().prepare('SELECT epoch FROM sync_schedule WHERE account_id=?').get(f.account.id);
+    await expect(f.scoped(() => recoverGraphCollision(f.account.id, { ...f.input, emailIds: [f.rows[0].email.id, other.rows[1].email.id] }, source))).rejects.toThrow('Access denied');
+    expect(source).not.toHaveBeenCalled(); expect(getDatabase().prepare('SELECT epoch FROM sync_schedule WHERE account_id=?').get(f.account.id)).toEqual(before);
+    const tool = allTools.find(t => t.definition.name === 'mail_graph_recovery')!;
+    await expect(f.scoped(() => tool.handler({ ...f.input, canonicalEmailId: other.rows[0].email.id }))).rejects.toThrow('Access denied');
+  });
+  it('rejects incomplete or duplicate translations and revocation while the provider responds', async () => {
+    const f = await collisionFixture(); const revision = f.job().revision;
+    f.state.hook = async path => path.endsWith('/translateExchangeIds') ? reply(200, { value: [] }) : undefined;
+    await expect(f.recover()).rejects.toMatchObject({ code: 'GRAPH_RECOVERY_INVALID' });
+    f.state.hook = async path => path.endsWith('/translateExchangeIds') ? reply(200, { value: [
+      { sourceId: 'old-0', targetId: 'same' }, { sourceId: 'old-0', targetId: 'same' },
+    ] }) : undefined;
+    await expect(f.recover()).rejects.toMatchObject({ code: 'GRAPH_RECOVERY_INVALID' });
+    f.state.hook = async path => { if (path.endsWith('/translateExchangeIds')) revokeAccessGrant(f.grant.grant.id); return undefined; };
+    await expect(f.recover()).rejects.toThrow('Access denied');
+    expect(f.job().revision).toBe(revision); expect(f.email('same')).toBeNull();
+  });
+  it('retains per-copy attachment aliases when historical copies share an old attachment ID', async () => {
+    const f = await collisionFixture(); const db = getDatabase();
+    db.prepare('UPDATE attachments SET provider_attachment_id=? WHERE id=?').run('att-0', f.rows[1].attachment.id);
+    db.prepare('UPDATE archive_parts SET part_id=? WHERE source_id=?').run('att-0', f.rows[1].sourceId);
+    // Choose the second row so the first archived copy owns the legacy global alias.
+    f.input.canonicalEmailId = f.rows[1].email.id;
+    const plan = await f.recover(); await f.recover(plan.planHash);
+    expect(readPreservedAttachment(f.rows[1].email.id, 'same-att')).toEqual(f.rows[1].part);
+    expect(readPreservedAttachment(f.rows[0].email.id, 'att-0')).toEqual(f.rows[0].part);
+    expect(db.prepare("SELECT email_id,local_id FROM graph_recovery_aliases WHERE account_id=? AND resource_type='attachment' ORDER BY email_id")
+      .all(f.account.id)).toEqual(f.rows.map(r => ({ email_id: r.email.id, local_id: r.attachment.id })));
+    await f.finish(); expect(getAttachmentsByEmailId(f.rows[1].email.id)[0].id).toBe(f.rows[1].attachment.id);
+  });
+  it('exposes preview/apply through MCP and reads the original canonical folder identity from the CLI after restart', async () => {
+    const f = await collisionFixture(); const tool = allTools.find(t => t.definition.name === 'mail_graph_recovery')!;
+    const preview = JSON.parse((await f.scoped(() => tool.handler(f.input))).content[0].text);
+    expect(preview.applied).toBe(false);
+    const result = JSON.parse((await f.scoped(() => tool.handler({ ...f.input, expectedPlanHash: preview.planHash }))).content[0].text);
+    expect(result.applied).toBe(true);
+    const event = await f.scoped(async () => readGraphRecovery(f.account.id, preview.planHash));
+    expect(event.sources).toMatchObject(f.rows.map(r => ({ email_id: r.email.id, epoch: 'legacy', remote_id: r.email.providerMessageId, present: 1 })));
+    expect(JSON.stringify(event)).not.toContain(root);
+    const other = fixture(); await expect(other.scoped(async () => readGraphRecovery(other.account.id, preview.planHash))).rejects.toMatchObject({ code: 'GRAPH_RECOVERY_INVALID' });
+    const tokenFile = join(root, 'recovery-token'); writeFileSync(tokenFile, f.grant.token, { mode: 0o600 });
+    const output = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+      const child = spawn(process.execPath, ['--import', 'tsx', 'src/cli/index.ts', 'archive', 'graph-recovery-log', String(f.account.id), preview.planHash],
+        { env: { PATH: process.env.PATH, HOME: root, INTENTMAIL_DB_PATH: join(root, 'mail.db'), INTENTMAIL_ACCESS_TOKEN_FILE: tokenFile, INTENTMAIL_MASTER_KEY: 'c'.repeat(64) }, stdio: ['ignore', 'pipe', 'pipe'] });
+      let stdout = ''; let stderr = ''; const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('Recovery CLI timeout')); }, 20000);
+      child.stdout.on('data', value => { stdout += value; }); child.stderr.on('data', value => { stderr += value; });
+      child.once('error', error => { clearTimeout(timer); reject(error); });
+      child.once('close', code => { clearTimeout(timer); resolve({ code, stdout, stderr }); });
+    });
+    expect(output.code, output.stderr).toBe(0); expect(JSON.parse(output.stdout)).toEqual(event);
+    const calls = f.state.calls.length;
+    const local = JSON.parse((await f.scoped(() => tool.handler({ inspectPlanHash: preview.planHash }))).content[0].text);
+    expect(local).toEqual(event); expect(f.state.calls).toHaveLength(calls);
+  }, 30000);
+  it('preserves prior failure history on successful preview and persists provider recovery throttles', async () => {
+    const f = await collisionFixture(); const db = getDatabase();
+    db.prepare("UPDATE sync_schedule SET failure_count=2,failure_code='FAILED',next_attempt_at=0 WHERE account_id=?").run(f.account.id);
+    await f.recover();
+    expect(db.prepare('SELECT failure_count,failure_code FROM sync_schedule WHERE account_id=?').get(f.account.id)).toEqual({ failure_count: 2, failure_code: 'FAILED' });
+    f.state.hook = async path => path.endsWith('/translateExchangeIds') ? new Response('{}', { status: 429, headers: { 'Retry-After': '60' } }) : undefined;
+    const before = Date.now(); await expect(f.recover()).rejects.toMatchObject({ status: 429 });
+    const row = db.prepare('SELECT failure_code,provider_retry_after_at FROM sync_schedule WHERE account_id=?').get(f.account.id) as { failure_code: string; provider_retry_after_at: number };
+    expect(row.failure_code).toBe('THROTTLED'); expect(row.provider_retry_after_at).toBeGreaterThanOrEqual(before + 60000);
+    resumeAccountSync(f.account.id); const calls = f.state.calls.length;
+    await expect(f.recover()).rejects.toMatchObject({ code: 'SYNC_DEFERRED' }); expect(f.state.calls).toHaveLength(calls);
+  });
   it('resets pre-preservation delta jobs once and backfills their originals without duplicate mail', async () => {
     const f = fixture([message('one'), message('two')]); await f.finish();
     getDatabase().prepare('DELETE FROM archive_sources WHERE account_id=?').run(f.account.id);

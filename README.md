@@ -13,7 +13,7 @@ Multi-surface email platform with MCP server, Discord bot, and web dashboard. AI
 ## What This Is
 
 A complete email management platform:
-- **MCP Server**: 54 tools for account-scoped mail access across IMAP, Gmail and Outlook
+- **MCP Server**: 55 tools for account-scoped mail access across IMAP, Gmail and Outlook
 - **Claude Code plugin**: install once for the `email-checkin`,
   `email-triage-actions`, and `email-project-context` skills (see below)
 - **Discord Bot**: Slash commands for inbox management
@@ -31,7 +31,7 @@ A complete email management platform:
 - Gmail connector (OAuth, History API delta sync)
 - Outlook connector (OAuth PKCE, Microsoft Graph delta sync, flag/move/folders,
   attachment extraction, delta-poll "watch")
-- 54 MCP tools with a local-cache rules engine and rule-execution rollback
+- 55 MCP tools with a local-cache rules engine and rule-execution rollback
 - AI daily-digest + live-artifact daily-review surface
 - OAuth tokens encrypted at rest (AES-256-GCM)
 - Discord bot with slash commands
