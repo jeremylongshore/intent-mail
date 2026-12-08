@@ -1,3 +1,4 @@
+import { guardStorageCapability, accountListSql, guardAccount } from '../../security/storage-scope.js';
 /**
  * Account Storage Service
  *
@@ -87,6 +88,7 @@ function lazyReencryptRow(row: AccountRow): void {
  * Create new account
  */
 export function createAccount(input: CreateAccountInput): Account {
+  guardStorageCapability('manage-accounts');
   input = CreateAccountInputSchema.parse(input);
   const db = getDatabase();
 
@@ -133,6 +135,7 @@ export function createAccount(input: CreateAccountInput): Account {
  * Get account by ID
  */
 export function getAccountById(id: number, includeTokens = false): Account | null {
+  guardAccount(id);
   const db = getDatabase();
 
   const stmt = db.prepare('SELECT * FROM accounts WHERE id = ?');
@@ -142,6 +145,7 @@ export function getAccountById(id: number, includeTokens = false): Account | nul
     return null;
   }
 
+  guardAccount(row.id);
   if (includeTokens) {
     lazyReencryptRow(row);
   }
@@ -161,6 +165,7 @@ export function getAccountByEmail(email: string, includeTokens = false): Account
     return null;
   }
 
+  guardAccount(row.id);
   if (includeTokens) {
     lazyReencryptRow(row);
   }
@@ -174,8 +179,8 @@ export function listAccounts(activeOnly = true): Account[] {
   const db = getDatabase();
 
   const query = activeOnly
-    ? 'SELECT * FROM accounts WHERE is_active = 1 ORDER BY created_at ASC'
-    : 'SELECT * FROM accounts ORDER BY created_at ASC';
+    ? `SELECT * FROM accounts WHERE is_active = 1 AND ${accountListSql('id')} ORDER BY created_at ASC`
+    : `SELECT * FROM accounts WHERE ${accountListSql('id')} ORDER BY created_at ASC`;
 
   const stmt = db.prepare(query);
   const rows = stmt.all() as AccountRow[];
@@ -197,7 +202,7 @@ export function listAccountsWithStats(activeOnly = true): AccountWithStats[] {
         SUM(CASE WHEN e.flags NOT LIKE '%SEEN%' THEN 1 ELSE 0 END) as unread_count
       FROM accounts a
       LEFT JOIN emails e ON e.account_id = a.id
-      WHERE a.is_active = 1
+      WHERE a.is_active = 1 AND ${accountListSql('a.id')}
       GROUP BY a.id
       ORDER BY a.created_at ASC
     `
@@ -208,6 +213,7 @@ export function listAccountsWithStats(activeOnly = true): AccountWithStats[] {
         SUM(CASE WHEN e.flags NOT LIKE '%SEEN%' THEN 1 ELSE 0 END) as unread_count
       FROM accounts a
       LEFT JOIN emails e ON e.account_id = a.id
+      WHERE ${accountListSql('a.id')}
       GROUP BY a.id
       ORDER BY a.created_at ASC
     `;
@@ -226,6 +232,7 @@ export function listAccountsWithStats(activeOnly = true): AccountWithStats[] {
  * Update OAuth tokens
  */
 export function updateTokens(input: UpdateTokensInput): void {
+  guardAccount(input.accountId); guardStorageCapability('read', 'sync', 'send', 'write', 'manage-accounts');
   const db = getDatabase();
 
   const stmt = db.prepare(`
@@ -257,6 +264,7 @@ export function updateTokens(input: UpdateTokensInput): void {
  * Update sync state
  */
 export function updateSyncState(input: UpdateSyncStateInput): void {
+  guardAccount(input.accountId); guardStorageCapability('sync');
   const db = getDatabase();
 
   const stmt = db.prepare(`
@@ -287,6 +295,7 @@ export function updateSyncState(input: UpdateSyncStateInput): void {
  * Deactivate account (soft delete)
  */
 export function deactivateAccount(id: number): void {
+  guardAccount(id); guardStorageCapability('manage-accounts');
   const db = getDatabase();
 
   const stmt = db.prepare(`
@@ -310,6 +319,7 @@ export function deactivateAccount(id: number): void {
  * Delete account permanently (hard delete - also deletes all emails via CASCADE)
  */
 export function deleteAccount(id: number): void {
+  guardAccount(id); guardStorageCapability('manage-accounts');
   const db = getDatabase();
 
   const stmt = db.prepare('DELETE FROM accounts WHERE id = ?');

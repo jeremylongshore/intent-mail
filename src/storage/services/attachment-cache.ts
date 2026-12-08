@@ -8,6 +8,8 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import { getDatabase } from '../database.js';
+import { hasAccessContext, requireAccount } from '../../security/access.js';
+import { accountScopeSql, guardResource } from '../../security/storage-scope.js';
 import { getAttachmentById, updateAttachmentLocalPath } from './attachment-storage.js';
 import { StorageError } from '../../types/storage.js';
 import { DATA_DIR } from '../../config.js';
@@ -179,6 +181,25 @@ export async function getCacheStats(): Promise<{
   limitMB: number;
   usagePercent: number;
 }> {
+  if (hasAccessContext()) {
+    const accountId = requireAccount();
+    const rows = getDatabase().prepare(`SELECT DISTINCT a.local_path FROM attachments a
+      JOIN emails e ON e.id = a.email_id WHERE a.local_path IS NOT NULL AND e.account_id = ?`)
+      .all(accountId) as { local_path: string }[];
+    let totalFiles = 0;
+    let totalSizeBytes = 0;
+    for (const row of rows) {
+      requireAccount(accountId);
+      try {
+        assertPrivateStatePath(row.local_path);
+        const stat = await fs.stat(row.local_path);
+        totalFiles++; totalSizeBytes += stat.size;
+      } catch { /* Stale cache references do not count as live files. */ }
+    }
+    requireAccount(accountId);
+    return { totalFiles, totalSizeBytes, totalSizeMB: totalSizeBytes / 1024 / 1024,
+      limitMB: MAX_CACHE_SIZE_MB, usagePercent: totalSizeBytes / MAX_CACHE_SIZE_BYTES * 100 };
+  }
   try {
     const files = await fs.readdir(CACHE_DIR);
     const totalSizeBytes = await getCacheSize();
@@ -220,10 +241,10 @@ async function evictCacheIfNeeded(): Promise<void> {
   // Get all cached attachments ordered by last access (created_at as proxy for access time)
   const rows = db
     .prepare<unknown[], { id: number; local_path: string; created_at: string }>(
-      `SELECT id, local_path, created_at
-       FROM attachments
-       WHERE local_path IS NOT NULL
-       ORDER BY created_at ASC`
+      `SELECT a.id, a.local_path, a.created_at
+       FROM attachments a JOIN emails e ON e.id = a.email_id
+       WHERE a.local_path IS NOT NULL AND ${accountScopeSql('e.account_id')}
+       ORDER BY a.created_at ASC`
     )
     .all();
 
@@ -236,7 +257,11 @@ async function evictCacheIfNeeded(): Promise<void> {
     }
 
     try {
+      // A content-addressed blob can be referenced by another account.
+      const shared = db.prepare('SELECT 1 FROM attachments WHERE local_path = ? AND id != ? LIMIT 1').get(row.local_path, row.id);
+      if (shared) continue;
       const stats = await fs.stat(row.local_path);
+      guardResource('attachment', row.id);
       await fs.unlink(row.local_path);
 
       // Clear localPath in database

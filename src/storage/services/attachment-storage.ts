@@ -1,3 +1,4 @@
+import { guardStorageCapability, guardResource } from '../../security/storage-scope.js';
 /**
  * Attachment Storage Service
  *
@@ -42,6 +43,8 @@ export interface AttachmentInsertInput {
  * Create new attachment
  */
 export function createAttachment(input: AttachmentInsertInput): Attachment {
+  guardStorageCapability('sync', 'write');
+  guardResource('email', input.emailId);
   const db = getDatabase();
 
   const stmt = db.prepare(`
@@ -84,6 +87,7 @@ export function createAttachment(input: AttachmentInsertInput): Attachment {
  * Get attachment by ID
  */
 export function getAttachmentById(id: number): Attachment | null {
+  guardResource('attachment', id);
   const db = getDatabase();
 
   const row = db
@@ -99,6 +103,7 @@ export function getAttachmentById(id: number): Attachment | null {
  * List attachments for an email
  */
 export function getAttachmentsByEmailId(emailId: number): Attachment[] {
+  guardResource('email', emailId);
   const db = getDatabase();
 
   const rows = db
@@ -114,6 +119,8 @@ export function getAttachmentsByEmailId(emailId: number): Attachment[] {
  * Delete attachment by ID
  */
 export function deleteAttachment(id: number): void {
+  guardStorageCapability('sync', 'write');
+  guardResource('attachment', id);
   const db = getDatabase();
 
   const stmt = db.prepare('DELETE FROM attachments WHERE id = ?');
@@ -125,6 +132,8 @@ export function deleteAttachment(id: number): void {
  * (Note: CASCADE should handle this automatically, but this is explicit)
  */
 export function deleteAttachmentsByEmailId(emailId: number): void {
+  guardStorageCapability('sync', 'write');
+  guardResource('email', emailId);
   const db = getDatabase();
 
   const stmt = db.prepare('DELETE FROM attachments WHERE email_id = ?');
@@ -139,6 +148,8 @@ export function upsertAttachmentsForEmail(
   emailId: number,
   attachments: Omit<AttachmentInsertInput, 'emailId'>[]
 ): Attachment[] {
+  guardStorageCapability('sync', 'write');
+  guardResource('email', emailId);
   const db = getDatabase();
 
   // Use a transaction for atomic update
@@ -178,6 +189,8 @@ export function upsertAttachmentsForEmail(
  * Update attachment local path (after downloading)
  */
 export function updateAttachmentLocalPath(id: number, localPath: string): Attachment {
+  guardStorageCapability('read', 'sync', 'write');
+  guardResource('attachment', id);
   const db = getDatabase();
 
   const stmt = db.prepare(`

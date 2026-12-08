@@ -115,6 +115,13 @@ export function requireAccess(...required: Capability[]): AccessGrant {
 }
 export function hasAccessContext(): boolean { return requests.getStore() !== undefined; }
 
+/** Discovery respects an existing narrowed account context too. */
+export function visibleAccountIds(): readonly number[] {
+  const grant = requireAccess('read');
+  const selected = requests.getStore()?.accountId;
+  return selected === undefined ? grant.accountIds : [requireAccount(selected)];
+}
+
 /** Ambiguous multi-account requests must select an account, never fall back to all. */
 export function requireAccount(requested?: number): number {
   const grant = requireAccess();

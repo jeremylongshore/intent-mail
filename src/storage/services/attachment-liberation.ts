@@ -1,3 +1,4 @@
+import { guardStorageCapability, guardResource, storageAccountId } from '../../security/storage-scope.js';
 /**
  * Attachment Liberation Service
  *
@@ -144,6 +145,9 @@ export async function extractAttachment(
   content: Buffer,
   config: AttachmentStorageConfig = DEFAULT_CONFIG
 ): Promise<AttachmentExtractionResult> {
+  guardStorageCapability('export');
+  guardResource('attachment', attachmentId);
+
   const db = getDatabase();
 
   // Get attachment info
@@ -229,6 +233,8 @@ export function getPendingAttachments(
   accountId?: number,
   limit: number = 100
 ): Array<{ id: number; emailId: number; filename: string; sizeBytes: number }> {
+  accountId = storageAccountId(accountId);
+
   const db = getDatabase();
 
   let query = `
@@ -259,6 +265,8 @@ export function getPendingAttachments(
  * Get attachment statistics
  */
 export function getAttachmentStats(accountId?: number): AttachmentStats {
+  accountId = storageAccountId(accountId);
+
   const db = getDatabase();
 
   let whereClause = '';
@@ -336,6 +344,8 @@ export function findDuplicates(
   accountId?: number,
   minDuplicates: number = 2
 ): DuplicateGroup[] {
+  accountId = storageAccountId(accountId);
+
   const db = getDatabase();
 
   let whereClause = 'WHERE a.content_hash IS NOT NULL';
@@ -354,7 +364,7 @@ export function findDuplicates(
     ${whereClause}
     GROUP BY a.content_hash
     HAVING COUNT(*) >= ?
-    ORDER BY size_bytes * (COUNT(*) - 1) DESC
+    ORDER BY MIN(a.size_bytes) * (COUNT(*) - 1) DESC
   `).all(...params, minDuplicates) as Array<{
     content_hash: string;
     count: number;
@@ -371,8 +381,8 @@ export function findDuplicates(
       SELECT a.id, a.email_id, a.filename, e.account_id
       FROM attachments a
       JOIN emails e ON a.email_id = e.id
-      WHERE a.content_hash = ?
-    `).all(hash.content_hash) as Array<{
+      WHERE a.content_hash = ? AND (? IS NULL OR e.account_id = ?)
+    `).all(hash.content_hash, accountId ?? null, accountId ?? null) as Array<{
       id: number;
       email_id: number;
       filename: string;
@@ -403,6 +413,8 @@ export function getAttachmentContent(
   attachmentId: number,
   _config: AttachmentStorageConfig = DEFAULT_CONFIG
 ): Buffer | null {
+  guardResource('attachment', attachmentId);
+
   const db = getDatabase();
 
   const row = db.prepare('SELECT local_path FROM attachments WHERE id = ?')
@@ -426,6 +438,8 @@ export function verifyAttachmentIntegrity(
   attachmentId: number,
   _config: AttachmentStorageConfig = DEFAULT_CONFIG
 ): { valid: boolean; error?: string } {
+  guardResource('attachment', attachmentId);
+
   const db = getDatabase();
 
   const row = db.prepare('SELECT content_hash, local_path FROM attachments WHERE id = ?')

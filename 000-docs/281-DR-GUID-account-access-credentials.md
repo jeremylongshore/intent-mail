@@ -2,7 +2,8 @@
 
 Status: **In development** under `intent-mail-e9i`.
 
-The credential store and local administration commands are implemented. The
+The credential store, local administration commands, account-scoped storage
+queries and isolated analytics query service are implemented. The
 existing MCP, web, CLI mailbox and chat entry points have **not yet been wired
 to this authorization layer**. Creating a credential does not secure those
 entry points. The Bead remains open until enforcement and its cross-surface
@@ -63,6 +64,40 @@ This is an application authorization boundary, not a sandbox against arbitrary
 JavaScript running with the archive owner's filesystem privileges. Issuance,
 revocation and direct database administration remain trusted local operations.
 
+## Storage and analytics isolation
+
+Within an authenticated request context, shared storage services enforce account
+ownership before retrieving messages and attachments, modifying records or
+exporting data. Account constraints precede query counts, ordering and pagination.
+Thread IDs and duplicate attachment hashes cannot join another account's records.
+Audit queries require the referenced rule and message to belong to the same
+selected account. Mixed-account deletion batches fail before the first mutation.
+Account discovery follows the grant's allowlist, excludes disabled accounts and
+honors an existing narrowed account context.
+
+Internal storage operations without a request context remain trusted operations
+for migrations, administrative code and collectors. Therefore the public handler
+integration is essential; these storage changes alone do not authenticate callers.
+
+`queryAccountAnalytics()` requires an authenticated account and creates a fresh
+in-memory DuckDB database containing only that account's analytics metadata.
+It excludes message bodies, raw headers, provider credentials and access grants.
+The engine disables filesystem/network access and extension loading; configuration
+is locked before running caller SQL. The parser requires exactly one SELECT
+statement without parameters. Account filtering never depends on SQL text matching.
+
+The service permits two concurrent queries, caps snapshot input at 64 MiB, gives
+the engine 128 MB without disk spill, limits query text to 20,000 bytes, limits
+results to 1,000 rows and 2 MiB, and interrupts queries after five seconds. Snapshot
+loading has a separate five-second budget. Exceeding a budget fails the request;
+it does not silently truncate source data or return partial aggregates. Raw query
+64-bit integers serialize as decimal strings. Predefined summary DTOs instead
+convert safe integers to JSON numbers and reject integers outside the safe range.
+
+The existing `mail_analytics_query` tool still needs to be switched to this service
+as part of the public-handler integration. It must not be treated as protected by
+the new engine until that wiring and its direct-handler tests are complete.
+
 ## Evidence
 
 `src/security/access.test.ts` exercises read-only defaults, all capability
@@ -74,5 +109,12 @@ account disablement, malformed grants and revocation across reopen.
 overwrite refusal, links, Git paths, permissive modes and malformed content.
 `src/cli/commands/access.test.ts` runs the actual CLI against a synthetic private
 database, checking metadata-only output, revocation and issuance rollback.
+
+`src/security/storage-scope.test.ts` uses two synthetic accounts with shared
+thread IDs and content hashes. It verifies scoped search/counts/limits, attachment
+and audit isolation, deletion preflight, read-only mutation denial and Parquet
+round trips. Actual-engine tests verify authorized SQL, blocked private-file
+reads, zero outbound HTTP requests, memory/output limits and query interruption,
+followed by a healthy subsequent query.
 
 No live mailbox credentials were issued or mail moved for this implementation.

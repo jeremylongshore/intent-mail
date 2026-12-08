@@ -1,3 +1,4 @@
+import { guardStorageCapability, storageAccountId } from '../security/storage-scope.js';
 /**
  * Parquet Export Service
  *
@@ -35,6 +36,7 @@ export async function exportEmailsToParquet(
   outputPath?: string,
   accountId?: number
 ): Promise<ExportResult> {
+  guardStorageCapability('export'); accountId = storageAccountId(accountId);
   const startTime = Date.now();
 
   // Ensure export directory exists
@@ -137,6 +139,7 @@ export async function exportAttachmentsToParquet(
   outputPath?: string,
   accountId?: number
 ): Promise<ExportResult> {
+  guardStorageCapability('export'); accountId = storageAccountId(accountId);
   const startTime = Date.now();
 
   // Ensure export directory exists

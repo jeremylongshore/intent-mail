@@ -1,3 +1,4 @@
+import { guardStorageCapability, accountScopeSql, guardAccount, guardResource, storageAccountId } from '../../security/storage-scope.js';
 /**
  * Deletion Staging Service
  *
@@ -75,6 +76,9 @@ export function stageForDeletion(
     reason?: string;
   } = {}
 ): { staged: number; errors: Array<{ emailId: number; error: string }> } {
+  guardStorageCapability('write');
+  for (const id of emailIds) guardResource('email', id);
+
   const db = getDatabase();
   const retentionDays = options.retentionDays ?? DEFAULT_RETENTION_DAYS;
   const now = new Date();
@@ -247,6 +251,8 @@ export function listStagedEmails(
   limit: number = 50,
   offset: number = 0
 ): { emails: StagedEmail[]; total: number } {
+  accountId = storageAccountId(accountId);
+
   const db = getDatabase();
 
   let whereClause = 'WHERE e.deletion_staged_at IS NOT NULL';
@@ -322,6 +328,9 @@ export function listStagedEmails(
 export function unstageEmails(
   emailIds: number[]
 ): { unstaged: number; errors: Array<{ emailId: number; error: string }> } {
+  guardStorageCapability('write');
+  for (const id of emailIds) guardResource('email', id);
+
   const db = getDatabase();
   const unstaged: number[] = [];
   const errors: Array<{ emailId: number; error: string }> = [];
@@ -376,6 +385,9 @@ export function commitDeletions(
   emailIds: number[],
   committedBy: string = 'system'
 ): { deleted: number; errors: Array<{ emailId: number; error: string }> } {
+  guardStorageCapability('write');
+  for (const id of emailIds) guardResource('email', id);
+
   const db = getDatabase();
   const deleted: number[] = [];
   const errors: Array<{ emailId: number; error: string }> = [];
@@ -430,6 +442,8 @@ export function getDeletionLog(
   limit: number = 50,
   offset: number = 0
 ): { entries: DeletionLogEntry[]; total: number } {
+  accountId = storageAccountId(accountId);
+
   const db = getDatabase();
 
   let whereClause = '';
@@ -506,7 +520,7 @@ export function getExpiredStagedEmails(): number[] {
 
   const rows = db.prepare(`
     SELECT email_id FROM deletion_log
-    WHERE committed_at IS NULL AND expires_at < ?
+    WHERE committed_at IS NULL AND expires_at < ? AND ${accountScopeSql()}
   `).all(now) as Array<{ email_id: number }>;
 
   return rows.map((r) => r.email_id);
@@ -516,11 +530,13 @@ export function getExpiredStagedEmails(): number[] {
  * Restore email from backup
  */
 export function restoreFromBackup(backupPath: string): { emailId: number; attachmentsRestored: number } {
+  guardStorageCapability('write');
   if (!fs.existsSync(backupPath)) {
     throw new StorageError('Backup file not found', 'BACKUP_NOT_FOUND');
   }
 
   const backupData = JSON.parse(fs.readFileSync(backupPath, 'utf-8'));
+  guardAccount(backupData.accountId);
   const db = getDatabase();
 
   // Re-insert email

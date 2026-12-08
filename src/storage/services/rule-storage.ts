@@ -1,3 +1,4 @@
+import { guardStorageCapability, accountScopeSql, guardAccount, guardResource } from '../../security/storage-scope.js';
 /**
  * Rule Storage Service
  *
@@ -30,6 +31,9 @@ function rowToRule(row: RuleRow): Rule {
  * Create a new rule
  */
 export function createRule(params: Omit<Rule, 'id' | 'createdAt' | 'updatedAt'>): Rule {
+  guardStorageCapability('manage-rules');
+  guardAccount(params.accountId);
+
   const db = getDatabase();
 
   const stmt = db.prepare(`
@@ -64,6 +68,8 @@ export function createRule(params: Omit<Rule, 'id' | 'createdAt' | 'updatedAt'>)
  * Get rule by ID
  */
 export function getRuleById(ruleId: number): Rule | null {
+  guardResource('rule', ruleId);
+
   const db = getDatabase();
 
   const stmt = db.prepare('SELECT * FROM rules WHERE id = ?');
@@ -76,6 +82,8 @@ export function getRuleById(ruleId: number): Rule | null {
  * Get all rules for an account
  */
 export function getRulesByAccountId(accountId: number, activeOnly: boolean = false): Rule[] {
+  guardAccount(accountId);
+
   const db = getDatabase();
 
   const query = activeOnly
@@ -95,8 +103,8 @@ export function getAllRules(activeOnly: boolean = false): Rule[] {
   const db = getDatabase();
 
   const query = activeOnly
-    ? 'SELECT * FROM rules WHERE is_active = 1 ORDER BY account_id, created_at DESC'
-    : 'SELECT * FROM rules ORDER BY account_id, created_at DESC';
+    ? `SELECT * FROM rules WHERE is_active = 1 AND ${accountScopeSql()} ORDER BY account_id, created_at DESC`
+    : `SELECT * FROM rules WHERE ${accountScopeSql()} ORDER BY account_id, created_at DESC`;
 
   const stmt = db.prepare(query);
   const rows = stmt.all() as RuleRow[];
@@ -116,6 +124,7 @@ export function updateRule(params: {
   actions?: Rule['actions'];
   isActive?: boolean;
 }): Rule {
+  guardStorageCapability('manage-rules');
   const db = getDatabase();
 
   // Get existing rule
@@ -188,6 +197,9 @@ export function updateRule(params: {
  * Delete rule
  */
 export function deleteRule(ruleId: number): boolean {
+  guardStorageCapability('manage-rules');
+  guardResource('rule', ruleId);
+
   const db = getDatabase();
 
   const stmt = db.prepare('DELETE FROM rules WHERE id = ?');
@@ -217,8 +229,8 @@ export function getRulesByTrigger(trigger: Rule['trigger'], activeOnly: boolean 
   const db = getDatabase();
 
   const query = activeOnly
-    ? 'SELECT * FROM rules WHERE trigger = ? AND is_active = 1 ORDER BY created_at DESC'
-    : 'SELECT * FROM rules WHERE trigger = ? ORDER BY created_at DESC';
+    ? `SELECT * FROM rules WHERE trigger = ? AND is_active = 1 AND ${accountScopeSql()} ORDER BY created_at DESC`
+    : `SELECT * FROM rules WHERE trigger = ? AND ${accountScopeSql()} ORDER BY created_at DESC`;
 
   const stmt = db.prepare(query);
   const rows = stmt.all(trigger) as RuleRow[];

@@ -1,3 +1,4 @@
+import { guardStorageCapability, auditSourceSql, guardResource } from '../../security/storage-scope.js';
 /**
  * Audit Log Storage Service
  *
@@ -85,6 +86,9 @@ export function createAuditLogEntry(
   stateBefore: EmailState,
   stateAfter: EmailState | null
 ): number {
+  guardStorageCapability('write', 'sync');
+  guardResource('rule', ruleId); guardResource('email', emailId);
+
   const db = getDatabase();
 
   const stmt = db.prepare(`
@@ -112,10 +116,12 @@ export function createAuditLogEntry(
  * Get audit log entry by ID
  */
 export function getAuditLogEntryById(id: number): AuditLogEntry | null {
+  guardResource('audit', id);
+
   const db = getDatabase();
 
   const stmt = db.prepare(`
-    SELECT * FROM audit_log WHERE id = ?
+    SELECT * FROM ${auditSourceSql()} WHERE id = ?
   `);
 
   const row = stmt.get(id) as AuditLogRow | undefined;
@@ -135,10 +141,12 @@ export function getAuditLogEntriesByRule(
   limit: number = 100,
   offset: number = 0
 ): AuditLogEntry[] {
+  guardResource('rule', ruleId);
+
   const db = getDatabase();
 
   const stmt = db.prepare(`
-    SELECT * FROM audit_log
+    SELECT * FROM ${auditSourceSql()}
     WHERE rule_id = ?
     ORDER BY executed_at DESC
     LIMIT ? OFFSET ?
@@ -157,10 +165,12 @@ export function getAuditLogEntriesByEmail(
   limit: number = 100,
   offset: number = 0
 ): AuditLogEntry[] {
+  guardResource('email', emailId);
+
   const db = getDatabase();
 
   const stmt = db.prepare(`
-    SELECT * FROM audit_log
+    SELECT * FROM ${auditSourceSql()}
     WHERE email_id = ?
     ORDER BY executed_at DESC
     LIMIT ? OFFSET ?
@@ -181,7 +191,7 @@ export function getRecentAuditLogEntries(
   const db = getDatabase();
 
   const stmt = db.prepare(`
-    SELECT * FROM audit_log
+    SELECT * FROM ${auditSourceSql()}
     ORDER BY executed_at DESC
     LIMIT ? OFFSET ?
   `);
@@ -197,7 +207,7 @@ export function getRecentAuditLogEntries(
 export function countAuditLogEntries(ruleId?: number, emailId?: number): number {
   const db = getDatabase();
 
-  let query = 'SELECT COUNT(*) as count FROM audit_log';
+  let query = `SELECT COUNT(*) as count FROM ${auditSourceSql()}`;
   const params: number[] = [];
 
   if (ruleId) {
@@ -218,6 +228,9 @@ export function countAuditLogEntries(ruleId?: number, emailId?: number): number 
  * Mark audit log entry as rolled back
  */
 export function markAsRolledBack(id: number): void {
+  guardStorageCapability('write');
+  guardResource('audit', id);
+
   const db = getDatabase();
 
   const stmt = db.prepare(`
@@ -241,7 +254,7 @@ export function getRollbackableEntries(
   const db = getDatabase();
 
   let query = `
-    SELECT * FROM audit_log
+    SELECT * FROM ${auditSourceSql()}
     WHERE rolled_back = 0
       AND state_after IS NOT NULL
   `;
@@ -271,11 +284,12 @@ export function getRollbackableEntries(
  * Delete old audit log entries (cleanup)
  */
 export function deleteOldAuditLogEntries(daysToKeep: number = 90): number {
+  guardStorageCapability('write');
   const db = getDatabase();
 
   const stmt = db.prepare(`
     DELETE FROM audit_log
-    WHERE executed_at < datetime('now', '-' || ? || ' days')
+    WHERE id IN (SELECT id FROM ${auditSourceSql()}) AND executed_at < datetime('now', '-' || ? || ' days')
   `);
 
   const result = stmt.run(daysToKeep);
@@ -294,12 +308,12 @@ export function getAuditLogStats(): {
   const db = getDatabase();
 
   // Total entries
-  const totalStmt = db.prepare('SELECT COUNT(*) as count FROM audit_log');
+  const totalStmt = db.prepare(`SELECT COUNT(*) as count FROM ${auditSourceSql()}`);
   const totalResult = totalStmt.get() as { count: number };
 
   // Total rolled back
   const rolledBackStmt = db.prepare(
-    'SELECT COUNT(*) as count FROM audit_log WHERE rolled_back = 1'
+    `SELECT COUNT(*) as count FROM ${auditSourceSql()} WHERE rolled_back = 1`
   );
   const rolledBackResult = rolledBackStmt.get() as { count: number };
 
@@ -309,7 +323,7 @@ export function getAuditLogStats(): {
       a.rule_id as ruleId,
       r.name as ruleName,
       COUNT(*) as count
-    FROM audit_log a
+    FROM ${auditSourceSql()} a
     JOIN rules r ON a.rule_id = r.id
     GROUP BY a.rule_id, r.name
     ORDER BY count DESC

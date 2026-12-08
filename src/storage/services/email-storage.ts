@@ -1,3 +1,4 @@
+import { guardStorageCapability, accountScopeSql, guardAccount, guardResource, storageAccountId } from '../../security/storage-scope.js';
 /**
  * Email Storage Service
  *
@@ -80,6 +81,8 @@ function rowToEmail(row: EmailRow): Email {
  * Upsert email (insert or update if exists)
  */
 export function upsertEmail(input: EmailUpsertInput): Email {
+  guardStorageCapability('sync', 'write');
+  guardAccount(input.accountId);
   const db = getDatabase();
 
   // Serialize arrays to JSON
@@ -180,6 +183,7 @@ export function upsertEmail(input: EmailUpsertInput): Email {
  * Get email by ID
  */
 export function getEmailById(id: number): Email | null {
+  guardResource('email', id);
   const db = getDatabase();
 
   const stmt = db.prepare('SELECT * FROM emails WHERE id = ?');
@@ -199,6 +203,7 @@ export function getEmailByProviderMessageId(
   accountId: number,
   providerMessageId: string
 ): Email | null {
+  guardAccount(accountId);
   const db = getDatabase();
 
   const stmt = db.prepare(
@@ -220,6 +225,7 @@ export function searchEmails(filters: EmailSearchFilters): SearchResult<Email> {
   const db = getDatabase();
 
   const conditions: string[] = [];
+  filters = { ...filters, accountId: storageAccountId(filters.accountId) };
   const params: unknown[] = [];
 
   // Account filter
@@ -357,6 +363,7 @@ export function searchEmailsWithGmailQuery(
   const sqlConversion = astToSql(parseResult.ast);
 
   const conditions: string[] = [];
+  filters = { ...filters, accountId: storageAccountId(filters.accountId) };
   const params: unknown[] = [];
 
   // Add account filter
@@ -404,6 +411,8 @@ export function searchEmailsWithGmailQuery(
  * Update email flags
  */
 export function updateEmailFlags(id: number, flags: EmailFlag[]): void {
+  guardStorageCapability('write', 'sync');
+  guardResource('email', id);
   const db = getDatabase();
 
   const flagsStr = flags.join(',');
@@ -426,6 +435,8 @@ export function updateEmailFlags(id: number, flags: EmailFlag[]): void {
  * Add labels to email (merge with existing)
  */
 export function addLabels(id: number, newLabels: string[]): void {
+  guardStorageCapability('write', 'sync');
+  guardResource('email', id);
   const db = getDatabase();
 
   // Get current labels
@@ -454,6 +465,8 @@ export function addLabels(id: number, newLabels: string[]): void {
  * Remove labels from email
  */
 export function removeLabels(id: number, labelsToRemove: string[]): void {
+  guardStorageCapability('write', 'sync');
+  guardResource('email', id);
   const db = getDatabase();
 
   // Get current labels
@@ -482,6 +495,8 @@ export function removeLabels(id: number, labelsToRemove: string[]): void {
  * Delete email
  */
 export function deleteEmail(id: number): void {
+  guardStorageCapability('write', 'sync');
+  guardResource('email', id);
   const db = getDatabase();
 
   const stmt = db.prepare('DELETE FROM emails WHERE id = ?');
@@ -498,7 +513,7 @@ export function deleteEmail(id: number): void {
 export function getEmailsByThreadId(threadId: string): Email[] {
   const db = getDatabase();
 
-  const stmt = db.prepare('SELECT * FROM emails WHERE thread_id = ? ORDER BY date ASC');
+  const stmt = db.prepare(`SELECT * FROM emails WHERE thread_id = ? AND ${accountScopeSql()} ORDER BY date ASC`);
   const rows = stmt.all(threadId) as EmailRow[];
 
   return rows.map(rowToEmail);
@@ -510,7 +525,7 @@ export function getEmailsByThreadId(threadId: string): Email[] {
 export function getThreadSize(threadId: string): number {
   const db = getDatabase();
 
-  const stmt = db.prepare('SELECT COUNT(*) as count FROM emails WHERE thread_id = ?');
+  const stmt = db.prepare(`SELECT COUNT(*) as count FROM emails WHERE thread_id = ? AND ${accountScopeSql()}`);
   const result = stmt.get(threadId) as { count: number };
 
   return result.count;

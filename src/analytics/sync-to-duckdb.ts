@@ -1,3 +1,4 @@
+import { accountScopeSql, storageAccountId } from '../security/storage-scope.js';
 /**
  * SQLite to DuckDB Sync Service
  *
@@ -63,6 +64,8 @@ export interface SyncResult {
  * Sync all emails from SQLite to DuckDB
  */
 export async function syncAllEmails(accountId?: number): Promise<SyncResult> {
+  accountId = storageAccountId(accountId);
+
   const startTime = Date.now();
   const sqliteDb = getDatabase();
   const errors: string[] = [];
@@ -284,20 +287,21 @@ export async function getSyncStatus(): Promise<{
 
   // DuckDB counts
   const duckdbEmailCount = await queryDuckDB<{ count: number }>(
-    'SELECT COUNT(*) as count FROM emails_analytics'
+    `SELECT COUNT(*) as count FROM emails_analytics WHERE ${accountScopeSql()}`
   );
   const duckdbAttachmentCount = await queryDuckDB<{ count: number }>(
-    'SELECT COUNT(*) as count FROM attachments_analytics'
+    `SELECT COUNT(*) as count FROM attachments_analytics WHERE ${accountScopeSql()}`
   );
 
   // SQLite counts
-  const sqliteEmailCount = sqliteDb.prepare('SELECT COUNT(*) as count FROM emails')
+  const sqliteEmailCount = sqliteDb.prepare(`SELECT COUNT(*) as count FROM emails WHERE ${accountScopeSql()}`)
     .get() as { count: number };
-  const sqliteAttachmentCount = sqliteDb.prepare('SELECT COUNT(*) as count FROM attachments')
+  const sqliteAttachmentCount = sqliteDb.prepare(`SELECT COUNT(*) as count FROM attachments a JOIN emails e ON e.id = a.email_id WHERE ${accountScopeSql("e.account_id")}`)
     .get() as { count: number };
 
-  const duckdbEmails = duckdbEmailCount[0]?.count || 0;
-  const duckdbAttachments = duckdbAttachmentCount[0]?.count || 0;
+  const duckdbEmails = Number(duckdbEmailCount[0]?.count ?? 0);
+  const duckdbAttachments = Number(duckdbAttachmentCount[0]?.count ?? 0);
+  if (!Number.isSafeInteger(duckdbEmails) || !Number.isSafeInteger(duckdbAttachments)) throw new Error('Analytics count exceeds the supported integer range');
   const sqliteEmails = sqliteEmailCount.count;
   const sqliteAttachments = sqliteAttachmentCount.count;
 

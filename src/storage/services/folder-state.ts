@@ -1,3 +1,4 @@
+import { guardStorageCapability, guardAccount, guardResource } from '../../security/storage-scope.js';
 import { getDatabase } from '../database.js';
 import { AccountBackend } from '../../types/account.js';
 import { StorageError } from '../../types/storage.js';
@@ -7,6 +8,9 @@ import {
 } from '../../types/sync-state.js';
 
 export function upsertFolder(input: MailFolder): void {
+  guardStorageCapability('sync');
+  guardAccount(input.accountId);
+
   const folder = FolderSchema.parse(input);
   getDatabase().prepare(`INSERT INTO mail_folders (account_id, folder_id, display_name, role, selected)
     VALUES (?, ?, ?, ?, ?) ON CONFLICT(account_id, folder_id) DO UPDATE SET
@@ -15,6 +19,8 @@ export function upsertFolder(input: MailFolder): void {
 }
 
 export function listFolders(accountId: number): MailFolder[] {
+  guardAccount(accountId);
+
   const rows = getDatabase().prepare(`SELECT account_id, folder_id, display_name, role, selected
     FROM mail_folders WHERE account_id = ? ORDER BY folder_id`).all(accountId) as Array<{
       account_id: number; folder_id: string; display_name: string; role: string | null; selected: number;
@@ -24,6 +30,8 @@ export function listFolders(accountId: number): MailFolder[] {
 }
 
 export function getFolderCursor(accountId: number, folderId: string): VersionedCursor | null {
+  guardAccount(accountId);
+
   const row = getDatabase().prepare(`SELECT cursor_json, revision, updated_at FROM sync_cursors
     WHERE account_id = ? AND folder_id = ?`).get(accountId, folderId) as
       { cursor_json: string; revision: number; updated_at: string } | undefined;
@@ -31,6 +39,9 @@ export function getFolderCursor(accountId: number, folderId: string): VersionedC
 }
 
 export function upsertMessageSource(input: MessageSource): void {
+  guardStorageCapability('sync');
+  guardAccount(input.accountId); guardResource('email', input.emailId);
+
   const source = MessageSourceSchema.parse(input);
   const db = getDatabase();
   const account = db.prepare('SELECT backend FROM accounts WHERE id = ?').get(source.accountId) as { backend: AccountBackend } | undefined;
@@ -47,6 +58,8 @@ export function upsertMessageSource(input: MessageSource): void {
 }
 
 export function listMessageSources(accountId: number, emailId: number): MessageSource[] {
+  guardAccount(accountId); guardResource('email', emailId);
+
   const rows = getDatabase().prepare(`SELECT folder_id, epoch, remote_id, present FROM message_sources
     WHERE account_id = ? AND email_id = ? ORDER BY folder_id, epoch, remote_id`).all(accountId, emailId) as
       Array<{ folder_id: string; epoch: string; remote_id: string; present: number }>;
@@ -72,6 +85,9 @@ export function commitFolderPage<T>(
   nextCursor: FolderCursor,
   applyPage: () => T,
 ): { revision: number; result: T } {
+  guardStorageCapability('sync');
+  guardAccount(accountId);
+
   const cursor = FolderCursorSchema.parse(nextCursor);
   if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
     throw new StorageError('Cursor revision must be a nonnegative safe integer', 'INVALID_CURSOR_REVISION');

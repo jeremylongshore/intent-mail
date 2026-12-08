@@ -1,3 +1,4 @@
+import { accountScopeSql, guardAccount } from '../../security/storage-scope.js';
 /**
  * Sync Metrics Service
  *
@@ -143,6 +144,8 @@ export function getSyncMetricsByAccount(
   accountId: number,
   limit: number = 50
 ): SyncMetrics[] {
+  guardAccount(accountId);
+
   const db = getDatabase();
 
   const rows = db
@@ -170,6 +173,8 @@ export function getSyncStats(accountId: number): {
   lastSyncAt: string | null;
   lastSyncSuccess: boolean | null;
 } {
+  guardAccount(accountId);
+
   const db = getDatabase();
 
   const stats = db
@@ -231,7 +236,7 @@ export function getRecentSyncErrors(limit: number = 10): SyncMetrics[] {
   const rows = db
     .prepare<number, SyncMetricsRow>(
       `SELECT * FROM sync_metrics
-       WHERE success = 0
+       WHERE success = 0 AND ${accountScopeSql()}
        ORDER BY synced_at DESC
        LIMIT ?`
     )

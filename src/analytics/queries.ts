@@ -1,3 +1,4 @@
+import { storageAccountId } from '../security/storage-scope.js';
 /**
  * Pre-built Analytical Queries
  *
@@ -5,7 +6,18 @@
  * These queries run hundreds of times faster than equivalent SQLite queries.
  */
 
-import { queryDuckDB } from './duckdb.js';
+import { queryDuckDB as queryRawDuckDB } from './duckdb.js';
+
+/** Public summary DTOs use JSON numbers/dates; raw engine queries retain native types. */
+async function queryDuckDB<T>(sql: string, params: unknown[] = []): Promise<T[]> {
+  const rows = await queryRawDuckDB<T>(sql, params);
+  return JSON.parse(JSON.stringify(rows, (_key, value) => {
+    if (typeof value !== 'bigint') return value;
+    const number = Number(value);
+    if (!Number.isSafeInteger(number)) throw new Error('Analytics aggregate exceeds the supported integer range');
+    return number;
+  })) as T[];
+}
 
 /**
  * Top senders by email count
@@ -23,6 +35,8 @@ export async function getTopSenders(
   accountId?: number,
   limit: number = 20
 ): Promise<TopSender[]> {
+  accountId = storageAccountId(accountId);
+
   let whereClause = '';
   const params: unknown[] = [];
 
@@ -62,6 +76,8 @@ export async function getEmailsByDomain(
   accountId?: number,
   limit: number = 20
 ): Promise<DomainStats[]> {
+  accountId = storageAccountId(accountId);
+
   let whereClause = '';
   const params: unknown[] = [];
 
@@ -99,6 +115,8 @@ export async function getEmailVolumeByPeriod(
   periodType: 'day' | 'week' | 'month' | 'year' = 'month',
   limit: number = 12
 ): Promise<TimeSeriesPoint[]> {
+  accountId = storageAccountId(accountId);
+
   let whereClause = '';
   const params: unknown[] = [];
 
@@ -140,6 +158,8 @@ export async function getLabelDistribution(
   accountId?: number,
   limit: number = 20
 ): Promise<LabelStats[]> {
+  accountId = storageAccountId(accountId);
+
   let whereClause = '';
   const params: unknown[] = [];
 
@@ -175,6 +195,8 @@ export async function getAttachmentsByMimeType(
   accountId?: number,
   limit: number = 20
 ): Promise<MimeTypeStats[]> {
+  accountId = storageAccountId(accountId);
+
   let whereClause = '';
   const params: unknown[] = [];
 
@@ -212,6 +234,8 @@ export interface StorageSummary {
 }
 
 export async function getStorageSummary(accountId?: number): Promise<StorageSummary> {
+  accountId = storageAccountId(accountId);
+
   let whereClause = '';
   const params: unknown[] = [];
 
@@ -277,6 +301,8 @@ export interface UnreadSummary {
 }
 
 export async function getUnreadSummary(accountId?: number): Promise<UnreadSummary> {
+  accountId = storageAccountId(accountId);
+
   let whereClause = 'WHERE NOT is_read';
   const params: unknown[] = [];
 

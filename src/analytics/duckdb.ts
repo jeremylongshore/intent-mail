@@ -64,7 +64,7 @@ export function closeDuckDB(): Promise<void> {
   });
 }
 
-async function createAnalyticsTables(conn: DuckDBConnection): Promise<void> {
+export async function createAnalyticsTables(conn: DuckDBConnection): Promise<void> {
   // Emails analytics table - optimized for OLAP queries
   await conn.run(`
     CREATE TABLE IF NOT EXISTS emails_analytics (
