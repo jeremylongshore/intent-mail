@@ -1,3 +1,4 @@
+import { withDiscordInteraction } from '../access.js';
 /**
  * /inbox Slash Command
  *
@@ -59,7 +60,7 @@ function truncate(text: string, maxLength: number): string {
   return text.slice(0, maxLength - 3) + '...';
 }
 
-export async function executeInboxCommand(
+async function executeInboxCommandInternal(
   interaction: ChatInputCommandInteraction,
   emailConnector: EmailConnector
 ): Promise<void> {
@@ -71,7 +72,7 @@ export async function executeInboxCommand(
   try {
     // Build search options based on filter
     const searchOptions = {
-      query: filter === 'all' ? 'inbox' : '',
+      query: '',
       folder: 'inbox',
       isRead: filter === 'unread' ? false : undefined,
       isStarred: filter === 'starred' ? true : undefined,
@@ -100,7 +101,7 @@ export async function executeInboxCommand(
       const subject = truncate(email.subject || '(no subject)', 35);
       const time = formatRelativeTime(email.date);
 
-      return `${index + 1}. ${unreadIndicator}${sender}${unreadIndicator}${starIndicator}\n   ${subject} - ${time}`;
+      return `${index + 1}. ${unreadIndicator}${sender}${unreadIndicator}${starIndicator}\n   ${subject} - ${time}\n   ID: ${email.id}`;
     }).join('\n\n');
 
     const embed = new EmbedBuilder()
@@ -130,8 +131,8 @@ export async function executeInboxCommand(
       );
 
     await interaction.editReply({ embeds: [embed], components: [row] });
-  } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+  } catch {
+    const errorMessage = 'Request failed. Check account access and required permissions.';
     const errorEmbed = new EmbedBuilder()
       .setTitle('❌ Error')
       .setDescription(errorMessage)
@@ -139,4 +140,9 @@ export async function executeInboxCommand(
 
     await interaction.editReply({ embeds: [errorEmbed] });
   }
+}
+
+/** Account identity comes from the authenticated Discord user, never an injected connector. */
+export async function executeInboxCommand(interaction: ChatInputCommandInteraction, _legacyConnector?: EmailConnector): Promise<void> {
+  await withDiscordInteraction(interaction, [], executeInboxCommandInternal);
 }

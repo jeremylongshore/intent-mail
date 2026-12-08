@@ -248,6 +248,12 @@ export function searchEmails(filters: EmailSearchFilters): SearchResult<Email> {
     params.push(`%${filters.from}%`);
   }
 
+  // Recipient address filter
+  if (filters.to) {
+    conditions.push("EXISTS (SELECT 1 FROM json_each(e.to_addresses) recipient WHERE json_extract(recipient.value, '$.address') LIKE ?)");
+    params.push(`%${filters.to}%`);
+  }
+
   // Subject filter
   if (filters.subject) {
     conditions.push('e.subject LIKE ?');
@@ -265,6 +271,12 @@ export function searchEmails(filters: EmailSearchFilters): SearchResult<Email> {
     const flagConditions = filters.flags.map(() => 'e.flags LIKE ?');
     conditions.push(`(${flagConditions.join(' AND ')})`);
     filters.flags.forEach((flag) => params.push(`%${flag}%`));
+  }
+
+  // Exact negative flag filters (for unread/unstarred archive views).
+  for (const flag of filters.excludeFlags ?? []) {
+    conditions.push("(',' || COALESCE(e.flags, '') || ',') NOT LIKE ?");
+    params.push(`%,${flag},%`);
   }
 
   // Labels filter

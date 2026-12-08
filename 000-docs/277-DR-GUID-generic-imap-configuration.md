@@ -44,16 +44,17 @@ are distinct from this connection interface.
 
 ## Provider selection and write limits
 
-Any explicit `IMAP_*` setting selects the generic configuration path, even if
-the configuration is incomplete. Failure stops `initEmailConnector()`; it
-does not switch to Gmail or fabricate mail. Generic configuration takes
-precedence over stale Gmail environment variables. The older unconfigured
-Gmail/mock selection path still exists and is tracked by `intent-mail-obn`.
+Normal `initEmailConnector()` and mailbox CLI commands now open the local
+archive through an account-scoped credential. They do not select providers from
+`IMAP_*`/Gmail environment variables and never fall back to mock mail. Register
+and collect an account before opening the CLI; see the [account access and
+migration guide](281-DR-GUID-account-access-credentials.md).
 
-With no `IMAP_*` settings, `GMAIL_USER_EMAIL` plus `GMAIL_APP_PASSWORD` selects
-the optional Gmail preset. Both presets default to read-only access. Read
-operations open mailboxes read-only. Every mutation checks the connection's
-write capability before contacting the provider.
+For explicitly constructed legacy `ImapEmailConnector` instances, generic
+`IMAP_*` configuration takes precedence over the optional Gmail preset
+(`GMAIL_USER_EMAIL` plus `GMAIL_APP_PASSWORD`). Both presets default to read-only
+access. Read operations open mailboxes read-only. Every mutation checks the
+connection's write capability before contacting the provider.
 
 Generic IMAP connections do not initialize SMTP and do not support provider
 writes, even if `readOnly` is set to false. Provider-specific draft/move/send
@@ -61,7 +62,8 @@ qualification remains in `intent-mail-n9a`, `intent-mail-o2v` and
 `intent-mail-56e`. The legacy Gmail implementation can only enable its existing
 write methods through an explicit programmatic Gmail configuration with
 `readOnly: false`; this is not an approval or least-privilege authorization
-system. Those controls are tracked separately by `intent-mail-e9i`.
+system. Normal public entry points instead use the account-scoped controls described
+in the access guide; direct provider construction remains trusted local code.
 
 ## Verification
 

@@ -1,13 +1,15 @@
 # Account access credentials
 
-Status: **In development** under `intent-mail-e9i`.
+Status: **Existing** account authorization and archive routing, implemented under
+`intent-mail-e9i` and `intent-mail-obn`. Provider qualification remains in development.
 
 The credential store, account-scoped storage, isolated analytics, all 45 MCP
-tool handlers, MCP stdio transport and loopback HTTP API enforce authorization.
+tool handlers, MCP stdio transport, mailbox CLI and loopback HTTP API enforce authorization.
 The browser accepts a session credential and lists only its authorized accounts.
-**Legacy mailbox CLI and chat integrations still require integration**; they
-remain trusted local-owner surfaces. The Bead remains in progress until those
-surfaces and the complete acceptance matrix are covered.
+Discord commands require a private per-user account binding, and notifications
+require an additional explicit opt-in. These checks are exercised with synthetic
+archives and transports; this is not a live Discord deployment or a qualification
+of provider writes, durable drafts or send reconciliation.
 
 ## Credential administration
 
@@ -74,6 +76,96 @@ it does not write it to browser storage. A read-only credential opens archive
 search. AI-enabled credentials can open daily review; mutation controls require
 `write`. AI capabilities currently permit the configured model provider; the
 per-account local-only AI policy is separate work under `intent-mail-2sx`.
+
+## Mailbox CLI and migration
+
+Use the same private archive and credential environment for the terminal:
+
+```sh
+export INTENTMAIL_ACCESS_TOKEN_FILE="$HOME/.intentmail/credentials/laptop.token"
+intentmail inbox --account 1
+intentmail inbox --account 1 --json
+intentmail search 'meeting' --account 1 --json
+intentmail compose --account 1
+```
+
+`--account` can be omitted only for a credential with one authorized account.
+Inbox, search, message IDs, thread contents and attachment metadata come from
+SQLite. There is no implicit demo or process-wide Gmail/IMAP connector fallback.
+An empty archive stays empty; missing credentials, inactive accounts and denied
+operations return errors. Collect mail first with the account's synchronization
+command. Demo data is available only through an explicit programmatic
+`createDemoConnector()` call, never normal CLI initialization.
+
+Composition requires `read,draft`; AI assistance additionally requires `ai`;
+sending from compose additionally requires `send`. Read-state, star, archive
+and trash actions require `write`. Opening a message does not mark it read.
+Failed actions leave the displayed message in place and show an error. Terminal
+callbacks capture their credential-file path and account, re-read the file per
+operation, and revalidate the grant after asynchronous work.
+
+This replaces the old environment-selected live-mail CLI. Legacy programmatic
+provider connectors remain internal interfaces, while normal mailbox commands
+use the archive adapter. Provider folder creation/deletion and provider-persisted
+drafts are explicitly unavailable through this adapter; they no longer return
+simulated success. Generic IMAP writes remain unsupported. Provider write/draft
+and send-reconciliation qualification is tracked by `intent-mail-n9a`,
+`intent-mail-o2v` and `intent-mail-56e`.
+
+Keyword search currently treats its query as local text. Gmail-style operators
+are not a compatibility guarantee; structured query semantics are tracked by
+`intent-mail-nl5`. Use MCP's explicit filters where needed.
+
+`intentmail imap sync <accountId>` and `--watch` require `read,sync`. Watch mode
+rechecks the durable grant before subsequent work and stops on authorization
+denial instead of retrying forever. An existing IDLE wait may remain until its
+poll deadline; revocation cannot retract a dispatched request. Watch captures
+the credential at startup: restart it after rotating the credential file.
+Registration, credential administration and configuration remain local-owner
+administrative commands.
+
+## Optional Discord access
+
+Set `INTENTMAIL_DISCORD_BINDINGS_FILE` to a private JSON file outside Git,
+with mode `0600` under a private parent directory. Example (synthetic user ID):
+
+```json
+{
+  "users": {
+    "111111111111111111": {
+      "accountId": 1,
+      "credentialFile": "/private/intentmail/discord-reader.token",
+      "notifications": false
+    }
+  }
+}
+```
+
+Issue a separate credential for each user, scoped to the selected account and
+capabilities. The bot's normal token/client-ID configuration is also required.
+No binding means no mailbox access, including direct command-handler calls.
+Bindings and credential files are rechecked at response boundaries; removing a
+binding, disabling its account, rotating its credential or revoking its grant
+prevents subsequent disclosure. Replies are ephemeral and disable mentions.
+The account comes from the authenticated Discord user, never a supplied mailbox
+ID or process-global connector. `/inbox`, keyword `/search` and `/read` display
+the same archive IDs as CLI, MCP and HTTP. Semantic search requires `ai`, and
+compose requires `draft` plus `ai` for generation.
+
+Notifications default to disabled. Setting `notifications: true` allows the
+integration's notification manager to register that user for DMs; registration
+and every delivery recheck access. A notification event supplies a local message
+ID; sender, subject, preview and account identity are reloaded from the authorized
+archive. Caller-supplied message text is ignored. Cached DM registrations are
+bound to the grant and must be registered again after credential rotation.
+
+Discord draft helpers require the active authenticated user's grant, keep drafts
+separate by user/grant/account, and use that user's bound connector for sending.
+Drafts are currently memory-only. The existing button/modal workflow is not yet
+wired by the slash-command dispatcher; use the supported slash commands for
+reading. Durable compose is tracked by `intent-mail-n9a`, and interaction completion by
+`intent-mail-lnh.2`;
+no live bot was enabled or message sent to validate these changes.
 
 ## Authorization contract
 
@@ -167,3 +259,14 @@ Gaxios retry backoff and Outlook refresh without sending network requests.
 Authorized AI tests use synthetic model replies to verify that shared thread IDs
 and invented model IDs cannot expose another account's mail. Send routing tests
 use stub transports and parse the generated MIME; they do not deliver mail.
+
+`src/security/archive-connector.test.ts` verifies real archive IDs, scoped shared
+threads and attachment metadata, whole-batch mutation preflight, empty accounts,
+callback credential rotation and revocation. `cli-transport.test.ts` starts real
+CLI processes and compares one fixture's IDs with MCP, HTTP routing and Discord.
+`discord-access.test.ts` exercises all direct command handlers, private replies,
+cross-account denials, draft isolation, response-time revocation and opt-in DMs
+with stub transports. `tui-actions.test.ts` drives actual Ink keyboard input to
+verify failed mutations do not appear successful. `ai-dispatch.test.ts` verifies
+authorization at the real model router's dispatch and failover boundaries.
+The IMAP entry-point test also verifies watch termination on revocation.

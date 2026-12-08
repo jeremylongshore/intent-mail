@@ -1,0 +1,54 @@
+import { describe, expect, it, vi } from 'vitest';
+import { PassThrough, Writable } from 'node:stream';
+import { createElement } from 'react';
+import { render } from 'ink';
+import { InboxView } from '../cli/tui/InboxView.js';
+import { EmailDetailView } from '../cli/tui/EmailDetailView.js';
+import { ComposeView } from '../cli/tui/ComposeView.js';
+import { MockEmailConnector, type Email } from '../agents/email-connector.js';
+
+const email: Email = { id: '11', threadId: 't', from: { email: 'sender@example.invalid' }, to: [{ email: 'recipient@example.invalid' }],
+  subject: 'synthetic subject', body: 'synthetic body', snippet: 'synthetic preview', date: new Date('2026-01-01'),
+  isRead: false, isStarred: false, labels: ['INBOX'], attachments: [] };
+function screen(element: Parameters<typeof render>[0]) {
+  const input = new PassThrough(); Object.assign(input, { isTTY: true, setRawMode: () => input, ref: () => input, unref: () => input });
+  const frames: string[] = [];
+  const output = new Writable({ write(chunk, _encoding, callback) { frames.push(String(chunk)); callback(); } });
+  Object.assign(output, { columns: 120, rows: 50, isTTY: true });
+  const app = render(element, { stdin: input as NodeJS.ReadStream, stdout: output as NodeJS.WriteStream,
+    stderr: output as NodeJS.WriteStream, debug: true, patchConsole: false, exitOnCtrlC: false });
+  return { input, last: () => frames.at(-1) ?? '', close: () => { app.unmount(); app.cleanup(); input.destroy(); output.destroy(); } };
+}
+describe('actual Ink keyboard actions', () => {
+  it('keeps the inbox row visible and reports a rejected archive instead of pretending success', async () => {
+    const connector = new MockEmailConnector();
+    vi.spyOn(connector, 'getEmails').mockResolvedValue([structuredClone(email)]);
+    const archive = vi.spyOn(connector, 'archive').mockRejectedValue(new Error('Access denied'));
+    const view = screen(createElement(InboxView, { connector, onSelectEmail: vi.fn(), onCompose: vi.fn(), onSearch: vi.fn() }));
+    try {
+      await vi.waitFor(() => expect(view.last()).toContain('synthetic subject'));
+      view.input.write('e');
+      await vi.waitFor(() => expect(view.last()).toContain('Access denied'));
+      expect(view.last()).toContain('synthetic subject'); expect(archive).toHaveBeenCalledWith(['11']);
+    } finally { view.close(); }
+  });
+  it('opening a message does not mark it read and failed detail actions do not navigate away', async () => {
+    const connector = new MockEmailConnector(); const read = vi.spyOn(connector, 'markAsRead');
+    vi.spyOn(connector, 'archive').mockRejectedValue(new Error('Provider unavailable'));
+    const back = vi.fn(); const view = screen(createElement(EmailDetailView, { email: structuredClone(email), connector, onBack: back, onReply: vi.fn() }));
+    try {
+      await vi.waitFor(() => expect(view.last()).toContain('synthetic body')); expect(read).not.toHaveBeenCalled();
+      view.input.write('e'); await vi.waitFor(() => expect(view.last()).toContain('Provider unavailable'));
+      expect(back).not.toHaveBeenCalled(); expect(view.last()).toContain('synthetic body');
+    } finally { view.close(); }
+  });
+  it('never simulates a successful send when compose lacks an authorized connector', async () => {
+    const connector = new MockEmailConnector(); const send = vi.spyOn(connector, 'send');
+    const view = screen(createElement(ComposeView, { useAI: false, replyTo: email, connector, onBack: vi.fn() }));
+    try {
+      await vi.waitFor(() => expect(view.last()).toContain('Re: synthetic subject'));
+      view.input.write('\u0013'); await vi.waitFor(() => expect(view.last()).toContain('Access denied'));
+      expect(send).not.toHaveBeenCalled(); expect(view.last()).not.toContain('sent successfully');
+    } finally { view.close(); }
+  });
+});

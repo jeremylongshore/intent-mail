@@ -5,14 +5,6 @@
  * Implementations will handle provider-specific APIs
  */
 
-import { hasImapConfiguration } from '../connectors/imap-config.js';
-
-// Type declarations for Node.js globals
-declare const console: {
-  log: (...args: unknown[]) => void;
-  error: (...args: unknown[]) => void;
-  warn: (...args: unknown[]) => void;
-};
 
 // ============================================================
 // Core Email Types
@@ -505,56 +497,25 @@ export class MockEmailConnector implements EmailConnector {
 
 let activeConnector: EmailConnector | null = null;
 
-/**
- * Get the active email connector
- * Uses Gmail if authenticated, otherwise falls back to Mock
- */
+/** Get an explicitly initialized connector. Missing accounts never show sample mail. */
 export function getEmailConnector(): EmailConnector {
-  if (!activeConnector) {
-    if (hasImapConfiguration()) throw new Error('Configured IMAP connector has not connected');
-    // Default to mock connector - use initEmailConnector() to set Gmail
-    activeConnector = new MockEmailConnector();
-  }
+  if (!activeConnector) throw new Error('Archive connector is not initialized');
   return activeConnector;
 }
 
-/**
- * Set the active email connector
- */
-export function setEmailConnector(connector: EmailConnector): void {
-  activeConnector = connector;
+/** Trusted application injection. Normal commands use initEmailConnector. */
+export function setEmailConnector(connector: EmailConnector): void { activeConnector = connector; }
+
+/** Bind normal clients to the private archive and a credential-selected account. */
+export async function initEmailConnector(options: { accountId?: number; credentialFile?: string } = {}): Promise<EmailConnector> {
+  activeConnector = null;
+  const { openArchiveConnector } = await import('./archive-connector.js');
+  activeConnector = await openArchiveConnector(options);
+  return activeConnector;
 }
 
-/**
- * Initialize email connector. Configured IMAP fails closed; the legacy unconfigured path uses Gmail/mock.
- */
-export async function initEmailConnector(): Promise<EmailConnector> {
-  // Explicit IMAP configuration is authoritative; failure must not switch accounts or show mock mail.
-  if (hasImapConfiguration()) {
-    const { ImapEmailConnector } = await import('./imap-connector.js');
-    const imap = new ImapEmailConnector();
-    activeConnector = null;
-    await imap.connect();
-    activeConnector = imap;
-    console.error('[email] Using IMAP connector');
-    return activeConnector;
-  }
-
-  // Try Gmail API (service account)
-  try {
-    const { GmailEmailConnector } = await import('./gmail-connector.js');
-    const gmail = new GmailEmailConnector();
-    await gmail.connect();
-    activeConnector = gmail;
-    console.error('[email] Using Gmail API connector');
-    return activeConnector;
-  } catch (error) {
-    console.error('[email] Gmail API not available:', (error as Error).message);
-  }
-
-  // Fall back to mock
-  console.error('[email] Using mock connector');
-  activeConnector = new MockEmailConnector();
-  await activeConnector.connect();
-  return activeConnector;
+/** Explicit synthetic demo only; never invoked after an authentication failure. */
+export async function createDemoConnector(): Promise<EmailConnector> {
+  const connector = new MockEmailConnector();
+  await connector.connect(); return connector;
 }

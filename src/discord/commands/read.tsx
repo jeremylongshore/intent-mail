@@ -1,3 +1,4 @@
+import { withDiscordInteraction } from '../access.js';
 /**
  * /read Slash Command
  *
@@ -43,7 +44,7 @@ function truncateBody(body: string, maxLength: number = 1800): string {
   return body.slice(0, maxLength - 50) + '\n\n*... (message truncated)*';
 }
 
-export async function executeReadCommand(
+async function executeReadCommandInternal(
   interaction: ChatInputCommandInteraction,
   emailConnector: EmailConnector
 ): Promise<void> {
@@ -92,8 +93,7 @@ export async function executeReadCommand(
         return;
       }
 
-      // Mark as read
-      await emailConnector.markAsRead([emailId]);
+      // Reading archived mail never implicitly changes provider read state.
 
       const body = truncateBody(email.body || '(no content)');
       const fromField = email.from.name ? `${email.from.name} <${email.from.email}>` : email.from.email;
@@ -108,7 +108,8 @@ export async function executeReadCommand(
           { name: 'To', value: toField, inline: true },
           { name: 'Date', value: email.date.toLocaleString(), inline: true },
         )
-        .setTimestamp(email.date);
+        .setTimestamp(email.date)
+        .setFooter({ text: `ID: ${email.id}` });
 
       if (email.cc && email.cc.length > 0) {
         const ccField = email.cc.map(addr => addr.email).join(', ');
@@ -151,8 +152,8 @@ export async function executeReadCommand(
 
       await interaction.editReply({ embeds: [embed], components: [row1, row2] });
     }
-  } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+  } catch {
+    const errorMessage = 'Request failed. Check account access and required permissions.';
     const errorEmbed = new EmbedBuilder()
       .setTitle('❌ Error')
       .setDescription(errorMessage)
@@ -160,4 +161,9 @@ export async function executeReadCommand(
 
     await interaction.editReply({ embeds: [errorEmbed] });
   }
+}
+
+/** Account identity comes from the authenticated Discord user, never an injected connector. */
+export async function executeReadCommand(interaction: ChatInputCommandInteraction, _legacyConnector?: EmailConnector): Promise<void> {
+  await withDiscordInteraction(interaction, [], executeReadCommandInternal);
 }

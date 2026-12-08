@@ -170,9 +170,11 @@ export const EmailSearchFiltersSchema = z.object({
   accountId: z.number().int().positive().optional(),
   query: z.string().optional(),  // FTS5 full-text search
   from: z.string().optional(),
+  to: z.string().optional(),
   subject: z.string().optional(),
   hasAttachments: z.boolean().optional(),
   flags: z.array(z.nativeEnum(EmailFlag)).optional(),
+  excludeFlags: z.array(z.nativeEnum(EmailFlag)).optional(),
   labels: z.array(z.string()).optional(),
   threadId: z.string().optional(),
   dateFrom: z.string().optional(),  // ISO 8601

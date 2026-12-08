@@ -1,3 +1,4 @@
+import { AccessDeniedError, hasAccessContext, requireAccess } from '../security/access.js';
 import type {
   AIProvider,
   EmailContext,
@@ -244,7 +245,9 @@ export class MultiProviderRouter implements AIProvider {
       }
 
       try {
+        if (hasAccessContext()) requireAccess('read', 'ai');
         const result = await operation(provider);
+        if (hasAccessContext()) requireAccess('read', 'ai');
 
         // Success - update stats
         this.markProviderSuccess(provider.name);
@@ -257,6 +260,7 @@ export class MultiProviderRouter implements AIProvider {
 
         return result;
       } catch (error) {
+        if (error instanceof AccessDeniedError) throw error;
         const err = error instanceof Error ? error : new Error(String(error));
         console.error(`[router] ${provider.name}.${operationName} failed:`, err.message);
         this.markProviderFailed(provider.name, err);

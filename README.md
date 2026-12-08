@@ -69,11 +69,12 @@ tools resolve as `mcp__intentmail__mail_*`. It bundles three skills:
 | `email-project-context` | Reads `context/projects.md` and turns schema-supported intent into previewed local-cache rules; unsupported priority/provider automation remains explicit. |
 
 Set `INTENTMAIL_MASTER_KEY` (see `.env.example`) so token encryption is keyed
-explicitly in production. MCP now requires a private credential file configured
+explicitly in production. MCP and mailbox CLI commands require a private credential file configured
 with `INTENTMAIL_ACCESS_TOKEN_FILE`. Follow the
 [account access guide](000-docs/281-DR-GUID-account-access-credentials.md) to issue
 an account-scoped credential; AI, sync and mailbox writes require separate
-capabilities. Legacy mailbox CLI and Discord authorization remain in development.
+capabilities. CLI reads use the local archive; Discord additionally requires a
+private binding from each Discord user to an account and credential file.
 
 ---
 

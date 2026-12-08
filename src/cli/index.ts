@@ -59,27 +59,32 @@ imap.command('sync <accountId>').option('--watch', 'Continue collecting with IDL
 
 program
   .command('inbox', { isDefault: true })
-  .description('Open inbox TUI (default command)')
-  .action(async () => {
+  .description('Open the account-scoped mail archive (default command)')
+  .option('--account <id>', 'Select an authorized account ID', Number)
+  .option('--json', 'Print archived inbox messages as JSON')
+  .action(async (options: { account?: number; json?: boolean }) => {
     const { runInboxCommand } = await import('./commands/inbox.js');
-    await runInboxCommand();
+    await runInboxCommand({ accountId: options.account, json: options.json });
   });
 
 program
   .command('compose')
   .description('Compose a new email')
   .option('--ai', 'Use AI to help draft the email')
-  .action(async (options: { ai?: boolean }) => {
+  .option('--account <id>', 'Select an authorized account ID', Number)
+  .action(async (options: { ai?: boolean; account?: number }) => {
     const { runComposeCommand } = await import('./commands/compose.js');
-    await runComposeCommand(options);
+    await runComposeCommand({ ai: options.ai, accountId: options.account });
   });
 
 program
   .command('search <query>')
-  .description('Search emails with AI-powered semantic search')
-  .action(async (query: string) => {
+  .description('Search the local mail archive')
+  .option('--account <id>', 'Select an authorized account ID', Number)
+  .option('--json', 'Print archived search results as JSON')
+  .action(async (query: string, options: { account?: number; json?: boolean }) => {
     const { runSearchCommand } = await import('./commands/search.js');
-    await runSearchCommand(query);
+    await runSearchCommand(query, { accountId: options.account, json: options.json });
   });
 
 program
@@ -107,4 +112,7 @@ program
     await startApiServer({ port: options.port ? Number(options.port) : undefined });
   });
 
-program.parse();
+program.parseAsync().catch(() => {
+  console.error('Command failed. Check the selected account, private credential file and required capabilities.');
+  process.exitCode = 1;
+});

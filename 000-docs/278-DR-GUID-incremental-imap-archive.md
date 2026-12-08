@@ -45,6 +45,10 @@ Use a `0700` parent directory. The example uses synthetic identity and paths:
 
 ```bash
 intentmail imap register /private/config/mail-profile.json
+# Substitute the account ID returned by registration.
+intentmail access issue --label collector --accounts 1 --capabilities read,sync \
+  --file "$HOME/.intentmail/credentials/collector.token"
+export INTENTMAIL_ACCESS_TOKEN_FILE="$HOME/.intentmail/credentials/collector.token"
 intentmail imap sync 1
 intentmail imap sync 1 --watch
 ```
@@ -66,6 +70,9 @@ override must be present for registration, collection and local queries.
 means more work remains. `--watch` continues partial backfill immediately, then
 uses INBOX IDLE when available and a periodic scan of both folders. Servers
 without IDLE use polling. SIGINT/SIGTERM stop collection and close storage.
+CLI collection requires a private `read,sync` credential; watch mode stops on
+grant revocation at the next work boundary. Restart watch after rotating its
+credential file. See the [access guide](281-DR-GUID-account-access-credentials.md).
 `startDaemon()` also starts collectors for active profiles present at startup;
 restart it to include newly registered profiles. Await `stopDaemon()` before
 closing the database. Estate-wide scheduling/backpressure remains tracked by

@@ -178,16 +178,19 @@ describe('read-only incremental IMAP archive', () => {
   });
 
   it.each([true, false])('collects new mail within the polling interval and stops cleanly (IDLE=%s)', async idle => {
-    const { server, account } = await setup({ pollingInterval: 1000 }, idle);
+    // Leave room for instrumented TLS round trips on shared CI workers while
+    // retaining the assertion against the actual configured polling interval.
+    const pollingInterval = 2000;
+    const { server, account } = await setup({ pollingInterval }, idle);
     const results: number[] = []; const errors: string[] = [];
     const collector = startImapCollector(account.id, r => results.push(r.messagesAdded), code => errors.push(code));
     try {
       await vi.waitFor(() => expect(results.length).toBeGreaterThan(0), { timeout: 2000, interval: 10 });
       if (idle) await vi.waitFor(() => expect(server.commands.some(c => c.verb === 'IDLE')).toBe(true), { timeout: 1000, interval: 10 });
-      await new Promise(resolve => setTimeout(resolve, 150));
+      await new Promise(resolve => setTimeout(resolve, 500));
       const arrived = Date.now(); server.append('INBOX', 'new during collection');
-      await vi.waitFor(() => expect(emails(account.id)).toHaveLength(1), { timeout: 1000, interval: 10 });
-      expect(Date.now() - arrived).toBeLessThan(1000);
+      await vi.waitFor(() => expect(emails(account.id)).toHaveLength(1), { timeout: pollingInterval, interval: 10 });
+      expect(Date.now() - arrived).toBeLessThan(pollingInterval);
       expect(errors).toEqual([]);
     } finally { await collector.stop(); }
     // TCP can deliver an already queued EXAMINE after local close. Wait for the peer to

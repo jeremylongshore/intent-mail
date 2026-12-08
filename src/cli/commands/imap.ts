@@ -8,6 +8,8 @@ import { validateImapConfig } from '../../connectors/imap-config.js';
 import { syncImapAccount } from '../../connectors/imap-sync.js';
 import { startImapCollector } from '../../sync/imap-collector.js';
 import { assertPrivateStatePath } from '../../storage/private-state.js';
+import { withAccessToken, withAccount, requireAccess } from '../../security/access.js';
+import { readAccessTokenFile } from '../../security/credential-file.js';
 
 export async function registerImapAccount(path: string): Promise<number> {
   await initDatabase(); runMigrations();
@@ -25,13 +27,22 @@ export async function registerImapAccount(path: string): Promise<number> {
 
 export async function runImapSync(accountId: number, watch = false): Promise<void> {
   if (!Number.isSafeInteger(accountId) || accountId < 1) throw new Error('A positive account ID is required');
+  const token = readAccessTokenFile();
   await initDatabase(); runMigrations();
   try {
-    if (!watch) { console.log(JSON.stringify(await syncImapAccount(accountId))); return; }
-    const collector = startImapCollector(accountId, result => console.log(JSON.stringify(result)), code => console.error(code));
-    const stop = () => { void collector.stop(); };
-    process.once('SIGINT', stop); process.once('SIGTERM', stop);
-    try { await collector.done; }
-    finally { process.removeListener('SIGINT', stop); process.removeListener('SIGTERM', stop); }
+    await withAccessToken(token, () => withAccount(accountId, async () => {
+      requireAccess('read', 'sync');
+      if (!watch) {
+        const result = await syncImapAccount(accountId);
+        requireAccess('read', 'sync');
+        console.log(JSON.stringify(result));
+        return;
+      }
+      const collector = startImapCollector(accountId, result => { requireAccess('read', 'sync'); console.log(JSON.stringify(result)); }, code => console.error(code));
+      const stop = () => { void collector.stop(); };
+      process.once('SIGINT', stop); process.once('SIGTERM', stop);
+      try { await collector.done; }
+      finally { process.removeListener('SIGINT', stop); process.removeListener('SIGTERM', stop); }
+    }));
   } finally { closeDatabase(); }
 }

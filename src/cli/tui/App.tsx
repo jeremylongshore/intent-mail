@@ -7,6 +7,7 @@ import { ComposeView } from './ComposeView.js';
 import { SearchView } from './SearchView.js';
 import type { Email, EmailConnector } from '../../agents/email-connector.js';
 import { initEmailConnector } from '../../agents/email-connector.js';
+import { withConnectorAccess } from '../../security/connector-session.js';
 
 export type View = 'inbox' | 'detail' | 'compose' | 'search';
 
@@ -66,19 +67,16 @@ export function App({ connector: injectedConnector }: AppProps): ReactElement {
   });
 
   const navigateTo = (view: View, email?: Email) => {
-    setState((s) => ({
-      ...s,
-      view,
-      selectedEmail: email ?? s.selectedEmail,
-    }));
+    void withConnectorAccess(connector ?? undefined, ['read'], async () => {
+      const current = email ? await connector!.getEmail(email.id) : undefined;
+      setState(s => ({ ...s, view, selectedEmail: current ?? s.selectedEmail }));
+    }).catch(() => { setState(s => ({ ...s, selectedEmail: null, replyTo: null })); setError('Access denied. Reopen the archive with a valid credential.'); });
   };
 
   const handleCompose = (replyTo?: Email) => {
-    setState((s) => ({
-      ...s,
-      view: 'compose',
-      replyTo: replyTo ?? null,
-    }));
+    void withConnectorAccess(connector ?? undefined, ['read', 'draft'], () => {
+      setState(s => ({ ...s, view: 'compose', replyTo: replyTo ?? null }));
+    }).catch(() => setError('Draft permission is required to compose.'));
   };
 
   const handleBack = () => {

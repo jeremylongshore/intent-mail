@@ -1,3 +1,4 @@
+import { withDiscordInteraction } from '../access.js';
 /**
  * /search Slash Command
  *
@@ -71,7 +72,7 @@ function truncate(text: string, maxLength: number): string {
   return text.slice(0, maxLength - 3) + '...';
 }
 
-export async function executeSearchCommand(
+async function executeSearchCommandInternal(
   interaction: ChatInputCommandInteraction,
   emailConnector: EmailConnector
 ): Promise<void> {
@@ -86,7 +87,7 @@ export async function executeSearchCommand(
           name: 'Keyword Search',
           value: [
             '`/search keyword "project deadline"`',
-            '`/search keyword "from:boss@company.com"`',
+            '`/search keyword "project meeting"`',
             '`/search keyword "subject:meeting"`',
           ].join('\n'),
           inline: false,
@@ -105,7 +106,7 @@ export async function executeSearchCommand(
           value: [
             '• Keyword search: Best for exact matches',
             '• Semantic search: Best for natural language queries',
-            '• Use quotes for phrases',
+            '• Keyword queries search archived text; Gmail operators are not parsed',
           ].join('\n'),
           inline: false,
         },
@@ -126,8 +127,8 @@ export async function executeSearchCommand(
     } else if (subcommand === 'semantic') {
       await handleSemanticSearch(interaction, emailConnector, query, limit);
     }
-  } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+  } catch {
+    const errorMessage = 'Request failed. Check account access and required permissions.';
     const errorEmbed = new EmbedBuilder()
       .setTitle('❌ Search Failed')
       .setDescription(errorMessage)
@@ -174,7 +175,7 @@ async function handleKeywordSearch(
     const snippet = truncate(result.snippet, 60);
     const date = email.date.toLocaleDateString();
 
-    return `**${index + 1}.** ${sender}\n${subject}\n_${snippet}_ - ${date}`;
+    return `**${index + 1}.** ${sender}\n${subject}\n_${snippet}_ - ${date}\nID: ${email.id}`;
   }).join('\n\n');
 
   const embed = new EmbedBuilder()
@@ -240,7 +241,7 @@ async function handleSemanticSearch(
     const dateStr = emailDate.toLocaleDateString();
     const score = Math.round(result.relevanceScore * 100);
 
-    return `**${index + 1}.** ${sender} (${score}%)\n${subject}\n_${snippet}_ - ${dateStr}`;
+    return `**${index + 1}.** ${sender} (${score}%)\n${subject}\n_${snippet}_ - ${dateStr}\nID: ${email.id}`;
   }).join('\n\n');
 
   const embed = new EmbedBuilder()
@@ -263,4 +264,9 @@ async function handleSemanticSearch(
     );
 
   await interaction.editReply({ embeds: [embed], components: [row] });
+}
+
+/** Account identity comes from the authenticated Discord user, never an injected connector. */
+export async function executeSearchCommand(interaction: ChatInputCommandInteraction, _legacyConnector?: EmailConnector): Promise<void> {
+  await withDiscordInteraction(interaction, interaction.options.getSubcommand() === 'semantic' ? ['ai'] : [], executeSearchCommandInternal);
 }

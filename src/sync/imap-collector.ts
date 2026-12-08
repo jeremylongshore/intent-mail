@@ -3,6 +3,7 @@ import { connectImapSession } from '../connectors/imap-session.js';
 import { syncImapAccount, type ImapSyncResult } from '../connectors/imap-sync.js';
 import { getImapProfile } from '../storage/services/imap-profile.js';
 import { getAccountById } from '../storage/services/account-storage.js';
+import { AccessDeniedError, hasAccessContext, requireAccess } from '../security/access.js';
 
 function delay(ms: number, signal: AbortSignal): Promise<void> {
   if (signal.aborted) return Promise.resolve();
@@ -57,6 +58,7 @@ export function startImapCollector(accountId: number, onResult: (result: ImapSyn
       const started = Date.now();
       let interval = 60_000;
       try {
+        if (hasAccessContext()) requireAccess('read', 'sync');
         const profile = getImapProfile(accountId);
         if (!profile || !getAccountById(accountId)?.isActive) return;
         interval = profile.options.pollingInterval;
@@ -66,7 +68,8 @@ export function startImapCollector(accountId: number, onResult: (result: ImapSyn
         if (!result.caughtUp) { await delay(10, signal); continue; }
         client = await connectImapSession(profile.connection);
         await waitForImapChange(client, Math.max(0, started + interval - Date.now()), signal);
-      } catch {
+      } catch (error) {
+        if (error instanceof AccessDeniedError) { onError('IMAP_COLLECTOR_ACCESS_DENIED'); return; }
         if (!signal.aborted) { onError('IMAP_COLLECTOR_RETRY'); await delay(interval, signal); }
       } finally {
         try { if (client?.usable) await client.logout(); } catch { /* Always close. */ }

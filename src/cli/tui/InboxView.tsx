@@ -46,6 +46,8 @@ export function InboxView({ connector, onSelectEmail, onCompose, onSearch }: Inb
   const [emails, setEmails] = useState<Email[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [acting, setActing] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [folder] = useState('inbox');
 
@@ -68,9 +70,19 @@ export function InboxView({ connector, onSelectEmail, onCompose, onSearch }: Inb
     void loadEmails();
   }, [connector, folder]);
 
+  async function applyAction(operation: () => Promise<void>): Promise<void> {
+    setActing(true); setActionError(null);
+    try {
+      await operation();
+      const refreshed = await connector.getEmails(folder, 50);
+      setEmails(refreshed); setSelectedIndex(i => Math.min(i, Math.max(0, refreshed.length - 1)));
+    } catch (err) { setActionError(err instanceof Error ? err.message : 'Action failed'); }
+    finally { setActing(false); }
+  }
+
   // Keyboard navigation
   useInput((input, key) => {
-    if (loading) return;
+    if (loading || acting) return;
 
     // Navigation
     if (key.upArrow || input === 'k') {
@@ -126,59 +138,11 @@ export function InboxView({ connector, onSelectEmail, onCompose, onSearch }: Inb
       });
     }
 
-    // Toggle read status
-    if (input === 'u') {
-      const email = emails[selectedIndex];
-      if (email) {
-        if (email.isRead) {
-          connector.markAsUnread([email.id]).catch(() => {});
-          email.isRead = false;
-        } else {
-          connector.markAsRead([email.id]).catch(() => {});
-          email.isRead = true;
-        }
-        setEmails([...emails]);
-      }
-    }
-
-    // Star/unstar
-    if (input === 's') {
-      const email = emails[selectedIndex];
-      if (email) {
-        if (email.isStarred) {
-          connector.unstar([email.id]).catch(() => {});
-          email.isStarred = false;
-        } else {
-          connector.star([email.id]).catch(() => {});
-          email.isStarred = true;
-        }
-        setEmails([...emails]);
-      }
-    }
-
-    // Archive
-    if (input === 'e') {
-      const email = emails[selectedIndex];
-      if (email) {
-        connector.archive([email.id]).catch(() => {});
-        setEmails(emails.filter((_, i) => i !== selectedIndex));
-        if (selectedIndex >= emails.length - 1) {
-          setSelectedIndex(Math.max(0, emails.length - 2));
-        }
-      }
-    }
-
-    // Delete/Trash
-    if (input === 'd' || input === '#') {
-      const email = emails[selectedIndex];
-      if (email) {
-        connector.trash([email.id]).catch(() => {});
-        setEmails(emails.filter((_, i) => i !== selectedIndex));
-        if (selectedIndex >= emails.length - 1) {
-          setSelectedIndex(Math.max(0, emails.length - 2));
-        }
-      }
-    }
+    const email = emails[selectedIndex];
+    if (email && input === 'u') void applyAction(() => email.isRead ? connector.markAsUnread([email.id]) : connector.markAsRead([email.id]));
+    if (email && input === 's') void applyAction(() => email.isStarred ? connector.unstar([email.id]) : connector.star([email.id]));
+    if (email && input === 'e') void applyAction(() => connector.archive([email.id]));
+    if (email && (input === 'd' || input === '#')) void applyAction(() => connector.trash([email.id]));
   });
 
   const unreadCount = emails.filter((e) => !e.isRead).length;
@@ -225,6 +189,8 @@ export function InboxView({ connector, onSelectEmail, onCompose, onSearch }: Inb
         <Text dimColor> | {connector.provider}</Text>
       </Box>
 
+      {actionError && <Text color="red">{actionError}</Text>}
+      {acting && <Text dimColor>Applying action…</Text>}
       {/* Email list header */}
       <Box>
         <Text dimColor>{'  '}</Text>

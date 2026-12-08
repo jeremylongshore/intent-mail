@@ -7,6 +7,9 @@
  */
 
 import { Client, EmbedBuilder, type DMChannel } from 'discord.js';
+import { withDiscordUser, requireDiscordAccess, requireDiscordNotifications } from './access.js';
+import { getAccountById } from '../storage/services/account-storage.js';
+import { withConnectorAccess } from '../security/connector-session.js';
 
 export interface EmailNotification {
   id: string;
@@ -27,14 +30,10 @@ export interface NotificationPreferences {
   excludeSenders?: string[];
 }
 
-// In-memory storage for user notification preferences
-const userPreferences = new Map<string, NotificationPreferences>();
-const userDMChannels = new Map<string, DMChannel>();
-
-/**
- * Notification Manager
- */
+/** DMs are opt-in, account scoped, and read exclusively from the authorized archive. */
 export class NotificationManager {
+  private readonly userPreferences = new Map<string, NotificationPreferences>();
+  private readonly userDMChannels = new Map<string, { key: string; channel: DMChannel }>();
   private client: Client;
 
   constructor(client: Client) {
@@ -48,45 +47,51 @@ export class NotificationManager {
     discordUserId: string,
     preferences: NotificationPreferences = { enabled: true }
   ): Promise<void> {
-    userPreferences.set(discordUserId, preferences);
-
-    try {
+    await withDiscordUser(discordUserId, [], async connector => {
+      const key = requireDiscordNotifications(discordUserId);
       const user = await this.client.users.fetch(discordUserId);
-      const dmChannel = await user.createDM();
-      userDMChannels.set(discordUserId, dmChannel);
-    } catch (error) {
-      console.error(`[Notifications] Failed to create DM channel for ${discordUserId}:`, error);
-    }
+      const dmChannel = await withConnectorAccess(connector, ['read'], () => {
+        requireDiscordNotifications(discordUserId);
+        return user.createDM();
+      });
+      requireDiscordNotifications(discordUserId);
+      this.userPreferences.set(discordUserId, structuredClone(preferences));
+      this.userDMChannels.set(discordUserId, { key, channel: dmChannel });
+    });
   }
 
   /**
    * Unregister a user from notifications
    */
   unregisterUser(discordUserId: string): void {
-    userPreferences.delete(discordUserId);
-    userDMChannels.delete(discordUserId);
+    this.userPreferences.delete(discordUserId);
+    this.userDMChannels.delete(discordUserId);
   }
 
   /**
    * Update user preferences
    */
   updatePreferences(discordUserId: string, preferences: Partial<NotificationPreferences>): void {
-    const current = userPreferences.get(discordUserId) ?? { enabled: true };
-    userPreferences.set(discordUserId, { ...current, ...preferences });
+    requireDiscordAccess(discordUserId);
+    const current = this.userPreferences.get(discordUserId) ?? { enabled: true };
+    this.userPreferences.set(discordUserId, { ...current, ...structuredClone(preferences) });
   }
 
   /**
    * Get user preferences
    */
   getPreferences(discordUserId: string): NotificationPreferences | undefined {
-    return userPreferences.get(discordUserId);
+    requireDiscordAccess(discordUserId);
+    const prefs = this.userPreferences.get(discordUserId);
+    return prefs ? structuredClone(prefs) : undefined;
   }
 
   /**
    * Check if notification should be sent based on preferences
    */
   shouldNotify(discordUserId: string, notification: EmailNotification): boolean {
-    const prefs = userPreferences.get(discordUserId);
+    requireDiscordNotifications(discordUserId);
+    const prefs = this.userPreferences.get(discordUserId);
 
     if (!prefs || !prefs.enabled) {
       return false;
@@ -133,22 +138,28 @@ export class NotificationManager {
    * Send a notification to a user
    */
   async notify(discordUserId: string, notification: EmailNotification): Promise<boolean> {
-    if (!this.shouldNotify(discordUserId, notification)) {
-      return false;
-    }
-
-    const dmChannel = userDMChannels.get(discordUserId);
-    if (!dmChannel) {
-      console.warn(`[Notifications] No DM channel for user ${discordUserId}`);
-      return false;
-    }
-
     try {
-      const embed = this.createNotificationEmbed(notification);
-      await dmChannel.send({ embeds: [embed] });
-      return true;
-    } catch (error) {
-      console.error(`[Notifications] Failed to send notification to ${discordUserId}:`, error);
+      return await withDiscordUser(discordUserId, [], async (connector, binding) => {
+        const key = requireDiscordNotifications(discordUserId);
+        const registered = this.userDMChannels.get(discordUserId);
+        if (!registered || registered.key !== key) return false;
+        // The event supplies only an ID. Caller-provided content and account identity are untrusted.
+        const email = await connector.getEmail(notification.id);
+        if (!email) return false;
+        const authoritative: EmailNotification = {
+          id: email.id, from: email.from, subject: email.subject, snippet: email.snippet,
+          date: email.date, accountEmail: getAccountById(binding.accountId)!.email,
+          priority: email.isStarred ? 'high' : 'normal',
+        };
+        if (!this.shouldNotify(discordUserId, authoritative)) return false;
+        await withConnectorAccess(connector, ['read'], () => {
+          requireDiscordNotifications(discordUserId);
+          return registered.channel.send({ embeds: [this.createNotificationEmbed(authoritative)], allowedMentions: { parse: [] } });
+        });
+        return true;
+      });
+    } catch {
+      // No mail content, user identities, tokens or provider diagnostics in logs.
       return false;
     }
   }
@@ -165,12 +176,12 @@ export class NotificationManager {
       .addFields(
         {
           name: 'From',
-          value: notification.from.name || notification.from.email,
+          value: (notification.from.name || notification.from.email).slice(0, 1024),
           inline: true,
         },
         {
           name: 'Subject',
-          value: notification.subject || '(no subject)',
+          value: notification.subject.slice(0, 1024) || '(no subject)',
           inline: false,
         },
         {

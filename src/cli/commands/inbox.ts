@@ -1,34 +1,18 @@
-/**
- * Inbox Command
- *
- * Launches the IntentMail TUI using the appropriate platform adapter.
- * Supports terminal (default), with Discord and Web adapters coming soon.
- */
-
 import { initEmailConnector } from '../../agents/email-connector.js';
-import {
-  initializeAdapters,
-  detectBestTarget,
-} from '../../adapters/index.js';
+import { withConnectorAccess } from '../../security/connector-session.js';
+import type { ArchiveConnectorOptions } from '../../agents/archive-connector.js';
 
-export async function runInboxCommand(): Promise<void> {
-  // Initialize email connector
-  const connector = await initEmailConnector();
-
-  // Initialize adapters and detect best platform
-  const registry = await initializeAdapters();
-  const target = detectBestTarget();
-
-  // Set active adapter
-  registry.setActive(target);
-  const adapter = registry.active();
-
-  if (!adapter) {
-    console.error('No suitable platform adapter found');
-    process.exit(1);
+export async function runInboxCommand(options: ArchiveConnectorOptions & { json?: boolean } = {}): Promise<void> {
+  const connector = await initEmailConnector(options);
+  if (options.json) {
+    const emails = await connector.getEmails('INBOX', 50);
+    await withConnectorAccess(connector, ['read'], () => console.log(JSON.stringify({ emails })));
+    return;
   }
-
-  // Initialize and render
-  await adapter.initialize();
-  adapter.render(connector);
+  const { initializeAdapters, detectBestTarget } = await import('../../adapters/index.js');
+  const registry = await initializeAdapters();
+  registry.setActive(detectBestTarget());
+  const adapter = registry.active();
+  if (!adapter) throw new Error('No suitable platform adapter found');
+  await withConnectorAccess(connector, ['read'], async () => { await adapter.initialize(); await adapter.render(connector); });
 }

@@ -1,5 +1,5 @@
 import { Box, Text, useInput } from 'ink';
-import { useState, useEffect, type ReactElement } from 'react';
+import { useEffect, useState, type ReactElement } from 'react';
 import Spinner from 'ink-spinner';
 import type { Email, EmailConnector } from '../../agents/email-connector.js';
 
@@ -56,16 +56,25 @@ function wrapText(text: string, width: number): string[] {
   return lines;
 }
 
-export function EmailDetailView({ email, connector, onBack, onReply }: EmailDetailViewProps): ReactElement {
+export function EmailDetailView({ email: initialEmail, connector, onBack, onReply }: EmailDetailViewProps): ReactElement {
+  const [email, setEmail] = useState(initialEmail);
+  useEffect(() => { setEmail(initialEmail); }, [initialEmail]);
   const [scrollOffset, setScrollOffset] = useState(0);
   const [marking, setMarking] = useState(false);
 
-  // Mark as read when opened
-  useEffect(() => {
-    if (!email.isRead) {
-      connector.markAsRead([email.id]).catch(() => {});
-    }
-  }, [email.id, email.isRead, connector]);
+  const [error, setError] = useState<string | null>(null);
+  async function applyAction(operation: () => Promise<void>, leave = false): Promise<void> {
+    setMarking(true); setError(null);
+    try {
+      await operation();
+      if (leave) onBack();
+      else {
+        const updated = await connector.getEmail(email.id);
+        if (updated) setEmail(updated);
+      }
+    } catch (err) { setError(err instanceof Error ? err.message : 'Action failed'); }
+    finally { setMarking(false); }
+  }
 
   // Keyboard shortcuts
   useInput((input, key) => {
@@ -93,27 +102,11 @@ export function EmailDetailView({ email, connector, onBack, onReply }: EmailDeta
       onReply();
     }
 
-    // Star/unstar
-    if (input === 's') {
-      setMarking(true);
-      const action = email.isStarred ? connector.unstar([email.id]) : connector.star([email.id]);
-      action.then(() => {
-        email.isStarred = !email.isStarred;
-        setMarking(false);
-      }).catch(() => setMarking(false));
-    }
-
-    // Archive
-    if (input === 'e') {
-      connector.archive([email.id]).catch(() => {});
-      onBack();
-    }
-
-    // Delete
-    if (input === 'd' || input === '#') {
-      connector.trash([email.id]).catch(() => {});
-      onBack();
-    }
+    if (marking) return;
+    if (input === 's') void applyAction(() => email.isStarred ? connector.unstar([email.id]) : connector.star([email.id]));
+    if (input === 'u') void applyAction(() => email.isRead ? connector.markAsUnread([email.id]) : connector.markAsRead([email.id]));
+    if (input === 'e') void applyAction(() => connector.archive([email.id]), true);
+    if (input === 'd' || input === '#') void applyAction(() => connector.trash([email.id]), true);
   });
 
   const bodyLines = wrapText(email.body || email.snippet || '(No content)', 76);
@@ -134,6 +127,7 @@ export function EmailDetailView({ email, connector, onBack, onReply }: EmailDeta
         </Box>
       </Box>
 
+      {error && <Text color="red">{error}</Text>}
       {/* Email metadata */}
       <Box flexDirection="column" marginBottom={1}>
         <Box>

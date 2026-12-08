@@ -7,6 +7,7 @@
  * E2: Discord Integration (DUI)
  */
 
+import { readDiscordBindings } from './access.js';
 import { Events, type ChatInputCommandInteraction } from 'discord.js';
 import {
   initializeBot,
@@ -40,6 +41,7 @@ export async function initializeDiscord(
     );
   }
 
+  if (!Object.keys(readDiscordBindings()).length) throw new Error('Discord requires explicit private user bindings');
   console.log('[Discord] Initializing bot...');
 
   // Initialize bot
@@ -72,10 +74,10 @@ export async function initializeDiscord(
         interaction as ChatInputCommandInteraction,
         emailConnector
       );
-    } catch (error) {
-      console.error(`[Discord] Error handling command ${commandName}:`, error);
+    } catch {
+      console.error('[Discord] Command denied or failed');
 
-      const errorMessage = error instanceof Error ? error.message : 'An unexpected error occurred';
+      const errorMessage = 'Request denied or failed. Check your account binding and credential.';
 
       if (interaction.deferred || interaction.replied) {
         await interaction.followUp({
@@ -106,7 +108,8 @@ export async function initializeDiscord(
  * Check if Discord integration is available
  */
 export function isDiscordConfigured(): boolean {
-  return getBotConfigFromEnv() !== null;
+  try { return getBotConfigFromEnv() !== null && Object.keys(readDiscordBindings()).length > 0; }
+  catch { return false; }
 }
 
 // Re-export types and utilities

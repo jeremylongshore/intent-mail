@@ -10,7 +10,7 @@ process.env.INTENTMAIL_DB_PATH = join(directory, 'state', 'mail.db');
 process.env.TEST_SYNC_PASSWORD = 'synthetic-password';
 const { initDatabase, closeDatabase, getDatabase } = await import('../storage/database.js');
 const { registerImapAccount, runImapSync } = await import('../cli/commands/imap.js');
-const { issueAccessGrant, withAccessToken } = await import('../security/access.js');
+const { issueAccessGrant, revokeAccessGrant, withAccessToken } = await import('../security/access.js');
 const { mailSyncTool } = await import('../mcp/tools/mail-sync.js');
 const { getFolderCursor } = await import('../storage/services/folder-state.js');
 let cert: ReturnType<typeof testTls>;
@@ -24,6 +24,10 @@ beforeAll(async () => {
   id = await registerImapAccount(path);
   expect(await registerImapAccount(path)).toBe(id);
   await initDatabase();
+  const { writeAccessTokenFile } = await import('../security/credential-file.js');
+  const credential = issueAccessGrant({ label: 'CLI collector fixture', accountIds: [id], capabilities: ['read', 'sync'] });
+  process.env.INTENTMAIL_ACCESS_TOKEN_FILE = join(directory, 'collector.token');
+  writeAccessTokenFile(process.env.INTENTMAIL_ACCESS_TOKEN_FILE, credential.token);
 });
 afterAll(async () => { closeDatabase(); await server.close(); cert.cleanup(); process.umask(oldMask); rmSync(directory, { recursive: true, force: true }); });
 
@@ -68,6 +72,25 @@ describe('IMAP CLI and MCP', () => {
       await vi.waitFor(() => expect(output).toHaveBeenCalled(), { timeout: 2000, interval: 10 });
     } finally {
       process.emit('SIGTERM'); await watching; output.mockRestore(); await initDatabase();
+    }
+    expect(process.listenerCount('SIGTERM')).toBe(initialTermListeners);
+    await vi.waitFor(() => expect(server.connections()).toBe(0), { timeout: 500, interval: 10 });
+  });
+  it('terminates watch on revocation before opening another IMAP connection', async () => {
+    const { writeAccessTokenFile } = await import('../security/credential-file.js');
+    const credential = issueAccessGrant({ label: 'revoked watch fixture', accountIds: [id], capabilities: ['read', 'sync'] });
+    const file = join(directory, 'revoking-watch.token'); writeAccessTokenFile(file, credential.token);
+    const previous = process.env.INTENTMAIL_ACCESS_TOKEN_FILE; process.env.INTENTMAIL_ACCESS_TOKEN_FILE = file;
+    const output = vi.spyOn(console, 'log').mockImplementation(() => { revokeAccessGrant(credential.grant.id); });
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const initialTermListeners = process.listenerCount('SIGTERM');
+    try {
+      await expect(runImapSync(id, true)).rejects.toThrow('Access denied');
+      expect(output).toHaveBeenCalledTimes(1);
+      expect(errors).toHaveBeenCalledWith('IMAP_COLLECTOR_ACCESS_DENIED');
+      expect(errors.mock.calls.flat()).not.toContain('IMAP_COLLECTOR_RETRY');
+    } finally {
+      process.env.INTENTMAIL_ACCESS_TOKEN_FILE = previous; output.mockRestore(); errors.mockRestore(); await initDatabase();
     }
     expect(process.listenerCount('SIGTERM')).toBe(initialTermListeners);
     await vi.waitFor(() => expect(server.connections()).toBe(0), { timeout: 500, interval: 10 });

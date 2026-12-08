@@ -38,5 +38,5 @@ export type CommandName = keyof typeof commandHandlers;
  * Check if a command name is valid
  */
 export function isValidCommand(name: string): name is CommandName {
-  return name in commandHandlers;
+  return Object.hasOwn(commandHandlers, name);
 }

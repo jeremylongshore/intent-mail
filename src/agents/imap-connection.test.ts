@@ -128,14 +128,15 @@ describe('generic IMAP connection', () => {
       expect(await connector.isConnected()).toBe(false);
     } finally { await connector.disconnect(); await server.close(); }
   });
-  it('configured IMAP failure does not switch to Gmail or mock data', async () => {
+  it('normal initialization requires archive credentials and never falls back to Gmail or mock data', async () => {
     // Configuration validation fails before any network attempt.
     for (const name of Object.keys(process.env)) if (name.startsWith('IMAP_')) vi.stubEnv(name, undefined);
     vi.stubEnv('IMAP_HOST', 'invalid/host'); vi.stubEnv('IMAP_USER', 'synthetic@example.test');
     vi.stubEnv('GMAIL_APP_PASSWORD', undefined); vi.stubEnv('GMAIL_USER_EMAIL', undefined);
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    await expect(initEmailConnector()).rejects.toThrow('IMAP connection failed');
-    expect(() => getEmailConnector()).toThrow('Configured IMAP connector has not connected');
+    vi.stubEnv('INTENTMAIL_ACCESS_TOKEN_FILE', '');
+    await expect(initEmailConnector()).rejects.toThrow('INTENTMAIL_ACCESS_TOKEN_FILE is required');
+    expect(() => getEmailConnector()).toThrow('Archive connector is not initialized');
     expect(log.mock.calls.flat().join(' ')).not.toMatch(/Gmail|mock/);
   });
   it('environment configuration selects the generic host and rejects missing credentials', async () => {

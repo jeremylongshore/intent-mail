@@ -1,3 +1,4 @@
+import { withDiscordInteraction, requireDiscordAccess, discordConnector } from '../access.js';
 /**
  * /compose Slash Command
  *
@@ -81,7 +82,7 @@ export const composeCommand = new SlashCommandBuilder()
 // In-memory draft storage
 const userDrafts = new Map<string, EmailDraft>();
 
-export async function executeComposeCommand(
+async function executeComposeCommandInternal(
   interaction: ChatInputCommandInteraction,
   emailConnector: EmailConnector
 ): Promise<void> {
@@ -99,8 +100,8 @@ export async function executeComposeCommand(
         await handleAiCompose(interaction, emailConnector);
         break;
     }
-  } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+  } catch {
+    const errorMessage = 'Request failed. Check account access and required permissions.';
     const errorEmbed = new EmbedBuilder()
       .setTitle('❌ Error')
       .setDescription(errorMessage)
@@ -128,7 +129,7 @@ async function handleNewCompose(
     body: '',
   };
 
-  userDrafts.set(userId, draft);
+  userDrafts.set(requireDiscordAccess(userId, 'draft'), structuredClone(draft));
 
   const embed = new EmbedBuilder()
     .setTitle('✏️ Compose Email')
@@ -188,7 +189,7 @@ async function handleReply(
     threadId: email.threadId,
   };
 
-  userDrafts.set(userId, draft);
+  userDrafts.set(requireDiscordAccess(userId, 'draft'), structuredClone(draft));
 
   const embed = new EmbedBuilder()
     .setTitle('↩️ Reply')
@@ -246,7 +247,7 @@ async function handleAiCompose(
     body: aiResult.body,
   };
 
-  userDrafts.set(userId, draft);
+  userDrafts.set(requireDiscordAccess(userId, 'draft'), structuredClone(draft));
 
   const truncatedBody = draft.body.length > 500 ? draft.body.slice(0, 500) + '...' : draft.body;
 
@@ -289,16 +290,17 @@ async function handleAiCompose(
  * Get a user's current draft
  */
 export function getUserDraft(userId: string): EmailDraft | undefined {
-  return userDrafts.get(userId);
+  const draft = userDrafts.get(requireDiscordAccess(userId, 'draft'));
+  return draft ? structuredClone(draft) : undefined;
 }
 
 /**
  * Update a user's draft
  */
 export function updateUserDraft(userId: string, updates: Partial<EmailDraft>): void {
-  const draft = userDrafts.get(userId);
+  const draft = userDrafts.get(requireDiscordAccess(userId, 'draft'));
   if (draft) {
-    Object.assign(draft, updates);
+    Object.assign(draft, structuredClone(updates));
   }
 }
 
@@ -306,7 +308,7 @@ export function updateUserDraft(userId: string, updates: Partial<EmailDraft>): v
  * Clear a user's draft
  */
 export function clearUserDraft(userId: string): void {
-  userDrafts.delete(userId);
+  userDrafts.delete(requireDiscordAccess(userId, 'draft'));
 }
 
 /**
@@ -314,14 +316,20 @@ export function clearUserDraft(userId: string): void {
  */
 export async function sendUserDraft(
   userId: string,
-  emailConnector: EmailConnector
+  _legacyConnector?: EmailConnector
 ): Promise<string> {
-  const draft = userDrafts.get(userId);
+  const draft = userDrafts.get(requireDiscordAccess(userId, 'draft'));
   if (!draft) {
     throw new Error('No draft to send');
   }
 
-  const messageId = await emailConnector.send(draft);
-  userDrafts.delete(userId);
+  requireDiscordAccess(userId, 'draft', 'send');
+  const messageId = await discordConnector(userId, 'draft', 'send').send(structuredClone(draft));
+  userDrafts.delete(requireDiscordAccess(userId, 'draft'));
   return messageId;
+}
+
+/** Account identity comes from the authenticated Discord user, never an injected connector. */
+export async function executeComposeCommand(interaction: ChatInputCommandInteraction, _legacyConnector?: EmailConnector): Promise<void> {
+  await withDiscordInteraction(interaction, ['draft', ...(interaction.options.getSubcommand() === 'ai' ? ['ai' as const] : [])], executeComposeCommandInternal);
 }

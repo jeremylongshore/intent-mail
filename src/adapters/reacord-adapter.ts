@@ -78,7 +78,7 @@ export class ReacordAdapter implements PlatformAdapter {
 
     const userId = (props as { userId?: string }).userId;
     if (!userId) {
-      console.log(`[DiscordAdapter] No user ID for notification: ${props.email.subject}`);
+      console.log('[DiscordAdapter] Notification requires a bound user ID');
       return;
     }
 
