@@ -1,3 +1,4 @@
+import { getProviderClientForAccount } from '../../connectors/provider-client.js';
 import { safeDiagnostic } from '../../security/diagnostics.js';
 import { secureTool } from '../../security/tool-policy.js';
 /**
@@ -8,18 +9,8 @@ import { secureTool } from '../../security/tool-policy.js';
 
 import { z } from 'zod';
 import { EmailProvider } from '../../types/account.js';
-import { getAccountById, updateTokens } from '../../storage/services/account-storage.js';
+import { getAccountById } from '../../storage/services/account-storage.js';
 import { getEmailById } from '../../storage/services/email-storage.js';
-import {
-  createGmailOAuth,
-  getGmailOAuthConfigFromEnv,
-} from '../../connectors/gmail/oauth.js';
-import {
-  createOutlookOAuth,
-  getOutlookOAuthConfigFromEnv,
-} from '../../connectors/outlook/oauth.js';
-import { createGmailClient } from '../../connectors/gmail/client.js';
-import { createOutlookClient } from '../../connectors/outlook/client.js';
 
 /**
  * Input schema for mail_list_attachments
@@ -88,8 +79,8 @@ export const mailListAttachmentsTool = secureTool({
         throw new Error(`Email with ID ${input.emailId} not found`);
       }
 
-      // Get account with tokens
-      const account = await getAccountById(email.accountId, true);
+      // Read metadata; provider credentials are loaded by the shared factory.
+      const account = await getAccountById(email.accountId);
 
       if (!account) {
         throw new Error(`Account with ID ${email.accountId} not found`);
@@ -97,12 +88,6 @@ export const mailListAttachmentsTool = secureTool({
 
       if (!account.isActive) {
         throw new Error(`Account ${account.email} is inactive`);
-      }
-
-      if (!account.tokens) {
-        throw new Error(
-          `Account ${account.email} has no OAuth tokens. Run mail_auth_start first.`
-        );
       }
 
       console.error(`Listing attachments for email from ${account.email}...`);
@@ -118,20 +103,8 @@ export const mailListAttachmentsTool = secureTool({
 
       if (account.provider === EmailProvider.GMAIL) {
         // Gmail flow
-        const config = getGmailOAuthConfigFromEnv();
-        const oauth = createGmailOAuth(config);
-        oauth.setCredentials(account.tokens);
 
-        // Check and refresh tokens if needed
-        if (oauth.isTokenExpired(account.tokens)) {
-          console.error('Tokens expired, refreshing...');
-          const newTokens = await oauth.refreshAccessToken(account.tokens.refreshToken);
-          await updateTokens({ accountId: account.id, tokens: newTokens });
-          oauth.setCredentials(newTokens);
-          console.error('Tokens refreshed successfully');
-        }
-
-        const client = createGmailClient(oauth);
+        const client = (await getProviderClientForAccount(account.id, 'attachments')).gmail!;
 
         // Get message with parts to find attachments
         const message = await client.getMessage(email.providerMessageId);
@@ -162,20 +135,8 @@ export const mailListAttachmentsTool = secureTool({
         attachments = extractAttachments(message.payload?.parts || []);
       } else if (account.provider === EmailProvider.OUTLOOK) {
         // Outlook flow
-        const config = getOutlookOAuthConfigFromEnv();
-        const oauth = createOutlookOAuth(config);
-        oauth.setCredentials(account.tokens);
 
-        // Check and refresh tokens if needed
-        if (oauth.isTokenExpired(account.tokens)) {
-          console.error('Tokens expired, refreshing...');
-          const newTokens = await oauth.refreshAccessToken(account.tokens.refreshToken);
-          await updateTokens({ accountId: account.id, tokens: newTokens });
-          oauth.setCredentials(newTokens);
-          console.error('Tokens refreshed successfully');
-        }
-
-        const client = createOutlookClient(oauth);
+        const client = (await getProviderClientForAccount(account.id, 'attachments')).outlook!;
         const outlookAttachments = await client.listAttachments(email.providerMessageId);
 
         attachments = outlookAttachments.map((att) => ({
@@ -224,12 +185,15 @@ export const mailListAttachmentsTool = secureTool({
       console.error(`List attachments failed: ${errorMessage}`);
 
       // Return error response
+      const failedEmail = getEmailById(input.emailId);
+      const failedAccount = failedEmail ? getAccountById(failedEmail.accountId) : null;
+      if (!failedAccount) throw error;
       const output = {
         success: false,
         emailId: input.emailId,
-        accountId: 0,
-        email: 'unknown',
-        provider: EmailProvider.GMAIL,
+        accountId: failedAccount.id,
+        email: failedAccount.email,
+        provider: failedAccount.provider,
         attachments: [],
         totalAttachments: 0,
         totalSizeBytes: 0,

@@ -5,33 +5,23 @@ import { accessFixture } from '../../../tests/helpers/access.js';
 import { issueAccessGrant, withAccessToken } from '../../security/access.js';
 import { mailSendTool } from './mail-send.js';
 const fake = vi.hoisted(() => ({
-  provider: 'gmail', expired: false,
-  sendGmail: vi.fn(), sendOutlook: vi.fn(), refresh: vi.fn(), update: vi.fn(), credentials: vi.fn(),
+  provider: 'gmail',
+  sendGmail: vi.fn(), sendOutlook: vi.fn(), factory: vi.fn(),
 }));
 let db: ReturnType<typeof accessFixture>;
 vi.mock('../../storage/database.js', () => ({ getDatabase: () => db }));
 vi.mock('../../storage/services/account-storage.js', () => ({
   getAccountById: async (id: number) => ({ id, isActive: true, provider: fake.provider, email: 'sender@example.invalid', tokens: { accessToken: 'synthetic', refreshToken: 'synthetic-refresh', expiresAt: '2099-01-01T00:00:00Z' } }),
-  updateTokens: fake.update,
 }));
-vi.mock('../../connectors/gmail/oauth.js', () => ({
-  getGmailOAuthConfigFromEnv: () => ({}),
-  createGmailOAuth: () => ({ setCredentials: fake.credentials, isTokenExpired: () => fake.expired, refreshAccessToken: fake.refresh }),
-}));
-vi.mock('../../connectors/outlook/oauth.js', () => ({
-  getOutlookOAuthConfigFromEnv: () => ({}),
-  createOutlookOAuth: () => ({ setCredentials: fake.credentials, isTokenExpired: () => fake.expired, refreshAccessToken: fake.refresh }),
-}));
-vi.mock('../../connectors/gmail/client.js', () => ({ createGmailClient: () => ({ sendMessage: fake.sendGmail }) }));
-vi.mock('../../connectors/outlook/client.js', () => ({ createOutlookClient: () => ({ sendMessage: fake.sendOutlook }) }));
+vi.mock('../../connectors/provider-client.js', () => ({ getProviderClientForAccount: fake.factory }));
 let token: string;
 beforeAll(() => { db = accessFixture(); token = issueAccessGrant({ label: 'send fixture', accountIds: [1], capabilities: ['read', 'send'] }).token; });
 afterAll(() => db.close());
 beforeEach(() => {
-  vi.clearAllMocks(); fake.provider = 'gmail'; fake.expired = false;
+  vi.clearAllMocks(); fake.provider = 'gmail';
+  fake.factory.mockImplementation(async () => ({ gmail: { sendMessage: fake.sendGmail }, outlook: { sendMessage: fake.sendOutlook } }));
   fake.sendGmail.mockResolvedValue({ id: 'synthetic-sent-id', threadId: 'synthetic-thread' });
   fake.sendOutlook.mockResolvedValue(undefined);
-  fake.refresh.mockResolvedValue({ accessToken: 'synthetic-refreshed', refreshToken: 'synthetic-refresh', expiresAt: '2099-01-01T00:00:00Z' });
 });
 const base = { to: [{ address: 'recipient@example.invalid', name: 'Fixture' }], subject: 'Synthetic subject' };
 async function send(input: Record<string, unknown>) {
@@ -59,21 +49,21 @@ describe('authorized send contract', () => {
     });
   }
   it('routes Outlook recipients, body and attachments through the selected account', async () => {
-    fake.provider = 'outlook'; fake.expired = true;
+    fake.provider = 'outlook';
     const result = await send({ bodyHtml: '<p>Synthetic</p>', cc: [{ address: 'copy@example.invalid' }], bcc: [{ address: 'blind@example.invalid' }], attachments: [{ filename: 'fixture.txt', mimeType: 'text/plain', content: 'Zml4dHVyZQ==' }] });
     expect(result.success).toBe(true); expect(fake.sendGmail).not.toHaveBeenCalled();
     expect(fake.sendOutlook).toHaveBeenCalledWith(expect.objectContaining({ subject: 'Synthetic subject', body: { contentType: 'HTML', content: '<p>Synthetic</p>' }, attachments: [expect.objectContaining({ contentBytes: 'Zml4dHVyZQ==' })] }));
-    expect(fake.update).toHaveBeenCalledWith(expect.objectContaining({ accountId: 1 }));
+    expect(fake.factory).toHaveBeenCalledExactlyOnceWith(1, 'send');
   });
-  it('refreshes Gmail and reports a provider failure without retrying submission', async () => {
-    fake.expired = true; fake.sendGmail.mockRejectedValueOnce(new Error('synthetic submission failure'));
+  it('uses the authorized provider factory and reports failure without retrying submission', async () => {
+    fake.sendGmail.mockRejectedValueOnce(new Error('synthetic submission failure'));
     const result = await send({ bodyText: 'Synthetic' });
-    expect(result.success).toBe(false); expect(fake.refresh).toHaveBeenCalledOnce(); expect(fake.sendGmail).toHaveBeenCalledOnce();
+    expect(result.success).toBe(false); expect(fake.factory).toHaveBeenCalledExactlyOnceWith(1, 'send'); expect(fake.sendGmail).toHaveBeenCalledOnce();
   });
   it('denies read-only and foreign-account sends before touching OAuth or transports', async () => {
     const read = issueAccessGrant({ label: 'read fixture', accountIds: [1] });
     await expect(withAccessToken(read.token, () => mailSendTool.handler({ ...base, bodyText: 'Synthetic' }))).rejects.toThrow('Access denied');
     await expect(send({ accountId: 2, bodyText: 'Synthetic' })).rejects.toThrow('Access denied');
-    expect(fake.credentials).not.toHaveBeenCalled(); expect(fake.sendGmail).not.toHaveBeenCalled(); expect(fake.sendOutlook).not.toHaveBeenCalled();
+    expect(fake.factory).not.toHaveBeenCalled(); expect(fake.sendGmail).not.toHaveBeenCalled(); expect(fake.sendOutlook).not.toHaveBeenCalled();
   });
 });

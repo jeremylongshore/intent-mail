@@ -1,3 +1,4 @@
+import { getProviderClientForAccount } from '../../connectors/provider-client.js';
 import { safeDiagnostic } from '../../security/diagnostics.js';
 import { secureTool } from '../../security/tool-policy.js';
 /**
@@ -8,17 +9,7 @@ import { secureTool } from '../../security/tool-policy.js';
 
 import { z } from 'zod';
 import { EmailProvider } from '../../types/account.js';
-import { getAccountById, updateTokens } from '../../storage/services/account-storage.js';
-import {
-  createGmailOAuth,
-  getGmailOAuthConfigFromEnv,
-} from '../../connectors/gmail/oauth.js';
-import {
-  createOutlookOAuth,
-  getOutlookOAuthConfigFromEnv,
-} from '../../connectors/outlook/oauth.js';
-import { createGmailClient } from '../../connectors/gmail/client.js';
-import { createOutlookClient } from '../../connectors/outlook/client.js';
+import { getAccountById } from '../../storage/services/account-storage.js';
 import { AttachmentInputSchema } from '../../types/email.js';
 
 /**
@@ -327,9 +318,9 @@ export const mailSendTool = secureTool({
     const input = MailSendInputSchema.parse(args);
 
     try {
-      // Get account with tokens
+      // Read metadata; provider credentials are loaded by the shared factory.
       console.error(`Fetching account ${input.accountId}...`);
-      const account = await getAccountById(input.accountId, true); // includeTokens=true
+      const account = await getAccountById(input.accountId);
 
       if (!account) {
         throw new Error(`Account with ID ${input.accountId} not found`);
@@ -339,12 +330,6 @@ export const mailSendTool = secureTool({
         throw new Error(`Account ${account.email} is inactive`);
       }
 
-      if (!account.tokens) {
-        throw new Error(
-          `Account ${account.email} has no OAuth tokens. Run mail_auth_start first.`
-        );
-      }
-
       console.error(`Sending from: ${account.email} (${account.provider})`);
 
       let messageId: string;
@@ -352,18 +337,6 @@ export const mailSendTool = secureTool({
 
       if (account.provider === EmailProvider.GMAIL) {
         // Gmail sending flow
-        const config = getGmailOAuthConfigFromEnv();
-        const oauth = createGmailOAuth(config);
-        oauth.setCredentials(account.tokens);
-
-        // Check and refresh tokens if needed
-        if (oauth.isTokenExpired(account.tokens)) {
-          console.error('Tokens expired, refreshing...');
-          const newTokens = await oauth.refreshAccessToken(account.tokens.refreshToken);
-          await updateTokens({ accountId: account.id, tokens: newTokens });
-          oauth.setCredentials(newTokens);
-          console.error('Tokens refreshed successfully');
-        }
 
         // Compose RFC 2822 message
         const rawMessage = composeMessage(account.email, input);
@@ -376,7 +349,7 @@ export const mailSendTool = secureTool({
           .replace(/=+$/, '');
 
         // Create Gmail client and send
-        const client = createGmailClient(oauth);
+        const client = (await getProviderClientForAccount(account.id, 'send')).gmail!;
         console.error('Sending email via Gmail...');
         const sentMessage = await client.sendMessage(encodedMessage);
 
@@ -385,18 +358,6 @@ export const mailSendTool = secureTool({
         console.error(`Email sent successfully. Message ID: ${messageId}`);
       } else if (account.provider === EmailProvider.OUTLOOK) {
         // Outlook sending flow
-        const config = getOutlookOAuthConfigFromEnv();
-        const oauth = createOutlookOAuth(config);
-        oauth.setCredentials(account.tokens);
-
-        // Check and refresh tokens if needed
-        if (oauth.isTokenExpired(account.tokens)) {
-          console.error('Tokens expired, refreshing...');
-          const newTokens = await oauth.refreshAccessToken(account.tokens.refreshToken);
-          await updateTokens({ accountId: account.id, tokens: newTokens });
-          oauth.setCredentials(newTokens);
-          console.error('Tokens refreshed successfully');
-        }
 
         // Build Graph API message
         const message: any = {
@@ -438,7 +399,7 @@ export const mailSendTool = secureTool({
         }
 
         // Create Outlook client and send
-        const client = createOutlookClient(oauth);
+        const client = (await getProviderClientForAccount(account.id, 'send')).outlook!;
         console.error('Sending email via Outlook...');
         await client.sendMessage(message);
 

@@ -403,17 +403,17 @@ npm run typecheck        # TypeScript strict mode check
 ```bash
 sqlite3 "${INTENTMAIL_DB_PATH:-${XDG_DATA_HOME:-$HOME/.local/share}/intentmail/intentmail.db}"
 > .tables
-> SELECT * FROM accounts;
+> SELECT id, provider, email, is_active FROM accounts;
 > SELECT COUNT(*) FROM emails;
 ```
 
 ### OAuth Testing
 ```bash
-# Automatic mode (opens browser)
-node test-oauth-auto.js
+# Synthetic consent, callback, refresh-race and public-entrypoint checks
+npx vitest run src/security/oauth-consent.test.ts src/security/oauth-entrypoints.test.ts
 
-# Manual mode (paste code)
-node test-oauth.js
+# Real onboarding uses the documented loopback/SSH browser flow
+intentmail auth connect gmail --profile archive
 ```
 
 ### Task Tracking
@@ -534,7 +534,7 @@ intent-mail/
 │   ├── storage/              # SQLite + migrations
 │   └── types/                # TypeScript interfaces
 ├── .github/workflows/        # CI (lint/test/build), security, release
-├── test-oauth-auto.js        # OAuth testing scripts
+├── tests/                   # Synthetic provider and process fixtures
 └── data/                     # SQLite database (gitignored)
 ```
 

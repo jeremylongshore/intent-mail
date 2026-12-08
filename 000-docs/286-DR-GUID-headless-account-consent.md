@@ -163,3 +163,11 @@ revision reads), SDK refresh/401 retries, stale token writes, and
 managed-account ingestion/export denial. IMAP tests check stopping before IDLE
 when ingestion approval is revoked. Provider-wide sync conformance, live account
 qualification, and continuous operation remain their own release gates.
+
+Public sync, send, attachment listing/download, and watch start/stop all use the
+same provider-client factory. They never construct a separate OAuth client or
+persist refreshes directly. `src/security/oauth-entrypoints.test.ts` exercises
+these real handlers concurrently against synthetic provider transports, checks
+one shared refresh per account, denies archive-profile sends before refresh,
+and tests unverified consent and grant revocation. Cached attachment reads remain
+local archive reads and do not require a provider token refresh.

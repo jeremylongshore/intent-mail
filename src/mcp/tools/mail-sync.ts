@@ -1,3 +1,4 @@
+import { getProviderClientForAccount } from '../../connectors/provider-client.js';
 import { safeDiagnostic } from '../../security/diagnostics.js';
 import { secureTool } from '../../security/tool-policy.js';
 /**
@@ -12,18 +13,7 @@ import { syncImapAccount } from '../../connectors/imap-sync.js';
 import {
   getAccountById,
   updateSyncState,
-  updateTokens,
 } from '../../storage/services/account-storage.js';
-import {
-  createGmailOAuth,
-  getGmailOAuthConfigFromEnv,
-} from '../../connectors/gmail/oauth.js';
-import {
-  createOutlookOAuth,
-  getOutlookOAuthConfigFromEnv,
-} from '../../connectors/outlook/oauth.js';
-import { createGmailClient } from '../../connectors/gmail/client.js';
-import { createOutlookClient } from '../../connectors/outlook/client.js';
 import { createGmailSync } from '../../connectors/gmail/sync.js';
 import { createOutlookSync } from '../../connectors/outlook/sync.js';
 import { recordSyncMetrics } from '../../storage/services/sync-metrics.js';
@@ -100,9 +90,9 @@ export const mailSyncTool = secureTool({
     let syncStartTime = Date.now();
 
     try {
-      // Get account with tokens
+      // Read metadata; provider credentials are loaded by the shared factory.
       console.error(`Fetching account ${input.accountId}...`);
-      let account = getAccountById(input.accountId);
+      const account = getAccountById(input.accountId);
 
       if (!account) {
         throw new Error(`Account with ID ${input.accountId} not found`);
@@ -123,13 +113,6 @@ export const mailSyncTool = secureTool({
           message: result.caughtUp ? 'IMAP INBOX/Sent scan caught up to observed UIDs' : 'IMAP backfill made bounded progress; more runs required',
         }), null, 2) }] };
       }
-      account = getAccountById(input.accountId, true)!;
-
-      if (!account.tokens) {
-        throw new Error(
-          `Account ${account.email} has no OAuth tokens. Run mail_auth_start first.`
-        );
-      }
 
       console.error(`Account: ${account.email} (${account.provider})`);
 
@@ -139,20 +122,8 @@ export const mailSyncTool = secureTool({
 
       if (account.provider === EmailProvider.GMAIL) {
         // Gmail sync flow
-        const config = getGmailOAuthConfigFromEnv();
-        const oauth = createGmailOAuth(config);
-        oauth.setCredentials(account.tokens);
 
-        // Check and refresh tokens if needed
-        if (oauth.isTokenExpired(account.tokens)) {
-          console.error('Tokens expired, refreshing...');
-          const newTokens = await oauth.refreshAccessToken(account.tokens.refreshToken);
-          await updateTokens({ accountId: account.id, tokens: newTokens });
-          oauth.setCredentials(newTokens);
-          console.error('Tokens refreshed successfully');
-        }
-
-        const client = createGmailClient(oauth);
+        const client = (await getProviderClientForAccount(account.id, 'read')).gmail!;
         const sync = createGmailSync(client, account.id);
 
         const hasHistory = account.syncState?.lastHistoryId && !input.forceInitial;
@@ -174,26 +145,8 @@ export const mailSyncTool = secureTool({
         });
       } else if (account.provider === EmailProvider.OUTLOOK) {
         // Outlook sync flow
-        const config = getOutlookOAuthConfigFromEnv();
-        const oauth = createOutlookOAuth(config);
-        oauth.setCredentials(account.tokens);
 
-        // Check and refresh tokens if needed
-        if (oauth.isTokenExpired(account.tokens)) {
-          console.error('Tokens expired, refreshing...');
-          const newTokens = await oauth.refreshAccessToken(account.tokens.refreshToken);
-          await updateTokens({ accountId: account.id, tokens: newTokens });
-          oauth.setCredentials(newTokens);
-          console.error('Tokens refreshed successfully');
-        }
-
-        const client = createOutlookClient(oauth, {
-          // Persist tokens if the client transparently refreshes on a 401
-          // mid-sync (the bulk path issues many requests).
-          onTokensRefreshed: async (tokens) => {
-            await updateTokens({ accountId: account.id, tokens });
-          },
-        });
+        const client = (await getProviderClientForAccount(account.id)).outlook!;
         const sync = createOutlookSync(client, account.id);
 
         const hasDeltaLink = account.syncState?.deltaToken && !input.forceInitial;

@@ -10,9 +10,8 @@ import { secureTool } from '../../security/tool-policy.js';
 import { z } from 'zod';
 import { getDatabase } from '../../storage/database.js';
 import { AccountRow, EmailProvider } from '../../types/account.js';
-import { createGmailOAuth, createGmailClient } from '../../connectors/gmail/index.js';
+import { getProviderClientForAccount } from '../../connectors/provider-client.js';
 import { startWatch } from '../../sync/watch-manager.js';
-import { decryptToken } from '../../storage/token-crypto.js';
 
 /**
  * Input schema for mail_watch_start
@@ -164,21 +163,7 @@ Use mail_watch_status to check expiration and mail_watch_stop to disable.`,
     }
 
     try {
-      // Create Gmail client
-      const oauth = createGmailOAuth({
-        clientId: process.env.GMAIL_CLIENT_ID || '',
-        clientSecret: process.env.GMAIL_CLIENT_SECRET || '',
-        redirectUri: process.env.GMAIL_REDIRECT_URI || 'http://localhost:3000/oauth/callback',
-        scopes: [], // Scopes not needed for API calls with existing tokens
-      });
-
-      oauth.setCredentials({
-        accessToken: decryptToken(account.access_token),
-        refreshToken: decryptToken(account.refresh_token),
-        expiresAt: account.token_expires_at || '',
-      });
-
-      const gmailClient = createGmailClient(oauth);
+      const gmailClient = (await getProviderClientForAccount(account.id, 'watch')).gmail!;
 
       // Start watch
       const result = await startWatch(
