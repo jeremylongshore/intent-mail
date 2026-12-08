@@ -69,7 +69,7 @@
   },
   "homepage": "https://github.com/jeremylongshore/intent-mail#readme",
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.127.0",
+    "@anthropic-ai/sdk": "^1.17.0",
     "@duckdb/node-api": "1.4.4-r.4",
     "@google-cloud/vertexai": "^1.9.0",
     "@inquirer/prompts": "^8.7.2",
