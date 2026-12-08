@@ -1,3 +1,4 @@
+import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail Daily Digest Tool
  *
@@ -19,7 +20,7 @@ const MailDailyDigestInputSchema = z.object({
   useCache: z.boolean().default(true).describe('Reuse cached AI results for unchanged emails (fast re-open)'),
 });
 
-export const mailDailyDigestTool = {
+export const mailDailyDigestTool = secureTool({
   definition: {
     name: 'mail_daily_digest',
     description:
@@ -61,6 +62,6 @@ export const mailDailyDigestTool = {
       ],
     };
   },
-};
+});
 
 export type MailDailyDigestInput = z.infer<typeof MailDailyDigestInputSchema>;

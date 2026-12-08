@@ -6,6 +6,7 @@
 
 import { google, gmail_v1 } from 'googleapis';
 import { GmailOAuth } from './oauth.js';
+import { guardProviderRequest } from '../../security/provider-policy.js';
 import {
   GmailMessage,
   GmailMessageFormat,
@@ -47,7 +48,21 @@ export class GmailClient {
 
   constructor(oauth: GmailOAuth) {
     ensureGmailRetryConfig();
-    this.gmail = google.gmail({ version: 'v1', auth: oauth.getClient() });
+    const auth = oauth.getClient();
+    const request = auth.transporter.request.bind(auth.transporter);
+    auth.transporter.request = <T>(options: Parameters<typeof auth.transporter.request>[0] = {}) => {
+      const check = () => guardProviderRequest('gmail', String(options.url), options.method ?? 'GET');
+      check();
+      const adapter = options.adapter;
+      // Gaxios retry notifications run before backoff and do not await async
+      // callbacks. The adapter runs after backoff, immediately before dispatch.
+      return request<T>({ ...options, adapter: (attempt, defaultAdapter) => {
+        try { guardProviderRequest('gmail', String(attempt.url), attempt.method ?? 'GET'); }
+        catch (error) { attempt.retry = false; throw error; }
+        return adapter ? adapter(attempt, defaultAdapter) : defaultAdapter(attempt);
+      } });
+    };
+    this.gmail = google.gmail({ version: 'v1', auth });
   }
 
   /**

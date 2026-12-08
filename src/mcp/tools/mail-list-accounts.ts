@@ -1,3 +1,4 @@
+import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail List Accounts Tool
  *
@@ -40,7 +41,7 @@ const MailListAccountsOutputSchema = z.object({
 /**
  * Mail list accounts tool definition and handler
  */
-export const mailListAccountsTool = {
+export const mailListAccountsTool = secureTool({
   definition: {
     name: 'mail_list_accounts',
     description:
@@ -94,7 +95,7 @@ export const mailListAccountsTool = {
       ],
     };
   },
-};
+});
 
 export type MailListAccountsInput = z.infer<typeof MailListAccountsInputSchema>;
 export type MailListAccountsOutput = z.infer<typeof MailListAccountsOutputSchema>;

@@ -1,3 +1,4 @@
+import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail Rollback Tool
  *
@@ -147,7 +148,7 @@ const MailRollbackOutputSchema = z.object({
 /**
  * Mail rollback tool definition and handler
  */
-export const mailRollbackTool = {
+export const mailRollbackTool = secureTool({
   definition: {
     name: 'mail_rollback',
     description:
@@ -333,7 +334,7 @@ export const mailRollbackTool = {
       };
     }
   },
-};
+});
 
 export type MailRollbackInput = z.infer<typeof MailRollbackInputSchema>;
 export type MailRollbackOutput = z.infer<typeof MailRollbackOutputSchema>;

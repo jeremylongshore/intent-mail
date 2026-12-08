@@ -1,3 +1,4 @@
+import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail Find Duplicates Tool
  *
@@ -57,7 +58,7 @@ function formatBytes(bytes: number): string {
 /**
  * Mail find duplicates tool definition and handler
  */
-export const mailFindDuplicatesTool = {
+export const mailFindDuplicatesTool = secureTool({
   definition: {
     name: 'mail_find_duplicates',
     description: `Find duplicate attachments across emails.
@@ -136,7 +137,7 @@ Use this to:
       ],
     };
   },
-};
+});
 
 export type MailFindDuplicatesInput = z.infer<typeof MailFindDuplicatesInputSchema>;
 export type MailFindDuplicatesOutput = z.infer<typeof MailFindDuplicatesOutputSchema>;

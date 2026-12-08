@@ -2,12 +2,12 @@
 
 Status: **In development** under `intent-mail-e9i`.
 
-The credential store, local administration commands, account-scoped storage
-queries and isolated analytics query service are implemented. The
-existing MCP, web, CLI mailbox and chat entry points have **not yet been wired
-to this authorization layer**. Creating a credential does not secure those
-entry points. The Bead remains open until enforcement and its cross-surface
-acceptance tests are complete.
+The credential store, account-scoped storage, isolated analytics, all 45 MCP
+tool handlers, MCP stdio transport and loopback HTTP API enforce authorization.
+The browser accepts a session credential and lists only its authorized accounts.
+**Legacy mailbox CLI and chat integrations still require integration**; they
+remain trusted local-owner surfaces. The Bead remains in progress until those
+surfaces and the complete acceptance matrix are covered.
 
 ## Credential administration
 
@@ -34,11 +34,46 @@ metadata. Existing files are never overwritten. A file-write failure rolls back
 the database grant. If database commit fails after the file was written, the
 file holds an unusable credential; it must be removed or replaced by the owner.
 
-The future transport integrations will read a private file selected by
-`INTENTMAIL_ACCESS_TOKEN_FILE`. The file reader rejects links, multiple hard
+The MCP stdio transport reads a private file selected by
+`INTENTMAIL_ACCESS_TOKEN_FILE` at startup and on every request. The file reader rejects links, multiple hard
 links, group/world permissions, unsafe parent paths, Git repositories,
 malformed tokens and excessive size. It verifies the opened descriptor as well
 as the path. No bearer token should be put in command arguments or committed.
+
+## MCP and browser access
+
+Configure the MCP process environment with the same private archive path used
+when issuing the grant and the path to its credential file:
+
+```sh
+export INTENTMAIL_ACCESS_TOKEN_FILE="$HOME/.intentmail/credentials/laptop.token"
+npm start
+```
+
+Build the server first with `npm run build`. MCP discovery omits tools outside
+the grant's capabilities; invoking an omitted tool directly still fails.
+Account-specific tools select the sole allowed account automatically, infer it
+from authorized message/rule IDs, or require an explicit `accountId` when
+selection is ambiguous. A mixed-account batch is rejected before any mutation.
+
+For the development browser, run `npm run dev:web-api` and `npm run dev:web`.
+Forward the web port over SSH, for example `ssh -L 3000:localhost:3000 dev-server`,
+then open `http://localhost:3000` and enter a separately issued credential.
+The Vite proxy connects to the loopback API on port 4787. Set
+`INTENTMAIL_WEB_ORIGIN` to the exact browser origin if using another port or
+origin. It defaults to `http://localhost:3000`; wildcards are rejected.
+
+Every API data route requires a bearer credential. Cookies are not accepted as
+authentication. Non-loopback API binds are refused. The API checks Host and
+Origin, accepts only JSON POST bodies up to 1 MiB, limits request rates and
+concurrency, and returns `Cache-Control: no-store`. CORS preflight provides only
+protocol metadata and does not expose mailbox data.
+
+The browser keeps the credential in JavaScript memory and clears it on sign-out;
+it does not write it to browser storage. A read-only credential opens archive
+search. AI-enabled credentials can open daily review; mutation controls require
+`write`. AI capabilities currently permit the configured model provider; the
+per-account local-only AI policy is separate work under `intent-mail-2sx`.
 
 ## Authorization contract
 
@@ -94,9 +129,11 @@ it does not silently truncate source data or return partial aggregates. Raw quer
 64-bit integers serialize as decimal strings. Predefined summary DTOs instead
 convert safe integers to JSON numbers and reject integers outside the safe range.
 
-The existing `mail_analytics_query` tool still needs to be switched to this service
-as part of the public-handler integration. It must not be treated as protected by
-the new engine until that wiring and its direct-handler tests are complete.
+`mail_analytics_query` now uses this service, including when its handler is
+imported directly. Query failures return a generic error without SQL or private
+filesystem paths. Gmail's dispatch adapter and Outlook's fetch boundary recheck
+permissions before requests, including retries after backoff or token refresh.
+Already dispatched provider effects cannot be undone by revoking a credential.
 
 ## Evidence
 
@@ -118,3 +155,15 @@ reads, zero outbound HTTP requests, memory/output limits and query interruption,
 followed by a healthy subsequent query.
 
 No live mailbox credentials were issued or mail moved for this implementation.
+
+`src/security/tool-policy.test.ts` checks all 45 direct handlers, discovery,
+authorized reads, mixed batches, rule preview, analytics and scoped exports.
+`src/security/mcp-transport.test.ts` starts a real child MCP process against a
+synthetic archive and checks discovery, credential-file rotation and revocation.
+`src/web/server/api-server.test.ts` exercises real HTTP requests and direct route
+calls, account isolation, read-only denial, origin/host checks, body limits,
+revocation and rate limiting. Provider tests verify revocation during actual
+Gaxios retry backoff and Outlook refresh without sending network requests.
+Authorized AI tests use synthetic model replies to verify that shared thread IDs
+and invented model IDs cannot expose another account's mail. Send routing tests
+use stub transports and parse the generated MIME; they do not deliver mail.

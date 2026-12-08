@@ -1,3 +1,4 @@
+import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail Get Thread Tool
  *
@@ -86,7 +87,7 @@ const MailGetThreadOutputSchema = z.object({
 /**
  * Mail get thread tool definition and handler
  */
-export const mailGetThreadTool = {
+export const mailGetThreadTool = secureTool({
   definition: {
     name: 'mail_get_thread',
     description:
@@ -168,7 +169,7 @@ export const mailGetThreadTool = {
       ],
     };
   },
-};
+});
 
 export type MailGetThreadInput = z.infer<typeof MailGetThreadInputSchema>;
 export type MailGetThreadOutput = z.infer<typeof MailGetThreadOutputSchema>;

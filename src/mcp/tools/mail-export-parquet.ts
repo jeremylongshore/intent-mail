@@ -1,3 +1,4 @@
+import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail Export Parquet Tool
  *
@@ -6,11 +7,11 @@
 
 import { z } from 'zod';
 import * as path from 'path';
+import { statSync } from 'node:fs';
 import {
   initDuckDB,
   exportEmailsToParquet,
   exportAttachmentsToParquet,
-  listExports,
 } from '../../analytics/index.js';
 import { syncAllEmails } from '../../analytics/sync-to-duckdb.js';
 import { EXPORTS_DIR } from '../../config.js';
@@ -95,7 +96,7 @@ function formatBytes(bytes: number): string {
 /**
  * Mail export parquet tool definition and handler
  */
-export const mailExportParquetTool = {
+export const mailExportParquetTool = secureTool({
   definition: {
     name: 'mail_export_parquet',
     description: `Export email data to Parquet format.
@@ -192,12 +193,13 @@ Exports are compressed with zstd for optimal size/speed.`,
       });
     }
 
-    // List existing exports
-    const existingExports = listExports(safeOutputDir).map((e) => ({
-      filename: e.filename,
-      path: e.path,
-      sizeHuman: formatBytes(e.sizeBytes),
-      createdAt: e.createdAt,
+    // Only report files produced by this scoped request. Historical files have
+    // no durable account ownership metadata and may contain other accounts.
+    const existingExports = exports.filter(e => e.success).map((e) => ({
+      filename: path.basename(e.filePath),
+      path: e.filePath,
+      sizeHuman: e.sizeHuman,
+      createdAt: statSync(e.filePath).birthtime.toISOString(),
     }));
 
     // Get file path for usage examples
@@ -224,7 +226,7 @@ Exports are compressed with zstd for optimal size/speed.`,
       ],
     };
   },
-};
+});
 
 export type MailExportParquetInput = z.infer<typeof MailExportParquetInputSchema>;
 export type MailExportParquetOutput = z.infer<typeof MailExportParquetOutputSchema>;

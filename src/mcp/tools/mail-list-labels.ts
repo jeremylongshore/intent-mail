@@ -1,3 +1,4 @@
+import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail List Labels Tool
  *
@@ -31,7 +32,7 @@ const MailListLabelsOutputSchema = z.object({
 /**
  * Mail list labels tool definition and handler
  */
-export const mailListLabelsTool = {
+export const mailListLabelsTool = secureTool({
   definition: {
     name: 'mail_list_labels',
     description:
@@ -106,7 +107,7 @@ export const mailListLabelsTool = {
       ],
     };
   },
-};
+});
 
 export type MailListLabelsInput = z.infer<typeof MailListLabelsInputSchema>;
 export type MailListLabelsOutput = z.infer<typeof MailListLabelsOutputSchema>;

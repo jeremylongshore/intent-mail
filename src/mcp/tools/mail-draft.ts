@@ -1,3 +1,4 @@
+import { secureTool } from '../../security/tool-policy.js';
 /**
  * MCP Tool: mail_draft
  *
@@ -137,7 +138,7 @@ const MailDraftInputSchema = z.discriminatedUnion('mode', [
 // Tool Definition
 // ============================================================
 
-export const mailDraftTool = {
+export const mailDraftTool = secureTool({
   definition: {
     name: 'mail_draft',
     description: `Generate AI-powered email drafts with tone control and context awareness.
@@ -467,4 +468,4 @@ Intents: reply, forward, followup, introduction, request, confirm, decline, info
       };
     }
   },
-};
+});

@@ -1,3 +1,4 @@
+import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail Unstage Tool
  *
@@ -29,7 +30,7 @@ const MailUnstageOutputSchema = z.object({
 /**
  * Mail unstage tool definition and handler
  */
-export const mailUnstageTool = {
+export const mailUnstageTool = secureTool({
   definition: {
     name: 'mail_unstage',
     description: `Restore emails from deletion staging.
@@ -75,7 +76,7 @@ Use this when you've reviewed staged emails and want to keep some.`,
       ],
     };
   },
-};
+});
 
 export type MailUnstageInput = z.infer<typeof MailUnstageInputSchema>;
 export type MailUnstageOutput = z.infer<typeof MailUnstageOutputSchema>;

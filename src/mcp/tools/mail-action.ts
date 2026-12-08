@@ -1,3 +1,4 @@
+import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail Action Tool
  *
@@ -46,7 +47,7 @@ const MailActionOutputSchema = z.object({
   }),
 });
 
-export const mailActionTool = {
+export const mailActionTool = secureTool({
   definition: {
     name: 'mail_action',
     description:
@@ -114,6 +115,6 @@ export const mailActionTool = {
       ],
     };
   },
-};
+});
 
 export type MailActionInput = z.infer<typeof MailActionInputSchema>;

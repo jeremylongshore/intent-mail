@@ -1,3 +1,4 @@
+import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail Apply Label Tool
  *
@@ -35,7 +36,7 @@ const MailApplyLabelOutputSchema = z.object({
 /**
  * Mail apply label tool definition and handler
  */
-export const mailApplyLabelTool = {
+export const mailApplyLabelTool = secureTool({
   definition: {
     name: 'mail_apply_label',
     description:
@@ -129,7 +130,7 @@ export const mailApplyLabelTool = {
       ],
     };
   },
-};
+});
 
 export type MailApplyLabelInput = z.infer<typeof MailApplyLabelInputSchema>;
 export type MailApplyLabelOutput = z.infer<typeof MailApplyLabelOutputSchema>;

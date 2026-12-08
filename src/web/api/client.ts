@@ -12,10 +12,15 @@ const API_BASE =
   (typeof import.meta !== 'undefined' && (import.meta as { env?: Record<string, string> }).env?.VITE_API_BASE) ||
   '';
 
+let accessToken = '';
+export function setAccessToken(token: string): void { accessToken = token; }
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}/api${path}`, {
-    headers: { 'Content-Type': 'application/json' },
     ...init,
+    credentials: 'omit',
+    cache: 'no-store',
+    headers: { ...init?.headers, 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
   });
   if (!res.ok) {
     let message = `API ${res.status}`;
@@ -39,12 +44,16 @@ export interface DigestParams {
 }
 
 export const api = {
-  health(): Promise<{ ok: boolean }> {
+  health(): Promise<{ ok: boolean; capabilities: string[] }> {
     return request('/health');
   },
 
   accounts(): Promise<{ accounts: Array<{ id: number; email: string; provider: string }> }> {
     return request('/accounts');
+  },
+
+  messages(accountId: number, query = ''): Promise<{ emails: Array<{ id: number; subject: string; from: { address: string }; snippet?: string; date: string }>; total: number }> {
+    return request(`/messages?${new URLSearchParams({ accountId: String(accountId), query })}`);
   },
 
   digest(params: DigestParams = {}): Promise<Digest> {

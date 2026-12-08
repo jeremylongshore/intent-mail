@@ -1,3 +1,4 @@
+import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail List Staged Tool
  *
@@ -44,7 +45,7 @@ const MailListStagedOutputSchema = z.object({
 /**
  * Mail list staged tool definition and handler
  */
-export const mailListStagedTool = {
+export const mailListStagedTool = secureTool({
   definition: {
     name: 'mail_list_staged',
     description: `List emails staged for deletion.
@@ -108,7 +109,7 @@ Use this to review before calling mail_commit_deletions.`,
       ],
     };
   },
-};
+});
 
 export type MailListStagedInput = z.infer<typeof MailListStagedInputSchema>;
 export type MailListStagedOutput = z.infer<typeof MailListStagedOutputSchema>;

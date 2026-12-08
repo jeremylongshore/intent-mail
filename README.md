@@ -69,8 +69,11 @@ tools resolve as `mcp__intentmail__mail_*`. It bundles three skills:
 | `email-project-context` | Reads `context/projects.md` and turns schema-supported intent into previewed local-cache rules; unsupported priority/provider automation remains explicit. |
 
 Set `INTENTMAIL_MASTER_KEY` (see `.env.example`) so token encryption is keyed
-explicitly in production. Configure an account with `mail_auth_start` and an AI
-provider key, then ask Claude to "check my inbox".
+explicitly in production. MCP now requires a private credential file configured
+with `INTENTMAIL_ACCESS_TOKEN_FILE`. Follow the
+[account access guide](000-docs/281-DR-GUID-account-access-credentials.md) to issue
+an account-scoped credential; AI, sync and mailbox writes require separate
+capabilities. Legacy mailbox CLI and Discord authorization remain in development.
 
 ---
 
@@ -84,7 +87,7 @@ All-folder coverage and original MIME/attachment-byte preservation remain in dev
 ### Prerequisites
 
 ```bash
-node --version  # v20 or higher
+node --version  # Node 22.18+ within v22, or 24.11+
 npm --version   # v10 or higher
 ```
 
@@ -135,6 +138,13 @@ GMAIL_REDIRECT_URI=http://localhost:3000/oauth/callback
 # Build TypeScript
 npm run build
 
+# For a new archive, issue a registration-only credential as the local owner.
+# For existing accounts, issue a read credential as shown in the access guide.
+node bin/intentmail.js access issue --label registration --accounts '' \
+  --capabilities manage-accounts --days 1 \
+  --file "$HOME/.intentmail/credentials/registration.token"
+export INTENTMAIL_ACCESS_TOKEN_FILE="$HOME/.intentmail/credentials/registration.token"
+
 # Start MCP server
 npm start
 ```
@@ -155,7 +165,10 @@ Add to `~/Library/Application Support/Claude/claude_desktop_config.json`:
   "mcpServers": {
     "intentmail": {
       "command": "node",
-      "args": ["<absolute-path-to-intent-mail>/dist/index.js"]
+      "args": ["<absolute-path-to-intent-mail>/dist/index.js"],
+      "env": {
+        "INTENTMAIL_ACCESS_TOKEN_FILE": "<absolute-private-credential-file>"
+      }
     }
   }
 }
@@ -163,10 +176,8 @@ Add to `~/Library/Application Support/Claude/claude_desktop_config.json`:
 
 Replace `<absolute-path-to-intent-mail>` with the full path where you cloned the repository (e.g., `/Users/you/projects/intent-mail` on macOS, `/home/you/intent-mail` on Linux).
 
-Restart Claude Desktop, then try:
-```
-Use the health_check tool
-```
+Replace `<absolute-private-credential-file>` with the credential path created
+above. Registration-only credentials discover only account registration tools.
 
 ### 5. Authorize Gmail
 
@@ -175,7 +186,11 @@ In Claude Desktop:
 Use mail_auth_start with provider: gmail
 ```
 
-Click the URL, authorize, and you're ready!
+Complete the OAuth flow and record the resulting account ID. As the local owner,
+issue a separate read credential for that ID and update the MCP credential-file
+path. Revoke the registration credential when setup is complete. Use the
+[account access guide](000-docs/281-DR-GUID-account-access-credentials.md) for
+capability selection, revocation and the private web workflow.
 
 ---
 

@@ -1,3 +1,4 @@
+import { secureTool } from '../../security/tool-policy.js';
 /**
  * MCP Tool: mail_triage
  *
@@ -74,7 +75,7 @@ const MailTriageInputSchema = z.discriminatedUnion('mode', [
 // Tool Definition
 // ============================================================
 
-export const mailTriageTool = {
+export const mailTriageTool = secureTool({
   definition: {
     name: 'mail_triage',
     description: `AI-powered inbox triage for email prioritization.
@@ -350,4 +351,4 @@ Modes:
       };
     }
   },
-};
+});

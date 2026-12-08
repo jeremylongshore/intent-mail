@@ -1,3 +1,4 @@
+import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail Parse Query Tool
  *
@@ -59,7 +60,7 @@ const SUPPORTED_OPERATORS = {
 /**
  * Mail parse query tool definition and handler
  */
-export const mailParseQueryTool = {
+export const mailParseQueryTool = secureTool({
   definition: {
     name: 'mail_parse_query',
     description: `Debug tool to parse and validate Gmail-style search queries.
@@ -127,7 +128,7 @@ Examples:
       ],
     };
   },
-};
+});
 
 export type MailParseQueryInput = z.infer<typeof MailParseQueryInputSchema>;
 export type MailParseQueryOutput = z.infer<typeof MailParseQueryOutputSchema>;

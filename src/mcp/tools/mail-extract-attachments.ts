@@ -1,3 +1,4 @@
+import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail Extract Attachments Tool
  *
@@ -53,7 +54,7 @@ const MailExtractAttachmentsOutputSchema = z.object({
 /**
  * Mail extract attachments tool definition and handler
  */
-export const mailExtractAttachmentsTool = {
+export const mailExtractAttachmentsTool = secureTool({
   definition: {
     name: 'mail_extract_attachments',
     description: `Extract attachments from emails to local filesystem.
@@ -275,7 +276,7 @@ The extracted files are stored in:
       ],
     };
   },
-};
+});
 
 export type MailExtractAttachmentsInput = z.infer<typeof MailExtractAttachmentsInputSchema>;
 export type MailExtractAttachmentsOutput = z.infer<typeof MailExtractAttachmentsOutputSchema>;

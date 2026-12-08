@@ -1,3 +1,4 @@
+import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail Auth Start Tool
  *
@@ -54,7 +55,7 @@ const MailAuthStartOutputSchema = z.object({
 /**
  * Mail auth start tool definition and handler
  */
-export const mailAuthStartTool = {
+export const mailAuthStartTool = secureTool({
   definition: {
     name: 'mail_auth_start',
     description:
@@ -247,7 +248,7 @@ export const mailAuthStartTool = {
       };
     }
   },
-};
+});
 
 export type MailAuthStartInput = z.infer<typeof MailAuthStartInputSchema>;
 export type MailAuthStartOutput = z.infer<typeof MailAuthStartOutputSchema>;

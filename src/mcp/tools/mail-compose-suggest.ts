@@ -1,3 +1,4 @@
+import { secureTool } from '../../security/tool-policy.js';
 /**
  * MCP Tool: mail_compose_suggest
  *
@@ -162,7 +163,7 @@ const MailComposeSuggestInputSchema = z.discriminatedUnion('mode', [
 // Tool Definition
 // ============================================================
 
-export const mailComposeSuggestTool = {
+export const mailComposeSuggestTool = secureTool({
   definition: {
     name: 'mail_compose_suggest',
     description: `AI-powered real-time suggestions while composing emails.
@@ -540,4 +541,4 @@ Tones: formal, professional, casual, friendly, brief, apologetic, grateful, asse
       };
     }
   },
-};
+});

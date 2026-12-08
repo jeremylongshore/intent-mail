@@ -170,11 +170,14 @@ export async function getLabelDistribution(
 
   return queryDuckDB<LabelStats>(`
     SELECT
-      unnest(labels) as label,
+      label,
       COUNT(*) as "emailCount",
       SUM(CASE WHEN NOT is_read THEN 1 ELSE 0 END) as "unreadCount"
-    FROM emails_analytics
-    ${whereClause}
+    FROM (
+      SELECT unnest(labels) AS label, is_read
+      FROM emails_analytics
+      ${whereClause}
+    ) scoped_labels
     GROUP BY label
     ORDER BY "emailCount" DESC
     LIMIT ?

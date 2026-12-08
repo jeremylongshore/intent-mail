@@ -1,3 +1,4 @@
+import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail Get Audit Log Tool
  *
@@ -91,7 +92,7 @@ const MailGetAuditLogOutputSchema = z.object({
 /**
  * Mail get audit log tool definition and handler
  */
-export const mailGetAuditLogTool = {
+export const mailGetAuditLogTool = secureTool({
   definition: {
     name: 'mail_get_audit_log',
     description:
@@ -248,7 +249,7 @@ export const mailGetAuditLogTool = {
       }
     }
   },
-};
+});
 
 export type MailGetAuditLogInput = z.infer<typeof MailGetAuditLogInputSchema>;
 export type MailGetAuditLogOutput = z.infer<typeof MailGetAuditLogOutputSchema>;

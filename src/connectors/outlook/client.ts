@@ -5,6 +5,7 @@
  */
 
 import { OutlookOAuth } from './oauth.js';
+import { guardProviderRequest } from '../../security/provider-policy.js';
 import { OAuthTokens } from '../../types/account.js';
 import {
   fetchWithRetry,
@@ -248,6 +249,7 @@ export class OutlookClient {
     const url = endpoint.startsWith('http') ? endpoint : `${GRAPH_API_BASE}${endpoint}`;
 
     const doFetch = (): Promise<Response> => {
+      guardProviderRequest('outlook', url, options.method ?? 'GET');
       const accessToken = this.oauth.getAccessToken();
       return fetch(url, {
         ...options,

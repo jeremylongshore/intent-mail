@@ -1,3 +1,4 @@
+import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail Watch Start Tool
  *
@@ -41,7 +42,7 @@ const MailWatchStartOutputSchema = z.object({
 /**
  * Mail watch start tool definition and handler
  */
-export const mailWatchStartTool = {
+export const mailWatchStartTool = secureTool({
   definition: {
     name: 'mail_watch_start',
     description: `Start Gmail push notifications for real-time email updates.
@@ -215,7 +216,7 @@ Use mail_watch_status to check expiration and mail_watch_stop to disable.`,
       };
     }
   },
-};
+});
 
 export type MailWatchStartInput = z.infer<typeof MailWatchStartInputSchema>;
 export type MailWatchStartOutput = z.infer<typeof MailWatchStartOutputSchema>;

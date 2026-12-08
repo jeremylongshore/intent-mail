@@ -1,3 +1,4 @@
+import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail Watch Status Tool
  *
@@ -53,7 +54,7 @@ const MailWatchStatusOutputSchema = z.object({
 /**
  * Mail watch status tool definition and handler
  */
-export const mailWatchStatusTool = {
+export const mailWatchStatusTool = secureTool({
   definition: {
     name: 'mail_watch_status',
     description: `Get push notification status for email accounts.
@@ -185,7 +186,7 @@ Use this to monitor real-time sync health and identify watches that need renewal
       }],
     };
   },
-};
+});
 
 export type MailWatchStatusInput = z.infer<typeof MailWatchStatusInputSchema>;
 export type MailWatchStatusOutput = z.infer<typeof MailWatchStatusOutputSchema>;

@@ -10,6 +10,8 @@
  * the policy can be unit-tested without real timers or wall-clock reads.
  */
 
+import { AccessDeniedError } from '../../security/access.js';
+
 /**
  * Retry policy: how many attempts, backoff bounds, and which HTTP statuses
  * are considered transient/retryable.
@@ -146,6 +148,8 @@ export async function fetchWithRetry(
       hooks.onRetry?.({ attempt, delayMs, status: response.status });
       await sleepFn(delayMs);
     } catch (error) {
+      // Authorization is a durable denial, not a transient network failure.
+      if (error instanceof AccessDeniedError) throw error;
       lastError = error;
       if (attempt === policy.maxRetries) {
         throw error;

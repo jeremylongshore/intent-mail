@@ -1,3 +1,4 @@
+import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail Deletion Log Tool
  *
@@ -49,7 +50,7 @@ const MailDeletionLogOutputSchema = z.object({
 /**
  * Mail deletion log tool definition and handler
  */
-export const mailDeletionLogTool = {
+export const mailDeletionLogTool = secureTool({
   definition: {
     name: 'mail_deletion_log',
     description: `View deletion history for audit purposes.
@@ -141,7 +142,7 @@ Use this for:
       ],
     };
   },
-};
+});
 
 export type MailDeletionLogInput = z.infer<typeof MailDeletionLogInputSchema>;
 export type MailDeletionLogOutput = z.infer<typeof MailDeletionLogOutputSchema>;

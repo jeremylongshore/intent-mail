@@ -1,3 +1,4 @@
+import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail Flag Tool
  *
@@ -28,7 +29,7 @@ const MailFlagOutputSchema = z.object({
   flags: z.array(z.nativeEnum(EmailFlag)),
 });
 
-export const mailFlagTool = {
+export const mailFlagTool = secureTool({
   definition: {
     name: 'mail_flag',
     description:
@@ -66,7 +67,7 @@ export const mailFlagTool = {
       ],
     };
   },
-};
+});
 
 export type MailFlagInput = z.infer<typeof MailFlagInputSchema>;
 export type MailFlagOutput = z.infer<typeof MailFlagOutputSchema>;

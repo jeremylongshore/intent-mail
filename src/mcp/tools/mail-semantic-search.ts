@@ -1,3 +1,4 @@
+import { secureTool } from '../../security/tool-policy.js';
 /**
  * MCP Tool: mail_semantic_search
  *
@@ -79,7 +80,7 @@ const MailSemanticSearchInputSchema = z.discriminatedUnion('mode', [
 // Tool Definition
 // ============================================================
 
-export const mailSemanticSearchTool = {
+export const mailSemanticSearchTool = secureTool({
   definition: {
     name: 'mail_semantic_search',
     description: `AI-powered natural language email search. Understands queries like:
@@ -306,4 +307,4 @@ Modes:
       };
     }
   },
-};
+});

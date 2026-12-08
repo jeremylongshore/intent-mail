@@ -1,3 +1,4 @@
+import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail Auth Complete Tool
  *
@@ -44,7 +45,7 @@ const MailAuthCompleteOutputSchema = z.object({
 /**
  * Mail auth complete tool definition and handler
  */
-export const mailAuthCompleteTool = {
+export const mailAuthCompleteTool = secureTool({
   definition: {
     name: 'mail_auth_complete',
     description:
@@ -176,7 +177,7 @@ export const mailAuthCompleteTool = {
       };
     }
   },
-};
+});
 
 export type MailAuthCompleteInput = z.infer<typeof MailAuthCompleteInputSchema>;
 export type MailAuthCompleteOutput = z.infer<typeof MailAuthCompleteOutputSchema>;

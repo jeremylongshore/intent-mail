@@ -1,9 +1,20 @@
+
+import { accessFixture } from '../../../tests/helpers/access.js';
+import { issueAccessGrant, withAccessToken } from '../../security/access.js';
+let authDb: ReturnType<typeof accessFixture>;
+let token: string;
+vi.mock('../../storage/database.js', () => ({ getDatabase: () => authDb }));
+beforeAll(() => {
+  authDb = accessFixture([1], [7]);
+  token = issueAccessGrant({ label: 'routing fixture', accountIds: [1], capabilities: ['read', 'write'] }).token;
+});
+afterAll(() => authDb.close());
 /**
  * Routing tests for mail_action: each op delegates to the matching
  * email-actions service function and returns newState.
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, beforeAll, afterAll } from 'vitest';
 
 const svc = vi.hoisted(() => ({
   flagAction: vi.fn(),
@@ -40,48 +51,50 @@ beforeEach(() => {
 
 describe('mail_action routing', () => {
   it('mark_read -> markReadAction(emailId, true by default)', async () => {
-    await mailActionTool.handler({ emailId: 7, op: 'mark_read' });
+    await mailActionToolAuthorized({ emailId: 7, op: 'mark_read' });
     expect(svc.markReadAction).toHaveBeenCalledWith(7, true);
   });
 
   it('mark_read with isRead:false -> markReadAction(emailId, false)', async () => {
-    await mailActionTool.handler({ emailId: 7, op: 'mark_read', isRead: false });
+    await mailActionToolAuthorized({ emailId: 7, op: 'mark_read', isRead: false });
     expect(svc.markReadAction).toHaveBeenCalledWith(7, false);
   });
 
   it('archive -> archiveAction', async () => {
-    const out = parse(await mailActionTool.handler({ emailId: 7, op: 'archive' }));
+    const out = parse(await mailActionToolAuthorized({ emailId: 7, op: 'archive' }));
     expect(svc.archiveAction).toHaveBeenCalledWith(7);
     expect(out.newState).toMatchObject({ emailId: 7 });
     expect(out.success).toBe(true);
   });
 
   it('flag -> flagAction(emailId, true by default)', async () => {
-    await mailActionTool.handler({ emailId: 7, op: 'flag' });
+    await mailActionToolAuthorized({ emailId: 7, op: 'flag' });
     expect(svc.flagAction).toHaveBeenCalledWith(7, true);
   });
 
   it('move requires a destination', async () => {
-    await expect(mailActionTool.handler({ emailId: 7, op: 'move' })).rejects.toThrow(/destination/);
+    await expect(mailActionToolAuthorized({ emailId: 7, op: 'move' })).rejects.toThrow(/destination/);
   });
 
   it('move -> moveAction(emailId, destination)', async () => {
-    await mailActionTool.handler({ emailId: 7, op: 'move', destination: 'archive' });
+    await mailActionToolAuthorized({ emailId: 7, op: 'move', destination: 'archive' });
     expect(svc.moveAction).toHaveBeenCalledWith(7, 'archive');
   });
 
   it('stage_delete -> stageDeleteAction and returns staged=true', async () => {
-    const out = parse(await mailActionTool.handler({ emailId: 7, op: 'stage_delete' }));
+    const out = parse(await mailActionToolAuthorized({ emailId: 7, op: 'stage_delete' }));
     expect(svc.stageDeleteAction).toHaveBeenCalledWith(7);
     expect(out.newState.staged).toBe(true);
   });
 
   it('unsubscribe -> unsubscribeAction', async () => {
-    await mailActionTool.handler({ emailId: 7, op: 'unsubscribe' });
+    await mailActionToolAuthorized({ emailId: 7, op: 'unsubscribe' });
     expect(svc.unsubscribeAction).toHaveBeenCalledWith(7);
   });
 
   it('rejects an unknown op via schema', async () => {
-    await expect(mailActionTool.handler({ emailId: 7, op: 'nuke' })).rejects.toThrow();
+    await expect(mailActionToolAuthorized({ emailId: 7, op: 'nuke' })).rejects.toThrow();
   });
 });
+
+const mailActionToolAuthorized = (args: unknown) => withAccessToken(token, () => mailActionTool.handler(args));

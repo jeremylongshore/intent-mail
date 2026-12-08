@@ -1,3 +1,4 @@
+import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail List Contexts Tool
  *
@@ -11,7 +12,7 @@ import { loadContexts, listContextHandles } from '../../ai/context-store.js';
 
 const MailListContextsInputSchema = z.object({});
 
-export const mailListContextsTool = {
+export const mailListContextsTool = secureTool({
   definition: {
     name: 'mail_list_contexts',
     description:
@@ -42,4 +43,4 @@ export const mailListContextsTool = {
       content: [{ type: 'text' as const, text: JSON.stringify(output, null, 2) }],
     };
   },
-};
+});

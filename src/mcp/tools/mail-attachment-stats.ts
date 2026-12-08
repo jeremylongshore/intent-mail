@@ -1,3 +1,4 @@
+import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail Attachment Stats Tool
  *
@@ -52,7 +53,7 @@ function formatBytes(bytes: number): string {
 /**
  * Mail attachment stats tool definition and handler
  */
-export const mailAttachmentStatsTool = {
+export const mailAttachmentStatsTool = secureTool({
   definition: {
     name: 'mail_attachment_stats',
     description: `Get statistics about email attachments.
@@ -114,7 +115,7 @@ Returns:
       ],
     };
   },
-};
+});
 
 export type MailAttachmentStatsInput = z.infer<typeof MailAttachmentStatsInputSchema>;
 export type MailAttachmentStatsOutput = z.infer<typeof MailAttachmentStatsOutputSchema>;

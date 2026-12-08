@@ -16,6 +16,10 @@ export default defineConfig({
     // Use Node environment
     environment: 'node',
 
+    // Native SQLite/DuckDB and subprocess integration tests share host resources.
+    // Bound parallelism on large dev servers as well as small CI runners.
+    maxWorkers: 4,
+
     // TypeScript support
     typecheck: {
       enabled: false, // Tests are type-checked separately

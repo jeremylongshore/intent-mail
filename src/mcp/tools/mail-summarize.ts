@@ -1,3 +1,4 @@
+import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail Summarize Tool
  *
@@ -84,7 +85,7 @@ type MailSummarizeOutput = z.infer<typeof MailSummarizeOutputSchema>;
 /**
  * Mail summarize tool definition and handler
  */
-export const mailSummarizeTool = {
+export const mailSummarizeTool = secureTool({
   definition: {
     name: 'mail_summarize',
     description:
@@ -223,7 +224,7 @@ export const mailSummarizeTool = {
       ],
     };
   },
-};
+});
 
 export type MailSummarizeInput = z.infer<typeof MailSummarizeInputSchema>;
 export type { MailSummarizeOutput };

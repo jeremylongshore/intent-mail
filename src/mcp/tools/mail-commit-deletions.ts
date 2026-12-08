@@ -1,3 +1,4 @@
+import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail Commit Deletions Tool
  *
@@ -38,7 +39,7 @@ const MailCommitDeletionsOutputSchema = z.object({
 /**
  * Mail commit deletions tool definition and handler
  */
-export const mailCommitDeletionsTool = {
+export const mailCommitDeletionsTool = secureTool({
   definition: {
     name: 'mail_commit_deletions',
     description: `Permanently delete staged emails.
@@ -161,7 +162,7 @@ Set deleteFromProvider=true to also delete from Gmail/Outlook (NOT YET IMPLEMENT
       ],
     };
   },
-};
+});
 
 export type MailCommitDeletionsInput = z.infer<typeof MailCommitDeletionsInputSchema>;
 export type MailCommitDeletionsOutput = z.infer<typeof MailCommitDeletionsOutputSchema>;

@@ -1,3 +1,4 @@
+import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail Analytics Query Tool
  *
@@ -5,7 +6,7 @@
  */
 
 import { z } from 'zod';
-import { initDuckDB, queryDuckDB } from '../../analytics/index.js';
+import { queryAccountAnalytics } from '../../analytics/scoped-query.js';
 
 /**
  * Input schema for mail_analytics_query
@@ -63,36 +64,12 @@ const SCHEMA_DOC = {
 };
 
 /**
- * Validate query is read-only
- */
-function isReadOnlyQuery(sql: string): boolean {
-  const normalized = sql.trim().toUpperCase();
-
-  // Must start with SELECT or WITH (for CTEs)
-  if (!normalized.startsWith('SELECT') && !normalized.startsWith('WITH')) {
-    return false;
-  }
-
-  // Check for dangerous keywords
-  const dangerous = ['INSERT', 'UPDATE', 'DELETE', 'DROP', 'ALTER', 'CREATE', 'TRUNCATE', 'EXEC', 'EXECUTE'];
-  for (const keyword of dangerous) {
-    // Match word boundaries
-    const regex = new RegExp(`\\b${keyword}\\b`, 'i');
-    if (regex.test(sql)) {
-      return false;
-    }
-  }
-
-  return true;
-}
-
-/**
  * Mail analytics query tool definition and handler
  */
-export const mailAnalyticsQueryTool = {
+export const mailAnalyticsQueryTool = secureTool({
   definition: {
     name: 'mail_analytics_query',
-    description: `Run custom SQL queries against the DuckDB analytics database.
+    description: `Run bounded SELECT queries against an isolated snapshot of the selected account. File, network and extension access are disabled.
 
 Available tables:
 - emails_analytics: Email metadata (from_address, from_domain, subject, date, is_read, size_bytes, etc.)
@@ -125,36 +102,8 @@ Only SELECT queries are allowed. Use mail_analytics_summary for pre-built querie
     const input = MailAnalyticsQueryInputSchema.parse(args);
     const startTime = Date.now();
 
-    // Validate query is read-only
-    if (!isReadOnlyQuery(input.sql)) {
-      return {
-        content: [
-          {
-            type: 'text' as const,
-            text: JSON.stringify({
-              success: false,
-              rowCount: 0,
-              columns: [],
-              rows: [],
-              duration: 0,
-              error: 'Only SELECT queries are allowed. Detected potentially dangerous SQL.',
-              schema: SCHEMA_DOC,
-            }, null, 2),
-          },
-        ],
-      };
-    }
-
     try {
-      // Initialize DuckDB
-      await initDuckDB();
-
-      // Wrap user query in subselect to enforce read-only and limit
-      // This prevents any write operations even if keyword check is bypassed
-      const sql = `SELECT * FROM (${input.sql.trim()}) AS user_query LIMIT ${input.limit}`;
-
-      // Execute query
-      const rows = await queryDuckDB(sql);
+      const rows = await queryAccountAnalytics(input.sql, input.limit);
 
       // Extract column names
       const columns = rows.length > 0 ? Object.keys(rows[0]) : [];
@@ -178,14 +127,14 @@ Only SELECT queries are allowed. Use mail_analytics_summary for pre-built querie
           },
         ],
       };
-    } catch (error) {
+    } catch {
       const output = {
         success: false,
         rowCount: 0,
         columns: [],
         rows: [],
         duration: Date.now() - startTime,
-        error: error instanceof Error ? error.message : String(error),
+        error: 'Analytics query rejected or exceeded its resource budget.',
         schema: SCHEMA_DOC,
       };
 
@@ -199,7 +148,7 @@ Only SELECT queries are allowed. Use mail_analytics_summary for pre-built querie
       };
     }
   },
-};
+});
 
 export type MailAnalyticsQueryInput = z.infer<typeof MailAnalyticsQueryInputSchema>;
 export type MailAnalyticsQueryOutput = z.infer<typeof MailAnalyticsQueryOutputSchema>;

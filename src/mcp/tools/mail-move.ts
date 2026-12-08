@@ -1,3 +1,4 @@
+import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail Move Tool
  *
@@ -31,7 +32,7 @@ const MailMoveOutputSchema = z.object({
   labels: z.array(z.string()),
 });
 
-export const mailMoveTool = {
+export const mailMoveTool = secureTool({
   definition: {
     name: 'mail_move',
     description:
@@ -69,7 +70,7 @@ export const mailMoveTool = {
       ],
     };
   },
-};
+});
 
 export type MailMoveInput = z.infer<typeof MailMoveInputSchema>;
 export type MailMoveOutput = z.infer<typeof MailMoveOutputSchema>;

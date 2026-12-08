@@ -13,6 +13,7 @@ const { runMigrations, getCurrentVersion, getMigrationHistory } = await import('
 const { createAccount, getAccountById } = await import('./services/account-storage.js');
 const { encryptToken } = await import('./token-crypto.js');
 const { getProviderClientForAccount } = await import('../connectors/provider-client.js');
+const { issueAccessGrant, withAccessToken } = await import('../security/access.js');
 const { mailListAccountsTool } = await import('../mcp/tools/mail-list-accounts.js');
 const {
   upsertFolder, listFolders, getFolderCursor, commitFolderPage, upsertMessageSource, listMessageSources,
@@ -82,7 +83,8 @@ describe('v0.5.1 account migration', () => {
     await expect(getProviderClientForAccount(imap.id, 'send')).rejects.toMatchObject({ code: 'CAPABILITY_UNAVAILABLE' });
     expect(() => requireBackendCapability(AccountBackend.MICROSOFT_GRAPH, 'raw')).toThrow('does not implement');
     expect(fetch).not.toHaveBeenCalled();
-    const output = JSON.parse((await mailListAccountsTool.handler({})).content[0].text);
+    const credential = issueAccessGrant({ label: 'account discovery fixture', accountIds: [imap.id] });
+    const output = JSON.parse((await withAccessToken(credential.token, () => mailListAccountsTool.handler({}))).content[0].text);
     expect(output.accounts.find((a: { id: number }) => a.id === imap.id)).toMatchObject({ backend: 'imap', capabilities: [] });
     expect(JSON.stringify(output)).not.toContain('synthetic-access');
   });

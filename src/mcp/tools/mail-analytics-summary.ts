@@ -1,3 +1,4 @@
+import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail Analytics Summary Tool
  *
@@ -87,7 +88,7 @@ function formatBytes(bytes: number): string {
 /**
  * Mail analytics summary tool definition and handler
  */
-export const mailAnalyticsSummaryTool = {
+export const mailAnalyticsSummaryTool = secureTool({
   definition: {
     name: 'mail_analytics_summary',
     description: `Get aggregate email analytics using DuckDB.
@@ -221,7 +222,7 @@ Use syncFirst=true to ensure DuckDB has the latest data from SQLite.`,
       ],
     };
   },
-};
+});
 
 export type MailAnalyticsSummaryInput = z.infer<typeof MailAnalyticsSummaryInputSchema>;
 export type MailAnalyticsSummaryOutput = z.infer<typeof MailAnalyticsSummaryOutputSchema>;

@@ -1,3 +1,4 @@
+import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail Search Tool
  *
@@ -86,7 +87,7 @@ const MailSearchOutputSchema = z.object({
 /**
  * Mail search tool definition and handler
  */
-export const mailSearchTool = {
+export const mailSearchTool = secureTool({
   definition: {
     name: 'mail_search',
     description: `Search emails with filters and full-text search.
@@ -245,7 +246,7 @@ Examples:
       ],
     };
   },
-};
+});
 
 export type MailSearchInput = z.infer<typeof MailSearchInputSchema>;
 export type MailSearchOutput = z.infer<typeof MailSearchOutputSchema>;

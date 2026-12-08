@@ -1,3 +1,4 @@
+import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail Get Attachment Tool
  *
@@ -56,7 +57,7 @@ const MailGetAttachmentOutputSchema = z.object({
 /**
  * Mail get attachment tool definition and handler
  */
-export const mailGetAttachmentTool = {
+export const mailGetAttachmentTool = secureTool({
   definition: {
     name: 'mail_get_attachment',
     description:
@@ -260,7 +261,7 @@ export const mailGetAttachmentTool = {
       };
     }
   },
-};
+});
 
 export type MailGetAttachmentInput = z.infer<typeof MailGetAttachmentInputSchema>;
 export type MailGetAttachmentOutput = z.infer<typeof MailGetAttachmentOutputSchema>;

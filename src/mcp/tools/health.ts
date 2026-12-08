@@ -1,3 +1,4 @@
+import { secureTool } from '../../security/tool-policy.js';
 /**
  * Health Check Tool
  *
@@ -25,7 +26,7 @@ const HealthOutputSchema = z.object({
   }),
 });
 
-export const healthTool = {
+export const healthTool = secureTool({
   definition: {
     name: 'health_check',
     description: 'Check if the IntentMail MCP server is running and healthy',
@@ -66,7 +67,7 @@ export const healthTool = {
       ],
     };
   },
-};
+});
 
 export type HealthInput = z.infer<typeof HealthInputSchema>;
 export type HealthOutput = z.infer<typeof HealthOutputSchema>;

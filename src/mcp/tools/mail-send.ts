@@ -1,3 +1,4 @@
+import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail Send Tool
  *
@@ -229,7 +230,7 @@ function composeMessage(
 /**
  * Mail send tool definition and handler
  */
-export const mailSendTool = {
+export const mailSendTool = secureTool({
   definition: {
     name: 'mail_send',
     description:
@@ -494,7 +495,7 @@ export const mailSendTool = {
       };
     }
   },
-};
+});
 
 export type MailSendInput = z.infer<typeof MailSendInputSchema>;
 export type MailSendOutput = z.infer<typeof MailSendOutputSchema>;

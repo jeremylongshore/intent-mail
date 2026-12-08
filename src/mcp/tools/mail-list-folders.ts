@@ -1,3 +1,4 @@
+import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail List Folders Tool
  *
@@ -28,7 +29,7 @@ const MailListFoldersOutputSchema = z.object({
   folders: z.array(FolderSchema),
 });
 
-export const mailListFoldersTool = {
+export const mailListFoldersTool = secureTool({
   definition: {
     name: 'mail_list_folders',
     description:
@@ -81,7 +82,7 @@ export const mailListFoldersTool = {
       ],
     };
   },
-};
+});
 
 export type MailListFoldersInput = z.infer<typeof MailListFoldersInputSchema>;
 export type MailListFoldersOutput = z.infer<typeof MailListFoldersOutputSchema>;

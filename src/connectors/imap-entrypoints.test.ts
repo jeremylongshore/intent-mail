@@ -10,6 +10,7 @@ process.env.INTENTMAIL_DB_PATH = join(directory, 'state', 'mail.db');
 process.env.TEST_SYNC_PASSWORD = 'synthetic-password';
 const { initDatabase, closeDatabase, getDatabase } = await import('../storage/database.js');
 const { registerImapAccount, runImapSync } = await import('../cli/commands/imap.js');
+const { issueAccessGrant, withAccessToken } = await import('../security/access.js');
 const { mailSyncTool } = await import('../mcp/tools/mail-sync.js');
 const { getFolderCursor } = await import('../storage/services/folder-state.js');
 let cert: ReturnType<typeof testTls>;
@@ -33,12 +34,12 @@ describe('IMAP CLI and MCP', () => {
     getDatabase().prepare("UPDATE accounts SET access_token='enc:v1:bad',refresh_token='enc:v1:bad',token_enc_version=1 WHERE id=?").run(id);
     const profile = getDatabase().prepare('SELECT connection_json FROM imap_profiles WHERE account_id=?').get(id) as { connection_json: string };
     expect(profile.connection_json).not.toContain('synthetic-password');
-    const first = JSON.parse((await mailSyncTool.handler({ accountId: id, maxMessages: 2 })).content[0].text);
+    const first = JSON.parse((await authorizedSync({ accountId: id, maxMessages: 2 })).content[0].text);
     expect(first).toMatchObject({ success: true, provider: 'imap', caughtUp: false, messagesAdded: 2 });
-    const second = JSON.parse((await mailSyncTool.handler({ accountId: id })).content[0].text);
+    const second = JSON.parse((await authorizedSync({ accountId: id })).content[0].text);
     expect(second).toMatchObject({ success: true, provider: 'imap', caughtUp: true, messagesAdded: 1 });
     const cursor = getFolderCursor(id, 'INBOX');
-    const forced = JSON.parse((await mailSyncTool.handler({ accountId: id, forceInitial: true })).content[0].text);
+    const forced = JSON.parse((await authorizedSync({ accountId: id, forceInitial: true })).content[0].text);
     expect(forced).toMatchObject({ success: false, provider: 'imap' });
     expect(getFolderCursor(id, 'INBOX')).toEqual(cursor);
   });
@@ -72,3 +73,8 @@ describe('IMAP CLI and MCP', () => {
     await vi.waitFor(() => expect(server.connections()).toBe(0), { timeout: 500, interval: 10 });
   });
 });
+
+const authorizedSync = (args: { accountId: number; [key: string]: unknown }) => {
+  const credential = issueAccessGrant({ label: 'collector fixture', accountIds: [args.accountId], capabilities: ['read', 'sync'] });
+  return withAccessToken(credential.token, () => mailSyncTool.handler(args));
+};

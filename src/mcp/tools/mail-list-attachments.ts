@@ -1,3 +1,4 @@
+import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail List Attachments Tool
  *
@@ -56,7 +57,7 @@ const MailListAttachmentsOutputSchema = z.object({
 /**
  * Mail list attachments tool definition and handler
  */
-export const mailListAttachmentsTool = {
+export const mailListAttachmentsTool = secureTool({
   definition: {
     name: 'mail_list_attachments',
     description:
@@ -244,7 +245,7 @@ export const mailListAttachmentsTool = {
       };
     }
   },
-};
+});
 
 export type MailListAttachmentsInput = z.infer<typeof MailListAttachmentsInputSchema>;
 export type MailListAttachmentsOutput = z.infer<typeof MailListAttachmentsOutputSchema>;

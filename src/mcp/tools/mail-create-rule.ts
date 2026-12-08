@@ -1,3 +1,4 @@
+import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail Create Rule Tool
  *
@@ -46,7 +47,7 @@ const MailCreateRuleOutputSchema = z.object({
 /**
  * Mail create rule tool definition and handler
  */
-export const mailCreateRuleTool = {
+export const mailCreateRuleTool = secureTool({
   definition: {
     name: 'mail_create_rule',
     description:
@@ -200,7 +201,7 @@ export const mailCreateRuleTool = {
       };
     }
   },
-};
+});
 
 export type MailCreateRuleInput = z.infer<typeof MailCreateRuleInputSchema>;
 export type MailCreateRuleOutput = z.infer<typeof MailCreateRuleOutputSchema>;

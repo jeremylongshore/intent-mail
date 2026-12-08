@@ -1,0 +1,33 @@
+/** Revalidation at the actual provider request, including refresh/retry paths. */
+import { AccessDeniedError, hasAccessContext, requireAccess, requireAccount } from './access.js';
+
+export function guardProviderRequest(provider: 'gmail' | 'outlook', target: string, method = 'GET'): void {
+  if (!hasAccessContext()) return; // Trusted internal/owner operations; public handlers require a context.
+  const grant = requireAccess();
+  const url = new URL(target);
+  const verb = method.toUpperCase();
+  if (url.protocol !== 'https:' || url.username || url.password) throw new AccessDeniedError();
+  const hosts = provider === 'gmail' ? ['gmail.googleapis.com', 'www.googleapis.com', 'oauth2.googleapis.com'] : ['graph.microsoft.com'];
+  if (!hosts.includes(url.hostname) || (url.port && url.port !== '443')) throw new AccessDeniedError();
+  const path = url.pathname;
+  const registration = provider === 'gmail'
+    ? (path === '/gmail/v1/users/me/profile' && verb === 'GET') || (['/token', '/oauth2/v4/token'].includes(path) && verb === 'POST')
+    : path === '/v1.0/me' && verb === 'GET';
+  if (registration && grant.capabilities.includes('manage-accounts')) return;
+  requireAccount();
+  if (provider === 'gmail' && ['/token', '/oauth2/v4/token'].includes(path) && verb === 'POST') {
+    requireAccess('read'); return;
+  }
+  if (verb === 'GET' || verb === 'HEAD') { requireAccess('read'); return; }
+  if (provider === 'gmail') {
+    if (verb === 'POST' && /^\/gmail\/v1\/users\/[^/]+\/messages\/send$/.test(path)) { requireAccess('send'); return; }
+    if (verb === 'POST' && /^\/gmail\/v1\/users\/[^/]+\/(watch|stop)$/.test(path)) { requireAccess('sync'); return; }
+    if ((verb === 'POST' && /^\/gmail\/v1\/users\/[^/]+\/messages\/[^/]+\/(modify|trash|untrash)$/.test(path)) ||
+        (verb === 'DELETE' && /^\/gmail\/v1\/users\/[^/]+\/messages\/[^/]+$/.test(path))) { requireAccess('write'); return; }
+  } else {
+    if (verb === 'POST' && path === '/v1.0/me/sendMail') { requireAccess('send'); return; }
+    if ((['PATCH', 'DELETE'].includes(verb) && /^\/v1\.0\/me\/messages\/[^/]+$/.test(path)) ||
+        (verb === 'POST' && /^\/v1\.0\/me\/messages\/[^/]+\/move$/.test(path))) { requireAccess('write'); return; }
+  }
+  throw new AccessDeniedError();
+}

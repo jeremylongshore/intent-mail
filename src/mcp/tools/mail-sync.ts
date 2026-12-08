@@ -1,3 +1,4 @@
+import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail Sync Tool
  *
@@ -64,7 +65,7 @@ const MailSyncOutputSchema = z.object({
 /**
  * Mail sync tool definition and handler
  */
-export const mailSyncTool = {
+export const mailSyncTool = secureTool({
   definition: {
     name: 'mail_sync',
     description:
@@ -314,7 +315,7 @@ export const mailSyncTool = {
       };
     }
   },
-};
+});
 
 export type MailSyncInput = z.infer<typeof MailSyncInputSchema>;
 export type MailSyncOutput = z.infer<typeof MailSyncOutputSchema>;

@@ -1,3 +1,14 @@
+
+import { accessFixture } from '../../../tests/helpers/access.js';
+import { issueAccessGrant, withAccessToken } from '../../security/access.js';
+let authDb: ReturnType<typeof accessFixture>;
+let token: string;
+vi.mock('../../storage/database.js', () => ({ getDatabase: () => authDb }));
+beforeAll(() => {
+  authDb = accessFixture([1], [42]);
+  token = issueAccessGrant({ label: 'routing fixture', accountIds: [1], capabilities: ['read', 'write'] }).token;
+});
+afterAll(() => authDb.close());
 /**
  * Provider-routing tests for mail_flag and mail_move.
  *
@@ -6,7 +17,7 @@
  * touching SQLite or the network.
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, beforeAll, afterAll } from 'vitest';
 import { EmailFlag } from '../../types/email.js';
 
 // --- Mocks ---------------------------------------------------------------
@@ -62,7 +73,7 @@ beforeEach(() => {
 describe('mail_flag routing', () => {
   it('Outlook: flag -> setFlag, mirrors FLAGGED locally', async () => {
     currentProvider = 'outlook';
-    const out = parseResult(await mailFlagTool.handler({ emailId: 42, flagged: true }));
+    const out = parseResult(await mailFlagToolAuthorized({ emailId: 42, flagged: true }));
     expect(outlook.setFlag).toHaveBeenCalledWith('PMID-1');
     expect(outlook.clearFlag).not.toHaveBeenCalled();
     expect(out.flagged).toBe(true);
@@ -72,20 +83,20 @@ describe('mail_flag routing', () => {
 
   it('Outlook: unflag -> clearFlag, drops FLAGGED locally', async () => {
     currentProvider = 'outlook';
-    const out = parseResult(await mailFlagTool.handler({ emailId: 42, flagged: false }));
+    const out = parseResult(await mailFlagToolAuthorized({ emailId: 42, flagged: false }));
     expect(outlook.clearFlag).toHaveBeenCalledWith('PMID-1');
     expect(out.flags).not.toContain(EmailFlag.FLAGGED);
   });
 
   it('Gmail: flag -> add STARRED label', async () => {
     currentProvider = 'gmail';
-    await mailFlagTool.handler({ emailId: 42, flagged: true });
+    await mailFlagToolAuthorized({ emailId: 42, flagged: true });
     expect(gmail.modifyMessageLabels).toHaveBeenCalledWith('PMID-1', ['STARRED'], undefined);
   });
 
   it('Gmail: unflag -> remove STARRED label', async () => {
     currentProvider = 'gmail';
-    await mailFlagTool.handler({ emailId: 42, flagged: false });
+    await mailFlagToolAuthorized({ emailId: 42, flagged: false });
     expect(gmail.modifyMessageLabels).toHaveBeenCalledWith('PMID-1', undefined, ['STARRED']);
   });
 });
@@ -93,21 +104,25 @@ describe('mail_flag routing', () => {
 describe('mail_move routing', () => {
   it('Outlook: delegates to moveMessage with the destination', async () => {
     currentProvider = 'outlook';
-    await mailMoveTool.handler({ emailId: 42, destination: 'archive' });
+    await mailMoveToolAuthorized({ emailId: 42, destination: 'archive' });
     expect(outlook.moveMessage).toHaveBeenCalledWith('PMID-1', 'archive');
   });
 
   it('Gmail archive: removes INBOX label', async () => {
     currentProvider = 'gmail';
-    await mailMoveTool.handler({ emailId: 42, destination: 'archive' });
+    await mailMoveToolAuthorized({ emailId: 42, destination: 'archive' });
     expect(gmail.modifyMessageLabels).toHaveBeenCalledWith('PMID-1', undefined, ['INBOX']);
     expect(removeLabels).toHaveBeenCalledWith(42, ['INBOX']);
   });
 
   it('Gmail label move: adds the destination label', async () => {
     currentProvider = 'gmail';
-    await mailMoveTool.handler({ emailId: 42, destination: 'Receipts' });
+    await mailMoveToolAuthorized({ emailId: 42, destination: 'Receipts' });
     expect(gmail.modifyMessageLabels).toHaveBeenCalledWith('PMID-1', ['Receipts'], undefined);
     expect(addLabels).toHaveBeenCalledWith(42, ['Receipts']);
   });
 });
+
+const mailFlagToolAuthorized = (args: unknown) => withAccessToken(token, () => mailFlagTool.handler(args));
+
+const mailMoveToolAuthorized = (args: unknown) => withAccessToken(token, () => mailMoveTool.handler(args));

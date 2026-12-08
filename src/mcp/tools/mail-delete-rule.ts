@@ -1,3 +1,4 @@
+import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail Delete Rule Tool
  *
@@ -27,7 +28,7 @@ const MailDeleteRuleOutputSchema = z.object({
 /**
  * Mail delete rule tool definition and handler
  */
-export const mailDeleteRuleTool = {
+export const mailDeleteRuleTool = secureTool({
   definition: {
     name: 'mail_delete_rule',
     description: 'Delete an email automation rule permanently.',
@@ -108,7 +109,7 @@ export const mailDeleteRuleTool = {
       };
     }
   },
-};
+});
 
 export type MailDeleteRuleInput = z.infer<typeof MailDeleteRuleInputSchema>;
 export type MailDeleteRuleOutput = z.infer<typeof MailDeleteRuleOutputSchema>;

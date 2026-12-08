@@ -1,3 +1,4 @@
+import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail Watch Stop Tool
  *
@@ -32,7 +33,7 @@ const MailWatchStopOutputSchema = z.object({
 /**
  * Mail watch stop tool definition and handler
  */
-export const mailWatchStopTool = {
+export const mailWatchStopTool = secureTool({
   definition: {
     name: 'mail_watch_stop',
     description: `Stop Gmail push notifications for an account.
@@ -154,7 +155,7 @@ This disables real-time updates. The account will fall back to polling-based syn
       };
     }
   },
-};
+});
 
 export type MailWatchStopInput = z.infer<typeof MailWatchStopInputSchema>;
 export type MailWatchStopOutput = z.infer<typeof MailWatchStopOutputSchema>;

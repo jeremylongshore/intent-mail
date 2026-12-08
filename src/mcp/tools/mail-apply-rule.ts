@@ -1,3 +1,4 @@
+import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail Apply Rule Tool
  *
@@ -59,7 +60,7 @@ const MailApplyRuleOutputSchema = z.object({
 /**
  * Mail apply rule tool definition and handler
  */
-export const mailApplyRuleTool = {
+export const mailApplyRuleTool = secureTool({
   definition: {
     name: 'mail_apply_rule',
     description:
@@ -256,7 +257,7 @@ export const mailApplyRuleTool = {
       };
     }
   },
-};
+});
 
 export type MailApplyRuleInput = z.infer<typeof MailApplyRuleInputSchema>;
 export type MailApplyRuleOutput = z.infer<typeof MailApplyRuleOutputSchema>;

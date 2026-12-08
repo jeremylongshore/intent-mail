@@ -1,3 +1,4 @@
+import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail Stage Delete Tool
  *
@@ -34,7 +35,7 @@ const MailStageDeleteOutputSchema = z.object({
 /**
  * Mail stage delete tool definition and handler
  */
-export const mailStageDeleteTool = {
+export const mailStageDeleteTool = secureTool({
   definition: {
     name: 'mail_stage_delete',
     description: `Stage emails for deletion with a review period.
@@ -107,7 +108,7 @@ Default retention: 30 days before auto-expiry.`,
       ],
     };
   },
-};
+});
 
 export type MailStageDeleteInput = z.infer<typeof MailStageDeleteInputSchema>;
 export type MailStageDeleteOutput = z.infer<typeof MailStageDeleteOutputSchema>;

@@ -1,0 +1,69 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+
+const root = mkdtempSync(join(tmpdir(), 'intentmail-mcp-transport-'));
+const oldMask = process.umask();
+process.env.INTENTMAIL_DB_PATH = join(root, 'mail.db');
+const { initDatabase, closeDatabase, getDatabase } = await import('../storage/database.js');
+const { runMigrations } = await import('../storage/migrations.js');
+const { issueAccessGrant, revokeAccessGrant } = await import('./access.js');
+const { writeAccessTokenFile } = await import('./credential-file.js');
+const tokenFile = join(root, 'client.token');
+
+beforeAll(async () => {
+  await initDatabase(); runMigrations();
+  getDatabase().exec(`INSERT INTO accounts (id, provider, backend, email) VALUES
+    (1, 'imap', 'imap', 'first@example.invalid'), (2, 'imap', 'imap', 'second@example.invalid');
+    INSERT INTO emails (id, account_id, provider_message_id, from_address, to_addresses, subject, date) VALUES
+    (11, 1, 'one', 'first@example.invalid', '[]', 'first account fixture', '2026-01-01'),
+    (21, 2, 'two', 'second@example.invalid', '[]', 'second account fixture', '2026-01-02');`);
+});
+afterAll(() => { closeDatabase(); process.umask(oldMask); rmSync(root, { recursive: true, force: true }); });
+
+function connection(file: string) {
+  const transport = new StdioClientTransport({
+    command: process.execPath, args: ['--import', 'tsx', 'src/index.ts'], stderr: 'pipe',
+    env: { PATH: process.env.PATH ?? '', HOME: root, INTENTMAIL_DB_PATH: join(root, 'mail.db'), INTENTMAIL_ACCESS_TOKEN_FILE: file },
+  });
+  let stderr = '';
+  transport.stderr?.on('data', chunk => { stderr += String(chunk); });
+  const client = new Client({ name: 'synthetic-authorization-test', version: '1.0.0' });
+  return { client, transport, stderr: () => stderr };
+}
+
+describe('real MCP stdio authorization', () => {
+  it('filters discovery, denies writes and account escape, rereads rotated files and observes durable revocation', async () => {
+    const first = issueAccessGrant({ label: 'first transport fixture', accountIds: [1] });
+    const second = issueAccessGrant({ label: 'second transport fixture', accountIds: [2] });
+    writeAccessTokenFile(tokenFile, first.token);
+    const connectionState = connection(tokenFile);
+    const { client, transport } = connectionState;
+    try {
+      await client.connect(transport);
+      const names = (await client.listTools()).tools.map(tool => tool.name);
+      expect(names).toContain('mail_search'); expect(names).not.toContain('mail_send'); expect(names).not.toContain('mail_action');
+      const result = await client.callTool({ name: 'mail_search', arguments: {} });
+      expect(JSON.stringify(result)).toContain('first account fixture'); expect(JSON.stringify(result)).not.toContain('second account fixture');
+      await expect(client.callTool({ name: 'mail_search', arguments: { accountId: 2 } })).rejects.toThrow('Access denied');
+      await expect(client.callTool({ name: 'mail_action', arguments: { emailId: 11, op: 'archive' } })).rejects.toThrow('Access denied');
+      // Rotation by the private file owner takes effect on the next request.
+      writeFileSync(tokenFile, `${second.token}\n`, { mode: 0o600 });
+      const rotated = await client.callTool({ name: 'mail_search', arguments: {} });
+      expect(JSON.stringify(rotated)).toContain('second account fixture'); expect(JSON.stringify(rotated)).not.toContain('first account fixture');
+      revokeAccessGrant(second.grant.id);
+      await expect(client.listTools()).rejects.toThrow('Access denied');
+      await expect(client.callTool({ name: 'mail_search', arguments: {} })).rejects.toThrow('Access denied');
+      expect(connectionState.stderr()).not.toContain(first.token); expect(connectionState.stderr()).not.toContain(second.token);
+    } finally { await client.close(); }
+  }, 30_000);
+
+  it('refuses to start without a private credential file', async () => {
+    const { client, transport } = connection('');
+    try { await expect(client.connect(transport)).rejects.toThrow(); }
+    finally { await client.close(); }
+  }, 30_000);
+});

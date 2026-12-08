@@ -11,11 +11,15 @@
  * wrapper in api-server.ts just adapts Node's req/res to it.
  */
 
+import { z } from 'zod';
+import { requireAccess } from '../../security/access.js';
+import { authorizeToolCall } from '../../security/tool-policy.js';
 import { buildDailyDigest } from '../../ai/daily-digest.js';
 import { mailActionTool } from '../../mcp/tools/mail-action.js';
 import { mailDraftTool } from '../../mcp/tools/mail-draft.js';
 import { mailSendTool } from '../../mcp/tools/mail-send.js';
 import { mailListContextsTool } from '../../mcp/tools/mail-list-contexts.js';
+import { mailSearchTool } from '../../mcp/tools/mail-search.js';
 import { listAccounts } from '../../storage/services/account-storage.js';
 
 export interface ApiRequest {
@@ -35,10 +39,9 @@ function unwrapTool(result: { content: Array<{ text: string }> }): unknown {
   return JSON.parse(result.content[0].text);
 }
 
-function num(v: string | undefined): number | undefined {
+function num(v: string | undefined, max = Number.MAX_SAFE_INTEGER): number | undefined {
   if (v === undefined) return undefined;
-  const n = Number(v);
-  return Number.isFinite(n) ? n : undefined;
+  return z.coerce.number().int().positive().max(max).parse(v);
 }
 
 /**
@@ -46,49 +49,57 @@ function num(v: string | undefined): number | undefined {
  * translated to 400/500 by the caller.
  */
 export async function route(req: ApiRequest): Promise<ApiResponse> {
+  requireAccess();
   const { method, path } = req;
 
   // Health
   if (method === 'GET' && path === '/api/health') {
-    return { status: 200, body: { ok: true, service: 'intentmail-web-api' } };
+    return authorizeToolCall('health_check', {}, async () => ({ status: 200, body: { ok: true, service: 'intentmail-web-api', capabilities: requireAccess('read').capabilities } }));
   }
 
   // Accounts
   if (method === 'GET' && path === '/api/accounts') {
-    return { status: 200, body: { accounts: listAccounts() } };
+    return authorizeToolCall('mail_list_accounts', {}, async () => ({ status: 200, body: { accounts: listAccounts() } }));
   }
 
   // Daily digest — the read surface for the daily-review.
+  if (method === 'GET' && path === '/api/messages') {
+    return authorizeToolCall('mail_search', { accountId: num(req.query.accountId), query: req.query.query || undefined, limit: num(req.query.limit, 100) ?? 50 },
+      async args => ({ status: 200, body: unwrapTool(await mailSearchTool.handler(args)) }));
+  }
+
   if (method === 'GET' && path === '/api/digest') {
-    const digest = await buildDailyDigest({
-      accountId: num(req.query.accountId),
-      limit: num(req.query.limit),
-      unreadOnly: req.query.unreadOnly === 'true',
-      sinceHours: num(req.query.sinceHours),
-      useCache: req.query.useCache !== 'false',
+    return authorizeToolCall('mail_daily_digest', { accountId: num(req.query.accountId) }, async (args) => {
+      const digest = await buildDailyDigest({
+        accountId: args.accountId as number,
+        limit: num(req.query.limit, 200),
+        unreadOnly: req.query.unreadOnly === 'true',
+        sinceHours: num(req.query.sinceHours, 8760),
+        useCache: req.query.useCache !== 'false',
+      });
+      return { status: 200, body: digest };
     });
-    return { status: 200, body: digest };
   }
 
   // Available context handles (for @-mention autocomplete).
   if (method === 'GET' && path === '/api/contexts') {
-    return { status: 200, body: unwrapTool(await mailListContextsTool.handler({})) };
+    return authorizeToolCall('mail_list_contexts', {}, async (args) => ({ status: 200, body: unwrapTool(await mailListContextsTool.handler(args)) }));
   }
 
   // Write action — same handler as mail_action.
   if (method === 'POST' && path === '/api/action') {
-    return { status: 200, body: unwrapTool(await mailActionTool.handler(req.body)) };
+    return authorizeToolCall('mail_action', req.body, async (args) => ({ status: 200, body: unwrapTool(await mailActionTool.handler(args)) }));
   }
 
   // Draft (never auto-sends) — same handler as mail_draft.
   if (method === 'POST' && path === '/api/draft') {
-    return { status: 200, body: unwrapTool(await mailDraftTool.handler(req.body)) };
+    return authorizeToolCall('mail_draft', req.body, async (args) => ({ status: 200, body: unwrapTool(await mailDraftTool.handler(args)) }));
   }
 
   // Send — same handler as mail_send.
   if (method === 'POST' && path === '/api/send') {
-    return { status: 200, body: unwrapTool(await mailSendTool.handler(req.body)) };
+    return authorizeToolCall('mail_send', req.body, async (args) => ({ status: 200, body: unwrapTool(await mailSendTool.handler(args)) }));
   }
 
-  return { status: 404, body: { error: `No route for ${method} ${path}` } };
+  return { status: 404, body: { error: 'Route not found' } };
 }

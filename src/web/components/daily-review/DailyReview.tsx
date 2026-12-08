@@ -136,7 +136,7 @@ export function CategoryGroup({
   );
 }
 
-export function DailyReview({ accountId }: { accountId?: number }) {
+export function DailyReview({ accountId, canWrite = false }: { accountId?: number; canWrite?: boolean }) {
   const { digest, loading, error, doneIds, act, reload } = useDigest({ accountId });
 
   if (loading) return <div className="im-wrap"><div className="im-empty">Loading your daily review…</div></div>;
@@ -161,7 +161,7 @@ export function DailyReview({ accountId }: { accountId?: number }) {
         <div className="im-suggestion" key={i}>💡 {s}</div>
       ))}
       {digest.groups.map((g) => (
-        <CategoryGroup key={g.category} group={g} doneIds={doneIds} onAction={act} />
+        <CategoryGroup key={g.category} group={canWrite ? g : { ...g, emails: g.emails.map(email => ({ ...email, actions: [] })) }} doneIds={doneIds} onAction={act} />
       ))}
     </div>
   );
