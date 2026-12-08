@@ -32,6 +32,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:cov": "vitest run --coverage",
+    "corpus": "tsx src/benchmarks/generate.ts",
     "test:mutation": "stryker run",
     "prepare": "husky",
     "prepublishOnly": "npm run build"

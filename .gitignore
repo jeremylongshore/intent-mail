@@ -50,6 +50,7 @@ logs/
 # Coverage reports
 coverage/
 .nyc_output/
+.benchmark/
 
 # Mutation testing (Stryker) artifacts
 reports/mutation/
