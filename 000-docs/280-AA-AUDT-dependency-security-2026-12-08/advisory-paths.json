@@ -1,0 +1,2047 @@
+{
+  "date": "2026-12-08",
+  "beforeLockSha256": "cc4c5339de40120382e4472ee22e7c849fab16fd76637dc60e7aca9016129521",
+  "afterLockSha256": "d6dd43417f21a28ef5649fd80e0b5f1a9ecc5b0f30de3cd4a70a79df89d42b20",
+  "findings": [
+    {
+      "package": "@eslint/config-array",
+      "severity": "moderate",
+      "direct": false,
+      "via": [
+        "minimatch"
+      ],
+      "fixAvailable": true,
+      "before": [
+        {
+          "path": "node_modules/@eslint/config-array",
+          "version": "0.23.7",
+          "scope": "development",
+          "dependencyPath": [
+            "eslint",
+            "@eslint/config-array"
+          ]
+        }
+      ],
+      "after": [
+        {
+          "path": "node_modules/@eslint/config-array",
+          "version": "0.23.7",
+          "scope": "development"
+        }
+      ],
+      "remainingPackageFinding": null
+    },
+    {
+      "package": "@hono/node-server",
+      "severity": "moderate",
+      "direct": false,
+      "via": [
+        {
+          "source": 1243661,
+          "name": "@hono/node-server",
+          "dependency": "@hono/node-server",
+          "title": "@hono/node-server: `serveStatic` decodes the request path a second time, leading to bypass of middleware on static paths",
+          "url": "https://github.com/advisories/GHSA-rmxm-3fg6-px4f",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-174"
+          ],
+          "cvss": {
+            "score": 5.3,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"
+          },
+          "range": ">=1.19.10 <2.1.3"
+        },
+        {
+          "source": 1246357,
+          "name": "@hono/node-server",
+          "dependency": "@hono/node-server",
+          "title": "@hono/node-server: Backslash in the request path is parsed as a path separator, bypassing path-based access control at a reverse proxy",
+          "url": "https://github.com/advisories/GHSA-jpvv-r467-5p4w",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-436"
+          ],
+          "cvss": {
+            "score": 5.3,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"
+          },
+          "range": "<1.19.18"
+        }
+      ],
+      "fixAvailable": true,
+      "before": [
+        {
+          "path": "node_modules/@hono/node-server",
+          "version": "1.19.17",
+          "scope": "production-installed",
+          "dependencyPath": [
+            "@modelcontextprotocol/sdk",
+            "@hono/node-server"
+          ]
+        }
+      ],
+      "after": [
+        {
+          "path": "node_modules/@hono/node-server",
+          "version": "2.1.11",
+          "scope": "production-installed"
+        }
+      ],
+      "remainingPackageFinding": null
+    },
+    {
+      "package": "@stryker-mutator/core",
+      "severity": "moderate",
+      "direct": true,
+      "via": [
+        "minimatch"
+      ],
+      "fixAvailable": false,
+      "before": [
+        {
+          "path": "node_modules/@stryker-mutator/core",
+          "version": "10.1.1",
+          "scope": "development",
+          "dependencyPath": [
+            "@stryker-mutator/core"
+          ]
+        }
+      ],
+      "after": [
+        {
+          "path": "node_modules/@stryker-mutator/core",
+          "version": "10.1.1",
+          "scope": "development"
+        }
+      ],
+      "remainingPackageFinding": null
+    },
+    {
+      "package": "@stryker-mutator/vitest-runner",
+      "severity": "moderate",
+      "direct": true,
+      "via": [
+        "@stryker-mutator/core"
+      ],
+      "fixAvailable": false,
+      "before": [
+        {
+          "path": "node_modules/@stryker-mutator/vitest-runner",
+          "version": "10.1.1",
+          "scope": "development",
+          "dependencyPath": [
+            "@stryker-mutator/vitest-runner"
+          ]
+        }
+      ],
+      "after": [
+        {
+          "path": "node_modules/@stryker-mutator/vitest-runner",
+          "version": "10.1.1",
+          "scope": "development"
+        }
+      ],
+      "remainingPackageFinding": null
+    },
+    {
+      "package": "@typescript-eslint/eslint-plugin",
+      "severity": "moderate",
+      "direct": false,
+      "via": [
+        "@typescript-eslint/type-utils",
+        "@typescript-eslint/utils"
+      ],
+      "fixAvailable": true,
+      "before": [
+        {
+          "path": "node_modules/@typescript-eslint/eslint-plugin",
+          "version": "8.74.0",
+          "scope": "development",
+          "dependencyPath": [
+            "typescript-eslint",
+            "@typescript-eslint/eslint-plugin"
+          ]
+        }
+      ],
+      "after": [
+        {
+          "path": "node_modules/@typescript-eslint/eslint-plugin",
+          "version": "8.74.0",
+          "scope": "development"
+        }
+      ],
+      "remainingPackageFinding": null
+    },
+    {
+      "package": "@typescript-eslint/parser",
+      "severity": "moderate",
+      "direct": false,
+      "via": [
+        "@typescript-eslint/typescript-estree"
+      ],
+      "fixAvailable": true,
+      "before": [
+        {
+          "path": "node_modules/@typescript-eslint/parser",
+          "version": "8.74.0",
+          "scope": "development",
+          "dependencyPath": [
+            "typescript-eslint",
+            "@typescript-eslint/parser"
+          ]
+        }
+      ],
+      "after": [
+        {
+          "path": "node_modules/@typescript-eslint/parser",
+          "version": "8.74.0",
+          "scope": "development"
+        }
+      ],
+      "remainingPackageFinding": null
+    },
+    {
+      "package": "@typescript-eslint/type-utils",
+      "severity": "moderate",
+      "direct": false,
+      "via": [
+        "@typescript-eslint/typescript-estree",
+        "@typescript-eslint/utils"
+      ],
+      "fixAvailable": true,
+      "before": [
+        {
+          "path": "node_modules/@typescript-eslint/type-utils",
+          "version": "8.74.0",
+          "scope": "development",
+          "dependencyPath": [
+            "typescript-eslint",
+            "@typescript-eslint/eslint-plugin",
+            "@typescript-eslint/type-utils"
+          ]
+        }
+      ],
+      "after": [
+        {
+          "path": "node_modules/@typescript-eslint/type-utils",
+          "version": "8.74.0",
+          "scope": "development"
+        }
+      ],
+      "remainingPackageFinding": null
+    },
+    {
+      "package": "@typescript-eslint/typescript-estree",
+      "severity": "moderate",
+      "direct": false,
+      "via": [
+        "minimatch"
+      ],
+      "fixAvailable": true,
+      "before": [
+        {
+          "path": "node_modules/@typescript-eslint/typescript-estree",
+          "version": "8.74.0",
+          "scope": "development",
+          "dependencyPath": [
+            "typescript-eslint",
+            "@typescript-eslint/typescript-estree"
+          ]
+        }
+      ],
+      "after": [
+        {
+          "path": "node_modules/@typescript-eslint/typescript-estree",
+          "version": "8.74.0",
+          "scope": "development"
+        }
+      ],
+      "remainingPackageFinding": null
+    },
+    {
+      "package": "@typescript-eslint/utils",
+      "severity": "moderate",
+      "direct": false,
+      "via": [
+        "@typescript-eslint/typescript-estree"
+      ],
+      "fixAvailable": true,
+      "before": [
+        {
+          "path": "node_modules/@typescript-eslint/utils",
+          "version": "8.74.0",
+          "scope": "development",
+          "dependencyPath": [
+            "typescript-eslint",
+            "@typescript-eslint/utils"
+          ]
+        }
+      ],
+      "after": [
+        {
+          "path": "node_modules/@typescript-eslint/utils",
+          "version": "8.74.0",
+          "scope": "development"
+        }
+      ],
+      "remainingPackageFinding": null
+    },
+    {
+      "package": "body-parser",
+      "severity": "high",
+      "direct": false,
+      "via": [
+        {
+          "source": 1243074,
+          "name": "body-parser",
+          "dependency": "body-parser",
+          "title": "body-parser vulnerable to Denial of Service via trailing bytes after a compressed request body",
+          "url": "https://github.com/advisories/GHSA-27r3-jxmh-p828",
+          "severity": "high",
+          "cwe": [
+            "CWE-248"
+          ],
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          },
+          "range": ">=2.0.0 <2.4.0"
+        }
+      ],
+      "fixAvailable": true,
+      "before": [
+        {
+          "path": "node_modules/body-parser",
+          "version": "2.3.0",
+          "scope": "production-installed",
+          "dependencyPath": [
+            "@modelcontextprotocol/sdk",
+            "express",
+            "body-parser"
+          ]
+        }
+      ],
+      "after": [
+        {
+          "path": "node_modules/body-parser",
+          "version": "2.4.0",
+          "scope": "production-installed"
+        }
+      ],
+      "remainingPackageFinding": null
+    },
+    {
+      "package": "brace-expansion",
+      "severity": "high",
+      "direct": false,
+      "via": [
+        {
+          "source": 1240101,
+          "name": "brace-expansion",
+          "dependency": "brace-expansion",
+          "title": "brace-expansion: Quadratic-time expansion of the `{a},b}` rewrite causes CPU denial of service",
+          "url": "https://github.com/advisories/GHSA-q2hr-2g5m-vwhr",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-400",
+            "CWE-407"
+          ],
+          "cvss": {
+            "score": 5.3,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L"
+          },
+          "range": ">=2.0.0 <2.1.7"
+        },
+        {
+          "source": 1240105,
+          "name": "brace-expansion",
+          "dependency": "brace-expansion",
+          "title": "brace-expansion: DoS via uncontrolled recursion on nested brace groups causing stack exhaustion",
+          "url": "https://github.com/advisories/GHSA-qhr7-859c-m2p7",
+          "severity": "high",
+          "cwe": [
+            "CWE-400",
+            "CWE-674"
+          ],
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          },
+          "range": ">=2.0.0 <2.1.6"
+        },
+        {
+          "source": 1240109,
+          "name": "brace-expansion",
+          "dependency": "brace-expansion",
+          "title": "brace-expansion: DoS via uncontrolled recursion in parseCommaParts causing stack exhaustion",
+          "url": "https://github.com/advisories/GHSA-6j4f-fj2g-mc7p",
+          "severity": "high",
+          "cwe": [
+            "CWE-400",
+            "CWE-674"
+          ],
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          },
+          "range": ">=2.0.0 <2.1.5"
+        }
+      ],
+      "fixAvailable": true,
+      "before": [
+        {
+          "path": "node_modules/brace-expansion",
+          "version": "2.1.4",
+          "scope": "production-installed",
+          "dependencyPath": [
+            "@stryker-mutator/core",
+            "minimatch",
+            "brace-expansion"
+          ]
+        }
+      ],
+      "after": [
+        {
+          "path": "node_modules/brace-expansion",
+          "version": "5.1.4",
+          "scope": "development"
+        }
+      ],
+      "remainingPackageFinding": null
+    },
+    {
+      "package": "chromium-bidi",
+      "severity": "high",
+      "direct": false,
+      "via": [
+        "zod"
+      ],
+      "fixAvailable": true,
+      "before": [
+        {
+          "path": "node_modules/chromium-bidi",
+          "version": "17.0.2",
+          "scope": "production-installed",
+          "dependencyPath": [
+            "puppeteer",
+            "chromium-bidi"
+          ]
+        }
+      ],
+      "after": [],
+      "remainingPackageFinding": null
+    },
+    {
+      "package": "cross-spawn",
+      "severity": "critical",
+      "direct": false,
+      "via": [
+        {
+          "source": 1250823,
+          "name": "cross-spawn",
+          "dependency": "cross-spawn",
+          "title": "cross-spawn: Command injection on Windows when spawning batch files",
+          "url": "https://github.com/advisories/GHSA-ghv9-86vm-4v8m",
+          "severity": "critical",
+          "cwe": [
+            "CWE-78"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": ">=7.0.0 <7.1.0"
+        },
+        {
+          "source": 1251546,
+          "name": "cross-spawn",
+          "dependency": "cross-spawn",
+          "title": "cross-spawn: Argument injection on Windows via backslashes before a double quote",
+          "url": "https://github.com/advisories/GHSA-m6qr-m48x-3xhh",
+          "severity": "high",
+          "cwe": [
+            "CWE-88"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": ">=7.0.4 <7.1.0"
+        },
+        {
+          "source": 1251581,
+          "name": "cross-spawn",
+          "dependency": "cross-spawn",
+          "title": "cross-spawn: Command injection on Windows when the command is not a plain program name or path",
+          "url": "https://github.com/advisories/GHSA-w3gc-668g-rf8f",
+          "severity": "high",
+          "cwe": [
+            "CWE-78"
+          ],
+          "cvss": {
+            "score": 8.1,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H"
+          },
+          "range": ">=7.0.0 <7.1.1"
+        }
+      ],
+      "fixAvailable": true,
+      "before": [
+        {
+          "path": "node_modules/cross-spawn",
+          "version": "7.0.6",
+          "scope": "production-installed",
+          "dependencyPath": [
+            "@modelcontextprotocol/sdk",
+            "cross-spawn"
+          ]
+        }
+      ],
+      "after": [
+        {
+          "path": "node_modules/cross-spawn",
+          "version": "7.1.2",
+          "scope": "production-installed"
+        }
+      ],
+      "remainingPackageFinding": null
+    },
+    {
+      "package": "eslint",
+      "severity": "moderate",
+      "direct": true,
+      "via": [
+        "@eslint/config-array",
+        "minimatch"
+      ],
+      "fixAvailable": true,
+      "before": [
+        {
+          "path": "node_modules/eslint",
+          "version": "10.16.0",
+          "scope": "development",
+          "dependencyPath": [
+            "eslint"
+          ]
+        }
+      ],
+      "after": [
+        {
+          "path": "node_modules/eslint",
+          "version": "10.16.0",
+          "scope": "development"
+        }
+      ],
+      "remainingPackageFinding": null
+    },
+    {
+      "package": "fast-uri",
+      "severity": "moderate",
+      "direct": false,
+      "via": [
+        {
+          "source": 1240091,
+          "name": "fast-uri",
+          "dependency": "fast-uri",
+          "title": "fast-uri vulnerable to inconsistent host case normalization via percent-encoded octets",
+          "url": "https://github.com/advisories/GHSA-hrr3-gc8f-f4qj",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-178"
+          ],
+          "cvss": {
+            "score": 4.8,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:N"
+          },
+          "range": ">=3.0.0 <3.1.8"
+        },
+        {
+          "source": 1243098,
+          "name": "fast-uri",
+          "dependency": "fast-uri",
+          "title": "fast-uri vulnerable to URI scheme spoofing via percent-encoded scheme decoding",
+          "url": "https://github.com/advisories/GHSA-w74x-v6f9-j3xg",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-172",
+            "CWE-180"
+          ],
+          "cvss": {
+            "score": 6.1,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"
+          },
+          "range": ">=3.0.0 <3.1.9"
+        },
+        {
+          "source": 1243101,
+          "name": "fast-uri",
+          "dependency": "fast-uri",
+          "title": "fast-uri vulnerable to improper path equivalence in relative reference normalization",
+          "url": "https://github.com/advisories/GHSA-xhq7-xmqj-769h",
+          "severity": "low",
+          "cwe": [
+            "CWE-41"
+          ],
+          "cvss": {
+            "score": 3.7,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:N"
+          },
+          "range": ">=3.0.0 <3.1.9"
+        },
+        {
+          "source": 1243104,
+          "name": "fast-uri",
+          "dependency": "fast-uri",
+          "title": "fast-uri vulnerable to host confusion via unchecked WHATWG host canonicalization",
+          "url": "https://github.com/advisories/GHSA-wjr9-j795-jxcr",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-20",
+            "CWE-436"
+          ],
+          "cvss": {
+            "score": 4.8,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:N"
+          },
+          "range": ">=3.1.3 <3.1.9"
+        },
+        {
+          "source": 1243107,
+          "name": "fast-uri",
+          "dependency": "fast-uri",
+          "title": "fast-uri vulnerable to scheme injection via an unescaped first-segment colon in suffix references",
+          "url": "https://github.com/advisories/GHSA-333x-w4r6-6crp",
+          "severity": "low",
+          "cwe": [
+            "CWE-41",
+            "CWE-116"
+          ],
+          "cvss": {
+            "score": 3.7,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:N"
+          },
+          "range": ">=3.0.0 <3.1.9"
+        }
+      ],
+      "fixAvailable": true,
+      "before": [
+        {
+          "path": "node_modules/fast-uri",
+          "version": "3.1.7",
+          "scope": "production-installed",
+          "dependencyPath": [
+            "@modelcontextprotocol/sdk",
+            "ajv",
+            "fast-uri"
+          ]
+        }
+      ],
+      "after": [
+        {
+          "path": "node_modules/fast-uri",
+          "version": "3.1.9",
+          "scope": "production-installed"
+        }
+      ],
+      "remainingPackageFinding": null
+    },
+    {
+      "package": "filelist",
+      "severity": "moderate",
+      "direct": false,
+      "via": [
+        "minimatch"
+      ],
+      "fixAvailable": true,
+      "before": [
+        {
+          "path": "node_modules/filelist",
+          "version": "1.0.6",
+          "scope": "development",
+          "dependencyPath": [
+            "vite-plugin-pwa",
+            "workbox-build",
+            "@trickfilm400/rollup-plugin-off-main-thread",
+            "ejs",
+            "jake",
+            "filelist"
+          ]
+        }
+      ],
+      "after": [
+        {
+          "path": "node_modules/filelist",
+          "version": "1.0.6",
+          "scope": "development"
+        }
+      ],
+      "remainingPackageFinding": null
+    },
+    {
+      "package": "glob",
+      "severity": "moderate",
+      "direct": false,
+      "via": [
+        {
+          "source": 1250742,
+          "name": "glob",
+          "dependency": "glob",
+          "title": "Glob: AbortSignal cancellation bypass allows post-timeout filesystem traversal",
+          "url": "https://github.com/advisories/GHSA-3g3m-2fjr-6pw4",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-400"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": ">=9.0.0 <13.0.7"
+        },
+        {
+          "source": 1250818,
+          "name": "glob",
+          "dependency": "glob",
+          "title": "Glob : `ignore` patterns lack the braceExpandMax limit applied to `pattern`",
+          "url": "https://github.com/advisories/GHSA-qxr8-q827-836c",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-400",
+            "CWE-405",
+            "CWE-770"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": ">=13.0.5 <=14.0.5"
+        },
+        {
+          "source": 1251594,
+          "name": "glob",
+          "dependency": "glob",
+          "title": "Glob: Absolute `ignore` pattern silently bypassed when `root`/`cwd` path contains braces",
+          "url": "https://github.com/advisories/GHSA-c6wh-w8c3-cv3g",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-20",
+            "CWE-693"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": "<=14.0.5"
+        },
+        "minimatch"
+      ],
+      "fixAvailable": {
+        "name": "vite-plugin-pwa",
+        "version": "1.1.0",
+        "isSemVerMajor": true
+      },
+      "before": [
+        {
+          "path": "node_modules/node-gyp/node_modules/glob",
+          "version": "13.0.6",
+          "scope": "production-installed",
+          "dependencyPath": [
+            "duckdb",
+            "node-gyp",
+            "make-fetch-happen",
+            "cacache",
+            "glob"
+          ]
+        },
+        {
+          "path": "node_modules/workbox-build/node_modules/glob",
+          "version": "11.1.0",
+          "scope": "development",
+          "dependencyPath": [
+            "vite-plugin-pwa",
+            "workbox-build",
+            "glob"
+          ]
+        }
+      ],
+      "after": [
+        {
+          "path": "node_modules/glob",
+          "version": "14.0.8",
+          "scope": "development"
+        }
+      ],
+      "remainingPackageFinding": null
+    },
+    {
+      "package": "hono",
+      "severity": "moderate",
+      "direct": false,
+      "via": [
+        {
+          "source": 1242595,
+          "name": "hono",
+          "dependency": "hono",
+          "title": "Hono: `serveStatic` decodes the request path a second time, leading to bypass of middleware on static paths",
+          "url": "https://github.com/advisories/GHSA-5r4p-p66f-jhc7",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-174"
+          ],
+          "cvss": {
+            "score": 5.3,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"
+          },
+          "range": ">=4.12.4 <4.13.11"
+        },
+        {
+          "source": 1246368,
+          "name": "hono",
+          "dependency": "hono",
+          "title": "Hono: `mount()` and `app.mount()` can forward a path that bypasses middleware scoped inside the mount prefix",
+          "url": "https://github.com/advisories/GHSA-4m76-xfj5-7975",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-288"
+          ],
+          "cvss": {
+            "score": 5.3,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"
+          },
+          "range": "<4.13.16"
+        },
+        {
+          "source": 1246369,
+          "name": "hono",
+          "dependency": "hono",
+          "title": "Hono: RegExpRouter skips wildcard middleware for some route sets and for paths with an encoded line terminator",
+          "url": "https://github.com/advisories/GHSA-h7mg-cq63-vhpq",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-863"
+          ],
+          "cvss": {
+            "score": 5.3,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"
+          },
+          "range": ">=4.1.4 <=4.13.15"
+        },
+        {
+          "source": 1246373,
+          "name": "hono",
+          "dependency": "hono",
+          "title": "Hono: `csrf()` does not check requests sent by hyperlink auditing (`text/ping`)",
+          "url": "https://github.com/advisories/GHSA-46wx-v44x-9hh2",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-352"
+          ],
+          "cvss": {
+            "score": 5.3,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:N/I:H/A:N"
+          },
+          "range": "<4.13.16"
+        },
+        {
+          "source": 1246374,
+          "name": "hono",
+          "dependency": "hono",
+          "title": "Hono: `validator('form')` skips validation for `multipart/form-data` requests with extra parameters",
+          "url": "https://github.com/advisories/GHSA-4h7h-rv7c-7m2v",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-20",
+            "CWE-1471"
+          ],
+          "cvss": {
+            "score": 5.3,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:L/A:N"
+          },
+          "range": ">=4.5.1 <=4.13.15"
+        },
+        {
+          "source": 1250776,
+          "name": "hono",
+          "dependency": "hono",
+          "title": "Hono: `css` helper does not escape a closing tag split between the template and an interpolated value, allowing HTML injection",
+          "url": "https://github.com/advisories/GHSA-3gg2-335m-rxc6",
+          "severity": "low",
+          "cwe": [
+            "CWE-79"
+          ],
+          "cvss": {
+            "score": 3.4,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:C/C:L/I:N/A:N"
+          },
+          "range": ">=3.12.0 <=4.13.15"
+        }
+      ],
+      "fixAvailable": true,
+      "before": [
+        {
+          "path": "node_modules/hono",
+          "version": "4.13.7",
+          "scope": "production-installed",
+          "dependencyPath": [
+            "@modelcontextprotocol/sdk",
+            "hono"
+          ]
+        }
+      ],
+      "after": [
+        {
+          "path": "node_modules/hono",
+          "version": "4.13.24",
+          "scope": "production-installed"
+        }
+      ],
+      "remainingPackageFinding": null
+    },
+    {
+      "package": "ip-address",
+      "severity": "moderate",
+      "direct": false,
+      "via": [
+        {
+          "source": 1240097,
+          "name": "ip-address",
+          "dependency": "ip-address",
+          "title": "ip-address: isInSubnet() and isHostInSubnet() compare addresses of different families as if they shared an address space, allowing an allowlist check to admit an address outside its range",
+          "url": "https://github.com/advisories/GHSA-j6r3-76f7-8jcv",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-697",
+            "CWE-843"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": "<=10.7.0"
+        },
+        {
+          "source": 1240098,
+          "name": "ip-address",
+          "dependency": "ip-address",
+          "title": "ip-address: Address6 builds a parse diagnostic proportional to the input with no length bound, allowing a single long string to stall or crash the process",
+          "url": "https://github.com/advisories/GHSA-h3mg-xc3c-68pw",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-400",
+            "CWE-770"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": "<=10.7.0"
+        },
+        {
+          "source": 1242883,
+          "name": "ip-address",
+          "dependency": "ip-address",
+          "title": "ip-address: Address6 matches a zone identifier in quadratic time ahead of its length limit, allowing a single long string to stall the process",
+          "url": "https://github.com/advisories/GHSA-rxp7-6hxx-x8q5",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-1333"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": "<=10.7.3"
+        }
+      ],
+      "fixAvailable": true,
+      "before": [
+        {
+          "path": "node_modules/ip-address",
+          "version": "10.7.0",
+          "scope": "production-installed",
+          "dependencyPath": [
+            "@modelcontextprotocol/sdk",
+            "express-rate-limit",
+            "ip-address"
+          ]
+        }
+      ],
+      "after": [
+        {
+          "path": "node_modules/ip-address",
+          "version": "10.7.7",
+          "scope": "production-installed"
+        }
+      ],
+      "remainingPackageFinding": null
+    },
+    {
+      "package": "minimatch",
+      "severity": "moderate",
+      "direct": false,
+      "via": [
+        {
+          "source": 1244623,
+          "name": "minimatch",
+          "dependency": "minimatch",
+          "title": "minimatch has potential denial of service via globparts amplification",
+          "url": "https://github.com/advisories/GHSA-g3hv-75wg-m249",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-405"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": ">=7.0.0 <11.0.1"
+        },
+        {
+          "source": 1251034,
+          "name": "minimatch",
+          "dependency": "minimatch",
+          "title": "minimatch: minimatch.escape() output matches more or less than the literal input",
+          "url": "https://github.com/advisories/GHSA-c859-jr93-m5j4",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-116"
+          ],
+          "cvss": {
+            "score": 5.4,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:L/A:N"
+          },
+          "range": ">=7.4.0 <=11.0.7"
+        }
+      ],
+      "fixAvailable": {
+        "name": "vite-plugin-pwa",
+        "version": "1.1.0",
+        "isSemVerMajor": true
+      },
+      "before": [
+        {
+          "path": "node_modules/minimatch",
+          "version": "9.0.9",
+          "scope": "production-installed",
+          "dependencyPath": [
+            "@stryker-mutator/core",
+            "minimatch"
+          ]
+        }
+      ],
+      "after": [
+        {
+          "path": "node_modules/minimatch",
+          "version": "11.0.11",
+          "scope": "development"
+        }
+      ],
+      "remainingPackageFinding": null
+    },
+    {
+      "package": "proxy-addr",
+      "severity": "critical",
+      "direct": false,
+      "via": [
+        {
+          "source": 1241210,
+          "name": "proxy-addr",
+          "dependency": "proxy-addr",
+          "title": "proxy-addr vulnerable to IP spoofing via IPv4-mapped IPv6 trust subnet",
+          "url": "https://github.com/advisories/GHSA-jqcg-44mw-7w3h",
+          "severity": "critical",
+          "cwe": [
+            "CWE-290",
+            "CWE-348",
+            "CWE-697"
+          ],
+          "cvss": {
+            "score": 9.1,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"
+          },
+          "range": ">=1.1.0 <2.0.8"
+        }
+      ],
+      "fixAvailable": true,
+      "before": [
+        {
+          "path": "node_modules/proxy-addr",
+          "version": "2.0.7",
+          "scope": "production-installed",
+          "dependencyPath": [
+            "@modelcontextprotocol/sdk",
+            "express",
+            "proxy-addr"
+          ]
+        }
+      ],
+      "after": [
+        {
+          "path": "node_modules/proxy-addr",
+          "version": "2.0.8",
+          "scope": "production-installed"
+        }
+      ],
+      "remainingPackageFinding": null
+    },
+    {
+      "package": "puppeteer",
+      "severity": "high",
+      "direct": true,
+      "via": [
+        "chromium-bidi",
+        "puppeteer-core"
+      ],
+      "fixAvailable": true,
+      "before": [
+        {
+          "path": "node_modules/puppeteer",
+          "version": "25.12.0",
+          "scope": "production-installed",
+          "dependencyPath": [
+            "puppeteer"
+          ]
+        }
+      ],
+      "after": [],
+      "remainingPackageFinding": null
+    },
+    {
+      "package": "puppeteer-core",
+      "severity": "high",
+      "direct": false,
+      "via": [
+        "chromium-bidi"
+      ],
+      "fixAvailable": true,
+      "before": [
+        {
+          "path": "node_modules/puppeteer-core",
+          "version": "25.12.0",
+          "scope": "production-installed",
+          "dependencyPath": [
+            "puppeteer",
+            "puppeteer-core"
+          ]
+        }
+      ],
+      "after": [],
+      "remainingPackageFinding": null
+    },
+    {
+      "package": "qs",
+      "severity": "moderate",
+      "direct": false,
+      "via": [
+        {
+          "source": 1243687,
+          "name": "qs",
+          "dependency": "qs",
+          "title": "qs : qs.stringify with arrayFormat 'comma' throws an uncaught TypeError on array elements carrying a non-callable own toString (DoS)",
+          "url": "https://github.com/advisories/GHSA-6pq8-jhm2-2vcw",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-248",
+            "CWE-704"
+          ],
+          "cvss": {
+            "score": 5.3,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L"
+          },
+          "range": ">=6.7.0 <=6.16.0"
+        }
+      ],
+      "fixAvailable": true,
+      "before": [
+        {
+          "path": "node_modules/qs",
+          "version": "6.16.0",
+          "scope": "production-installed",
+          "dependencyPath": [
+            "@modelcontextprotocol/sdk",
+            "express",
+            "qs"
+          ]
+        }
+      ],
+      "after": [
+        {
+          "path": "node_modules/qs",
+          "version": "6.17.1",
+          "scope": "production-installed"
+        }
+      ],
+      "remainingPackageFinding": null
+    },
+    {
+      "package": "serialize-javascript",
+      "severity": "low",
+      "direct": false,
+      "via": [
+        {
+          "source": 1243082,
+          "name": "serialize-javascript",
+          "dependency": "serialize-javascript",
+          "title": "Serialize JavaScript: Cross-site scripting (XSS) via unescaped </script at the end of a serialized function body",
+          "url": "https://github.com/advisories/GHSA-m5mm-p8h7-m29v",
+          "severity": "low",
+          "cwe": [
+            "CWE-79"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": "<7.1.3"
+        }
+      ],
+      "fixAvailable": true,
+      "before": [
+        {
+          "path": "node_modules/serialize-javascript",
+          "version": "7.0.6",
+          "scope": "development",
+          "dependencyPath": [
+            "vite-plugin-pwa",
+            "workbox-build",
+            "@rollup/plugin-terser",
+            "serialize-javascript"
+          ]
+        }
+      ],
+      "after": [
+        {
+          "path": "node_modules/serialize-javascript",
+          "version": "7.1.5",
+          "scope": "development"
+        }
+      ],
+      "remainingPackageFinding": null
+    },
+    {
+      "package": "source-map-js",
+      "severity": "high",
+      "direct": false,
+      "via": [
+        {
+          "source": 1241209,
+          "name": "source-map-js",
+          "dependency": "source-map-js",
+          "title": "source-map-js allows event-loop denial of service through indexed source-map section offsets",
+          "url": "https://github.com/advisories/GHSA-68fv-2mgg-jv7q",
+          "severity": "high",
+          "cwe": [
+            "CWE-1284"
+          ],
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          },
+          "range": ">=1.0.0 <1.2.2"
+        }
+      ],
+      "fixAvailable": true,
+      "before": [
+        {
+          "path": "node_modules/source-map-js",
+          "version": "1.2.1",
+          "scope": "development",
+          "dependencyPath": [
+            "@vitest/coverage-v8",
+            "magicast",
+            "source-map-js"
+          ]
+        }
+      ],
+      "after": [
+        {
+          "path": "node_modules/source-map-js",
+          "version": "1.3.0",
+          "scope": "development"
+        }
+      ],
+      "remainingPackageFinding": null
+    },
+    {
+      "package": "tar",
+      "severity": "high",
+      "direct": false,
+      "via": [
+        {
+          "source": 1251052,
+          "name": "tar",
+          "dependency": "tar",
+          "title": "node-tar UnpackSync never completes sync-stream extraction after any failing entry (PEND/UNPEND imbalance)",
+          "url": "https://github.com/advisories/GHSA-25mm-r35j-6hgm",
+          "severity": "high",
+          "cwe": [
+            "CWE-667",
+            "CWE-696",
+            "CWE-911"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": ">=7.5.22 <8.0.0"
+        },
+        {
+          "source": 1251100,
+          "name": "tar",
+          "dependency": "tar",
+          "title": "node-tar: Symlink containment bypass via nested symlink + '..' (lexical linkpath check)",
+          "url": "https://github.com/advisories/GHSA-mhqm-9wj8-w7r4",
+          "severity": "high",
+          "cwe": [
+            "CWE-22",
+            "CWE-59"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": "<8.0.0"
+        },
+        {
+          "source": 1251101,
+          "name": "tar",
+          "dependency": "tar",
+          "title": "node-tar: Symlink linkpath containment bypass via entry paths ending in '/.'",
+          "url": "https://github.com/advisories/GHSA-jmj2-9c5q-vw73",
+          "severity": "high",
+          "cwe": [
+            "CWE-22"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": ">=7.5.5 <8.0.0"
+        },
+        {
+          "source": 1251102,
+          "name": "tar",
+          "dependency": "tar",
+          "title": "node-tar: SymbolicLink extraction escapes the extraction directory on non-Windows hosts via a backslash separator differential",
+          "url": "https://github.com/advisories/GHSA-hqgx-p3r3-2cfg",
+          "severity": "high",
+          "cwe": [
+            "CWE-22",
+            "CWE-59"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": "<8.0.0"
+        },
+        {
+          "source": 1251103,
+          "name": "tar",
+          "dependency": "tar",
+          "title": "node-tar: Symlink linkpath escape check is lexical: '..' after an in-archive symlink creates symlinks outside the extraction directory",
+          "url": "https://github.com/advisories/GHSA-gvrf-jx37-rjv5",
+          "severity": "high",
+          "cwe": [
+            "CWE-22",
+            "CWE-59"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": "<8.0.0"
+        },
+        {
+          "source": 1251104,
+          "name": "tar",
+          "dependency": "tar",
+          "title": "node-tar: Nested symlink target can escape node-tar extraction root",
+          "url": "https://github.com/advisories/GHSA-6wwr-g865-f46r",
+          "severity": "high",
+          "cwe": [
+            "CWE-59"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": ">=7.5.22 <8.0.0"
+        },
+        {
+          "source": 1251105,
+          "name": "tar",
+          "dependency": "tar",
+          "title": "node-tar: Symlink target escapes the extraction directory through an in-archive symlink chain",
+          "url": "https://github.com/advisories/GHSA-4pf9-5fpx-xmr6",
+          "severity": "high",
+          "cwe": [
+            "CWE-22",
+            "CWE-59"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": ">=7.5.5 <8.0.0"
+        },
+        {
+          "source": 1251106,
+          "name": "tar",
+          "dependency": "tar",
+          "title": "node-tar: Symlink containment bypass via chained symlinks lets tar.x() create links that resolve outside the extraction directory (regression since 7.5.5)",
+          "url": "https://github.com/advisories/GHSA-3wwj-8j6r-q339",
+          "severity": "high",
+          "cwe": [
+            "CWE-22",
+            "CWE-59"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": ">=7.5.5 <8.0.0"
+        },
+        {
+          "source": 1251107,
+          "name": "tar",
+          "dependency": "tar",
+          "title": "node-tar async extraction deadlocks permanently when an entry's linkpath is a hierarchical relative of its own path",
+          "url": "https://github.com/advisories/GHSA-98v3-7xjr-fg83",
+          "severity": "high",
+          "cwe": [
+            "CWE-667",
+            "CWE-833"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": ">=7.5.22 <8.0.0"
+        },
+        {
+          "source": 1251110,
+          "name": "tar",
+          "dependency": "tar",
+          "title": "node-tar: Incomplete NUL-byte truncation in ustar, GNU, and PAX names causes name differentials and async crashes",
+          "url": "https://github.com/advisories/GHSA-wpwg-r92p-fjjh",
+          "severity": "high",
+          "cwe": [
+            "CWE-158"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": "<8.0.0"
+        },
+        {
+          "source": 1251111,
+          "name": "tar",
+          "dependency": "tar",
+          "title": "node-tar parses PAX extended headers by newline-splitting instead of length-delimiting, causing record dropping and forged-field injection",
+          "url": "https://github.com/advisories/GHSA-rgjp-p5j7-w36x",
+          "severity": "high",
+          "cwe": [
+            "CWE-20",
+            "CWE-436"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": ">=7.5.0 <8.0.0"
+        },
+        {
+          "source": 1251112,
+          "name": "tar",
+          "dependency": "tar",
+          "title": "node-tar: Archive framing differential from PAX size still being applied to GNU/PAX meta entries via ReadEntry and related size/precedence inconsistencies",
+          "url": "https://github.com/advisories/GHSA-qv2w-fc3h-pm27",
+          "severity": "high",
+          "cwe": [
+            "CWE-436"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": "<8.0.0"
+        },
+        {
+          "source": 1251113,
+          "name": "tar",
+          "dependency": "tar",
+          "title": "node-tar: ReadEntry pending PAX size reapplication permits metadata-body file smuggling ",
+          "url": "https://github.com/advisories/GHSA-p96f-8xj2-g85p",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-436"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": ">=7.0.0 <8.0.0"
+        },
+        {
+          "source": 1251114,
+          "name": "tar",
+          "dependency": "tar",
+          "title": "node-tar: Newline injection in PAX extended-header records enables entry-attribute forgery (path overwrite → npm postinstall RCE on Windows)",
+          "url": "https://github.com/advisories/GHSA-mpg7-vg3p-wc3m",
+          "severity": "high",
+          "cwe": [
+            "CWE-22",
+            "CWE-93"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": "<8.0.0"
+        },
+        {
+          "source": 1251115,
+          "name": "tar",
+          "dependency": "tar",
+          "title": "node-tar: Global PAX extended header injects attacker-controlled linkpath into tar.Parser entries, bypassing strict-mode validation",
+          "url": "https://github.com/advisories/GHSA-ffhw-4r4q-5cwv",
+          "severity": "high",
+          "cwe": [
+            "CWE-20",
+            "CWE-345"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": "<8.0.0"
+        },
+        {
+          "source": 1251116,
+          "name": "tar",
+          "dependency": "tar",
+          "title": "node-tar: A small archive exhausts memory or CPU through path-reservation bookkeeping",
+          "url": "https://github.com/advisories/GHSA-7c32-79xj-j3jp",
+          "severity": "high",
+          "cwe": [
+            "CWE-401",
+            "CWE-407",
+            "CWE-770"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": "<8.0.2"
+        },
+        {
+          "source": 1251117,
+          "name": "tar",
+          "dependency": "tar",
+          "title": "node-tar crashes the process with an uncaught exception on a 4-byte zstd magic header when the Node runtime lacks native zstd",
+          "url": "https://github.com/advisories/GHSA-72fp-85cc-g945",
+          "severity": "high",
+          "cwe": [
+            "CWE-248",
+            "CWE-755"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": ">=7.5.22 <8.0.0"
+        },
+        {
+          "source": 1251118,
+          "name": "tar",
+          "dependency": "tar",
+          "title": "node-tar: Non-finite PAX size (Infinity) bypasses validation, causing extraction entry loss and an uncaught exception when re-packing",
+          "url": "https://github.com/advisories/GHSA-ph3c-p786-j4rp",
+          "severity": "high",
+          "cwe": [
+            "CWE-1284"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": ">=7.0.0 <7.5.24"
+        },
+        {
+          "source": 1251319,
+          "name": "tar",
+          "dependency": "tar",
+          "title": "node-tar PathReservations.getDirs() quadratic memory amplification via unbounded symlink linkpath depth — uncatchable OOM process kill",
+          "url": "https://github.com/advisories/GHSA-xm6h-2993-3ch9",
+          "severity": "high",
+          "cwe": [
+            "CWE-400"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": "<8.0.0"
+        },
+        {
+          "source": 1251320,
+          "name": "tar",
+          "dependency": "tar",
+          "title": "node-tar: Decompression within the ratio limit is buffered in memory without backpressure, and zero-size entries queue without bound",
+          "url": "https://github.com/advisories/GHSA-9hmx-4f52-v64x",
+          "severity": "high",
+          "cwe": [
+            "CWE-409",
+            "CWE-770"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": "<8.0.0"
+        },
+        {
+          "source": 1251643,
+          "name": "tar",
+          "dependency": "tar",
+          "title": "node-tar: Denial of service via unbounded memory allocation bypassing maxDecompressionRatio",
+          "url": "https://github.com/advisories/GHSA-9239-v992-p74f",
+          "severity": "high",
+          "cwe": [
+            "CWE-770"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": "<8.0.0"
+        },
+        {
+          "source": 1251785,
+          "name": "tar",
+          "dependency": "tar",
+          "title": "node-tar async extract: deep symlink linkpath reaches quadratic getDirs, causing uncatchable heap-exhaustion DoS",
+          "url": "https://github.com/advisories/GHSA-5qxq-cgm8-6j7r",
+          "severity": "high",
+          "cwe": [
+            "CWE-400",
+            "CWE-407"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": "<8.0.0"
+        },
+        {
+          "source": 1251786,
+          "name": "tar",
+          "dependency": "tar",
+          "title": "node-tar: Uncapped linkpath drives quadratic getDirs in async path reservation causing uncatchable OOM DoS",
+          "url": "https://github.com/advisories/GHSA-343g-5v7x-x325",
+          "severity": "high",
+          "cwe": [
+            "CWE-400",
+            "CWE-407"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": "<8.0.0"
+        }
+      ],
+      "fixAvailable": true,
+      "before": [
+        {
+          "path": "node_modules/tar",
+          "version": "7.5.22",
+          "scope": "production-installed",
+          "dependencyPath": [
+            "duckdb",
+            "@mapbox/node-pre-gyp",
+            "tar"
+          ]
+        }
+      ],
+      "after": [],
+      "remainingPackageFinding": null
+    },
+    {
+      "package": "terser",
+      "severity": "moderate",
+      "direct": false,
+      "via": [
+        {
+          "source": 1251040,
+          "name": "terser",
+          "dependency": "terser",
+          "title": "Terser: Input sourcemap sourcesContent leaks, revealing input source code",
+          "url": "https://github.com/advisories/GHSA-6jpm-p5cq-9q44",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-540"
+          ],
+          "cvss": {
+            "score": 5.3,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"
+          },
+          "range": ">=5.0.0 <5.51.3"
+        }
+      ],
+      "fixAvailable": true,
+      "before": [
+        {
+          "path": "node_modules/terser",
+          "version": "5.48.0",
+          "scope": "development",
+          "dependencyPath": [
+            "vite-plugin-pwa",
+            "workbox-build",
+            "@rollup/plugin-terser",
+            "terser"
+          ]
+        }
+      ],
+      "after": [
+        {
+          "path": "node_modules/terser",
+          "version": "5.51.4",
+          "scope": "development"
+        }
+      ],
+      "remainingPackageFinding": null
+    },
+    {
+      "package": "typed-rest-client",
+      "severity": "moderate",
+      "direct": false,
+      "via": [
+        "qs"
+      ],
+      "fixAvailable": true,
+      "before": [
+        {
+          "path": "node_modules/typed-rest-client",
+          "version": "2.3.1",
+          "scope": "development",
+          "dependencyPath": [
+            "@stryker-mutator/core",
+            "typed-rest-client"
+          ]
+        }
+      ],
+      "after": [
+        {
+          "path": "node_modules/typed-rest-client",
+          "version": "2.3.1",
+          "scope": "development"
+        }
+      ],
+      "remainingPackageFinding": null
+    },
+    {
+      "package": "typescript-eslint",
+      "severity": "moderate",
+      "direct": true,
+      "via": [
+        "@typescript-eslint/eslint-plugin",
+        "@typescript-eslint/parser",
+        "@typescript-eslint/typescript-estree",
+        "@typescript-eslint/utils"
+      ],
+      "fixAvailable": true,
+      "before": [
+        {
+          "path": "node_modules/typescript-eslint",
+          "version": "8.74.0",
+          "scope": "development",
+          "dependencyPath": [
+            "typescript-eslint"
+          ]
+        }
+      ],
+      "after": [
+        {
+          "path": "node_modules/typescript-eslint",
+          "version": "8.74.0",
+          "scope": "development"
+        }
+      ],
+      "remainingPackageFinding": null
+    },
+    {
+      "package": "undici",
+      "severity": "high",
+      "direct": false,
+      "via": [
+        {
+          "source": 1243079,
+          "name": "undici",
+          "dependency": "undici",
+          "title": "undici vulnerable to Denial of Service via unbounded memory in the EventSource parser",
+          "url": "https://github.com/advisories/GHSA-4qv8-2p9j-2685",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-770"
+          ],
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          },
+          "range": ">=6.5.0 <6.29.1"
+        },
+        {
+          "source": 1243114,
+          "name": "undici",
+          "dependency": "undici",
+          "title": "undici vulnerable to Denial of Service via unhandled error on excessive content-encodings",
+          "url": "https://github.com/advisories/GHSA-xjj6-f33q-929c",
+          "severity": "high",
+          "cwe": [
+            "CWE-248",
+            "CWE-459"
+          ],
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          },
+          "range": ">=6.23.0 <6.29.1"
+        },
+        {
+          "source": 1243476,
+          "name": "undici",
+          "dependency": "undici",
+          "title": "undici vulnerable to TLS certificate validation bypass via dropped tls options in Agent",
+          "url": "https://github.com/advisories/GHSA-2m5v-pch6-74hx",
+          "severity": "high",
+          "cwe": [
+            "CWE-295"
+          ],
+          "cvss": {
+            "score": 7.4,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+          },
+          "range": ">=4.0.0 <6.29.1"
+        },
+        {
+          "source": 1243479,
+          "name": "undici",
+          "dependency": "undici",
+          "title": "undici vulnerable to Denial of Service via TLS 1.2 certificate-changing renegotiation",
+          "url": "https://github.com/advisories/GHSA-qrxm-fqhp-jwvm",
+          "severity": "high",
+          "cwe": [
+            "CWE-248",
+            "CWE-617"
+          ],
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          },
+          "range": ">=4.2.1 <6.29.1"
+        },
+        {
+          "source": 1243482,
+          "name": "undici",
+          "dependency": "undici",
+          "title": "undici WebSocket client vulnerable to Denial of Service via unbounded automatic PONG buffering",
+          "url": "https://github.com/advisories/GHSA-9fm3-97px-rjf6",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-400",
+            "CWE-405",
+            "CWE-770"
+          ],
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          },
+          "range": ">=5.15.0 <6.29.1"
+        }
+      ],
+      "fixAvailable": true,
+      "before": [
+        {
+          "path": "node_modules/undici",
+          "version": "6.28.1",
+          "scope": "production-installed",
+          "dependencyPath": [
+            "discord.js",
+            "undici"
+          ]
+        }
+      ],
+      "after": [
+        {
+          "path": "node_modules/undici",
+          "version": "6.29.2",
+          "scope": "production-installed"
+        }
+      ],
+      "remainingPackageFinding": null
+    },
+    {
+      "package": "vite-plugin-pwa",
+      "severity": "moderate",
+      "direct": true,
+      "via": [
+        "workbox-build"
+      ],
+      "fixAvailable": {
+        "name": "vite-plugin-pwa",
+        "version": "1.1.0",
+        "isSemVerMajor": true
+      },
+      "before": [
+        {
+          "path": "node_modules/vite-plugin-pwa",
+          "version": "1.3.0",
+          "scope": "development",
+          "dependencyPath": [
+            "vite-plugin-pwa"
+          ]
+        }
+      ],
+      "after": [
+        {
+          "path": "node_modules/vite-plugin-pwa",
+          "version": "1.3.0",
+          "scope": "development"
+        }
+      ],
+      "remainingPackageFinding": null
+    },
+    {
+      "package": "workbox-build",
+      "severity": "moderate",
+      "direct": false,
+      "via": [
+        "glob"
+      ],
+      "fixAvailable": {
+        "name": "vite-plugin-pwa",
+        "version": "1.1.0",
+        "isSemVerMajor": true
+      },
+      "before": [
+        {
+          "path": "node_modules/workbox-build",
+          "version": "7.4.1",
+          "scope": "development",
+          "dependencyPath": [
+            "vite-plugin-pwa",
+            "workbox-build"
+          ]
+        }
+      ],
+      "after": [
+        {
+          "path": "node_modules/workbox-build",
+          "version": "7.4.1",
+          "scope": "development"
+        }
+      ],
+      "remainingPackageFinding": null
+    },
+    {
+      "package": "ws",
+      "severity": "high",
+      "direct": false,
+      "via": [
+        {
+          "source": 1251030,
+          "name": "ws",
+          "dependency": "ws",
+          "title": "ws: Memory exhaustion DoS via unbounded automatic pong responses",
+          "url": "https://github.com/advisories/GHSA-37g9-w4hg-h9qr",
+          "severity": "high",
+          "cwe": [
+            "CWE-400",
+            "CWE-770"
+          ],
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          },
+          "range": ">=8.0.0 <8.23.0"
+        }
+      ],
+      "fixAvailable": true,
+      "before": [
+        {
+          "path": "node_modules/ws",
+          "version": "8.21.3",
+          "scope": "production-installed",
+          "dependencyPath": [
+            "ink",
+            "ws"
+          ]
+        }
+      ],
+      "after": [
+        {
+          "path": "node_modules/ws",
+          "version": "8.23.1",
+          "scope": "production-installed"
+        }
+      ],
+      "remainingPackageFinding": null
+    },
+    {
+      "package": "zod",
+      "severity": "high",
+      "direct": false,
+      "via": [
+        {
+          "source": 1243066,
+          "name": "zod",
+          "dependency": "zod",
+          "title": "Zod can exhaust memory while validating oversized constrained collections",
+          "url": "https://github.com/advisories/GHSA-mrhx-c7xc-m3w5",
+          "severity": "high",
+          "cwe": [
+            "CWE-770"
+          ],
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          },
+          "range": "<4.6.6"
+        }
+      ],
+      "fixAvailable": true,
+      "before": [
+        {
+          "path": "node_modules/chromium-bidi/node_modules/zod",
+          "version": "3.25.76",
+          "scope": "production-installed",
+          "dependencyPath": [
+            "puppeteer",
+            "chromium-bidi",
+            "zod"
+          ]
+        },
+        {
+          "path": "node_modules/zod",
+          "version": "4.6.7",
+          "scope": "production-installed",
+          "dependencyPath": [
+            "zod"
+          ]
+        }
+      ],
+      "after": [
+        {
+          "path": "node_modules/zod",
+          "version": "4.6.7",
+          "scope": "production-installed"
+        }
+      ],
+      "remainingPackageFinding": null
+    }
+  ]
+}

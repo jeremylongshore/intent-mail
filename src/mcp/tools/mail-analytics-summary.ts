@@ -130,7 +130,7 @@ Use syncFirst=true to ensure DuckDB has the latest data from SQLite.`,
     const input = MailAnalyticsSummaryInputSchema.parse(args);
 
     // Initialize DuckDB
-    initDuckDB();
+    await initDuckDB();
 
     // Sync if requested
     if (input.syncFirst) {

@@ -1,0 +1,34 @@
+{
+  "date": "2026-12-08",
+  "node": "v22.23.1",
+  "npm": "12.0.1",
+  "beforeCommit": "f94a9945fa93aba2fe80bd665bf7c5d2049badd9",
+  "lockSha256": "d6dd43417f21a28ef5649fd80e0b5f1a9ecc5b0f30de3cd4a70a79df89d42b20",
+  "npmBefore": {
+    "info": 0,
+    "low": 1,
+    "moderate": 22,
+    "high": 10,
+    "critical": 2,
+    "total": 35
+  },
+  "npmAfter": {
+    "info": 0,
+    "low": 0,
+    "moderate": 0,
+    "high": 0,
+    "critical": 0,
+    "total": 0
+  },
+  "githubAlertCount": 42,
+  "githubUniqueAdvisories": 36,
+  "githubMatchingBefore": 7,
+  "githubMatchingAfter": 0,
+  "files": {
+    "advisory-paths.json": "2dffff310301bd211f1efd965df2dfee161b51808bc94d36ad61e7c4691b7e64",
+    "github-reconciliation.json": "ff6758def8cd81fd20ed3425dc40d6ae2a0f60e2b4e4c816d550425da1a166fd",
+    "npm-after.json": "32b7a84cd77adfa52231ff69bf5dbf6deb9f51b34f64675ac549642a5bb4ce04",
+    "npm-before.json": "ac621a5bb60032cf5431ddc315d10fd609d1bc91f334d45304e582439381419e",
+    "sbom.cdx.json.gz": "caa738921357e97113eaf8b68d0b505317e108201658e71c4f9caab202f117e4"
+  }
+}

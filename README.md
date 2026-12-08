@@ -55,7 +55,7 @@ cloud AI provider; choose local Ollama when content must remain local.
 ```bash
 git clone https://github.com/jeremylongshore/intent-mail
 cd intent-mail
-npm ci --omit=dev && npm run build   # build dist/ (the MCP server entry)
+npm ci && npm run build   # build dist/ (the MCP server entry)
 ```
 
 The plugin manifest is `.claude-plugin/plugin.json`; it wires the local
@@ -515,6 +515,6 @@ Apache-2.0 — see [LICENSE](./LICENSE).
 
 ---
 
-**Stack**: TypeScript, Node.js 20, SQLite, MCP SDK, Gmail API, Microsoft Graph
+**Stack**: TypeScript, Node.js 22.18+ (or 24.11+), SQLite, MCP SDK, Gmail API, Microsoft Graph
 
 **Status**: Alpha. Breaking changes expected.

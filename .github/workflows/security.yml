@@ -1,7 +1,7 @@
 name: Security
 
 # L5 security-scan layer (tests/TESTING.md "Backlog → L5 security").
-# Two independent jobs: gitleaks secret scan + OSV dependency scan.
+# Gitleaks, blocking npm lockfile audit, and independent report-only OSV scan.
 # Warranted because this repo handles OAuth tokens.
 
 on:
@@ -35,15 +35,26 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
-      # REPORT-ONLY: OSV currently surfaces 5 fix=NONE advisories in the
-      # duckdb / node-gyp native build chain — documented and accepted in
-      # tests/TESTING.md. `continue-on-error` is on the STEP (not the job) so a
-      # non-zero OSV exit doesn't mark the check red; the job still concludes
-      # green while the scan output stays visible. Remove this once the
-      # build-chain advisories are resolved upstream to make OSV blocking.
+      # Independent report-only scanner. The npm-audit job below is blocking.
+      # See report 280 for the current dependency audit and SBOM; historical
+      # native-build exceptions do not waive the new npm gate.
       - name: Run OSV scanner
         continue-on-error: true
         uses: google/osv-scanner-action/osv-scanner-action@v2.7.1
         with:
           scan-args: |-
             --lockfile=package-lock.json
+
+  npm-audit:
+    name: Lockfile dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22.23.1'
+          cache: 'npm'
+      # Audit the complete lockfile, including build tooling and optional packages.
+      # Failure to reach the registry also fails this check; no ignore list.
+      - run: npm audit --package-lock-only --audit-level=low
+      - run: npm sbom --package-lock-only --sbom-format cyclonedx > "$RUNNER_TEMP/intentmail-sbom.cdx.json"

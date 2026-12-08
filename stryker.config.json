@@ -1,9 +1,13 @@
 {
   "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
-  "_comment": "L3 mutation testing (tests/TESTING.md backlog). Scoped to the high-value pure-logic core so a baseline run is fast and meaningful. break:null = report-only for now (does NOT fail CI). See tests/TESTING.md § Backlog.",
+  "_comment": "L3 mutation testing (tests/TESTING.md backlog). Scoped to the high-value pure-logic core so a baseline run is fast and meaningful. break:null = report-only for now (does NOT fail CI). See tests/TESTING.md \u00a7 Backlog.",
   "packageManager": "npm",
   "testRunner": "vitest",
-  "reporters": ["html", "clear-text", "progress"],
+  "reporters": [
+    "html",
+    "clear-text",
+    "progress"
+  ],
   "coverageAnalysis": "perTest",
   "mutate": [
     "src/rules/engine.ts",
@@ -15,5 +19,12 @@
     "high": 80,
     "low": 60,
     "break": null
+  },
+  "ignorePatterns": [
+    "/!(src|tests|package.json|package-lock.json|tsconfig.json|vitest.config.ts)"
+  ],
+  "disableTypeChecks": "src/**/*.ts",
+  "vitest": {
+    "pool": "forks"
   }
 }

@@ -1,57 +1,23 @@
-# Multi-stage build for IntentMail MCP Server
-FROM node:20-alpine AS builder
-
-# Install build dependencies for native modules (better-sqlite3, keytar)
-RUN apk add --no-cache python3 make g++ libsecret-dev
-
+# DuckDB Neo 1.4.4 publishes glibc binaries; use Debian rather than musl/Alpine.
+FROM node:22.23.1-bookworm-slim AS builder
+RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ pkg-config libsecret-1-dev && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-
-# Copy package files
-COPY package*.json ./
-COPY tsconfig.json ./
-
-# Install dependencies
-RUN npm ci --ignore-scripts=false
-
-# Copy source code
+COPY package*.json tsconfig.json .npmrc ./
+RUN npm ci
 COPY src/ ./src/
-
-# Build TypeScript
 RUN npm run build
+# Preserve the native modules built above; pruning does not need install hooks.
+RUN npm prune --omit=dev --ignore-scripts
 
-# Production image
-FROM node:20-alpine
-
-# Install runtime dependencies for native modules
-RUN apk add --no-cache libsecret
-
+FROM node:22.23.1-bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends libsecret-1-0 && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-
-# Copy package files
-COPY package*.json ./
-
-# Install build deps, production dependencies, then remove build deps
-RUN apk add --no-cache --virtual .build-deps python3 make g++ libsecret-dev && \
-    npm ci --omit=dev && \
-    apk del .build-deps
-
-# Copy built application from builder
+COPY package*.json .npmrc ./
+COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
-
-# Create non-root user
-RUN addgroup -g 1001 -S nodejs && \
-    adduser -S nodejs -u 1001
-
-# Switch to non-root user
-USER nodejs
-
-# Expose port for Cloud Run
+USER node
 ENV PORT=8080
 EXPOSE 8080
-
-# Health check - verifies the built application exists
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
   CMD test -f dist/index.js || exit 1
-
-# Start server
 CMD ["node", "dist/index.js"]

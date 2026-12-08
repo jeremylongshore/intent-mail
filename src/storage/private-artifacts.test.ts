@@ -24,15 +24,15 @@ beforeAll(async () => {
     INSERT INTO attachments (id, email_id, filename, mime_type, size_bytes)
       VALUES (1, 1, 'fixture.txt', 'text/plain', 7), (2, 1, 'cache.txt', 'text/plain', 7);
   `);
-  initDuckDB();
+  await initDuckDB();
   await runDuckDB(`INSERT INTO emails_analytics (id, account_id, provider_message_id, from_address, subject, date)
     VALUES (1, 1, 'fixture-1', 'sender@example.invalid', 'one', '2026-01-01'),
            (2, 2, 'fixture-2', 'sender@example.invalid', 'two', '2026-01-01')`);
   await runDuckDB(`INSERT INTO attachments_analytics (id, email_id, account_id, filename, mime_type, size_bytes)
     VALUES (1, 1, 1, 'one.txt', 'text/plain', 3), (2, 2, 2, 'two.txt', 'text/plain', 3)`);
 });
-afterAll(() => {
-  closeDuckDB(); closeDatabase(); process.umask(oldMask);
+afterAll(async () => {
+  await closeDuckDB(); closeDatabase(); process.umask(oldMask);
   rmSync(temp, { recursive: true, force: true });
 });
 

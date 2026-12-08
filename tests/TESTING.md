@@ -13,7 +13,7 @@ Multi-surface Node/TypeScript project (UNION):
 - **frontend** — React/PWA dashboard (`src/web`)
 - **library** — connectors, AI, rules, storage
 
-Test framework: **vitest 4**. Tests are co-located as `src/**/*.test.ts`.
+Test framework: **vitest 5**. Tests are co-located as `src/**/*.test.ts`.
 
 ## Thresholds
 
@@ -42,15 +42,15 @@ frontend (`src/web`) and test/type/entrypoint files are excluded.
 |---|---|---|
 | L1 CI | ✅ enforced | `.github/workflows/ci.yml` runs lint + typecheck + test:cov as required (blocking) steps on PRs |
 | L2 types | ✅ enforced | `npm run typecheck` (tsc strict) |
-| L2 lint | ✅ enforced | `npm run lint` (ESLint 8 + @typescript-eslint, `.eslintrc.cjs`) |
-| L3 unit | ✅ enforced | `npm test` (vitest, 192 tests) |
+| L2 lint | ✅ enforced | `npm run lint` (ESLint 10 + typescript-eslint 8, `eslint.config.js`) |
+| L3 unit | ✅ enforced | `npm test` (vitest, 335 passing tests as of 2026-12-08) |
 | L3 coverage | ✅ enforced | `npm run test:cov` with the floor above |
 | L1 pre-commit | ✅ enforced | husky `.husky/pre-commit` runs lint + typecheck + tests (auto-installed via the `prepare` script) |
 | Escape-scan / bias / arch | ✅ available | vendored `scripts/audit-harness` (v0.1.0) |
 
 ## Frameworks
 
-vitest 4 · @vitest/coverage-v8 · ESLint 8 + @typescript-eslint 6 · TypeScript
+vitest 5 · @vitest/coverage-v8 · ESLint 10 + typescript-eslint 8 · TypeScript
 strict (NodeNext).
 
 ## Last audit
@@ -59,9 +59,24 @@ strict (NodeNext).
 `TEST_AUDIT.md`. Lean remediation applied: ESLint config, coverage provider +
 floor, this policy file, CI made blocking.
 
-## Dependency audit (2026-06-30)
+## Dependency audit (2026-12-08)
 
-`npm audit` is at **0 critical / 0 high / 0 moderate / 0 low (0 total)**.
+The full lockfile audit is **zero findings** after compatible updates, removal
+of unused dependencies, a same-engine DuckDB Neo migration, and tested matcher
+upgrades. Complete advisory/path reconciliation and the CycloneDX SBOM are in
+[report 280](../000-docs/280-AA-AUDT-dependency-security-2026-12-08/README.md).
+The Security workflow now enforces npm audit at the low threshold. OSV remains
+an independent report-only check. Node 22.23.1 is verified locally and in the
+container; the package requires Node ^22.18.0 or >=24.11.0.
+
+Stryker uses a process pool and a restricted sandbox input set. Its dry run
+passes 108 selected tests after instrumenting four files; this does not replace
+the historical mutation-score baseline below. Coverage and mutation floors are
+unchanged.
+
+## Historical dependency audit (2026-06-30)
+
+At that date, `npm audit` was at **0 critical / 0 high / 0 moderate / 0 low (0 total)**.
 
 History — triaged from **22 → 5** (2026-06-26), then **5 → 0** (2026-06-30):
 - Cleared via `overrides` (no breaking direct-dep bumps): `minimatch ^9.0.9`
@@ -127,8 +142,6 @@ each file clears `low: 60`.
 
 ## Backlog (not in the lean pass)
 
-- **L5 security** — add a secret/dep scan in CI (gitleaks / osv-scanner /
-  semgrep); warranted because OAuth tokens are handled.
 - **L3 mutation — promote to a gate** — add `src/rules/engine.test.ts` to lift
   it off 0%, then set `break` to a real floor (start ~25%, ratchet up) so
   mutation score becomes a blocking check.

@@ -147,7 +147,7 @@ Only SELECT queries are allowed. Use mail_analytics_summary for pre-built querie
 
     try {
       // Initialize DuckDB
-      initDuckDB();
+      await initDuckDB();
 
       // Wrap user query in subselect to enforce read-only and limit
       // This prevents any write operations even if keyword check is bypassed

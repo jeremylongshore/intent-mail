@@ -1,86 +1,72 @@
-/**
- * DuckDB Connection Manager
- *
- * Singleton connection to DuckDB for high-performance analytics.
- * DuckDB runs queries hundreds of times faster than SQLite for analytics workloads.
- */
-
-import * as duckdb from 'duckdb';
-import * as path from 'path';
-import { createLogger } from '../utils/logger.js';
+/** DuckDB analytics connection, using the prebuilt Neo binding for the existing 1.4.4 file format. */
+import { DuckDBInstance, type DuckDBConnection, type DuckDBValue, type DuckDBPreparedStatement, DuckDBTypeId, blobValue, listValue, timestampValue } from '@duckdb/node-api';
+import * as path from 'node:path';
 import { INDEXES_DIR } from '../config.js';
 import { assertPrivateStatePath, preparePrivateDirectory, usePrivateCreationMask } from '../storage/private-state.js';
 
-const log = createLogger({ module: 'duckdb' });
-
-/**
- * Default DuckDB database path
- */
 const DEFAULT_DB_PATH = path.join(INDEXES_DIR, 'analytics.duckdb');
+let instance: DuckDBInstance | undefined;
+let connectionPromise: Promise<DuckDBConnection> | undefined;
+let activePath: string | undefined;
+let operations: Promise<unknown> = Promise.resolve();
 
-/**
- * DuckDB connection instance
- */
-let db: duckdb.Database | null = null;
-let connection: duckdb.Connection | null = null;
-
-/**
- * Initialize DuckDB connection
- */
-export function initDuckDB(dbPath: string = DEFAULT_DB_PATH): duckdb.Connection {
-  if (connection) {
-    return connection;
-  }
-
-  dbPath = assertPrivateStatePath(dbPath);
-  assertPrivateStatePath(`${dbPath}.wal`);
-  preparePrivateDirectory(path.dirname(dbPath));
-  const tempDir = preparePrivateDirectory(`${dbPath}.tmp`);
-  usePrivateCreationMask();
-
-  log.info('Initializing DuckDB', { path: dbPath });
-  db = new duckdb.Database(dbPath);
-  connection = db.connect();
-  connection.run(`SET temp_directory = '${tempDir.replaceAll("'", "''")}'`);
-
-  // Create analytics tables
-  createAnalyticsTables(connection);
-
-  log.info('DuckDB initialized successfully');
-  return connection;
+// Keep each transaction and shutdown contiguous with respect to all manager operations.
+function serialize<T>(operation: () => Promise<T>): Promise<T> {
+  const result = operations.then(operation);
+  operations = result.catch(() => undefined);
+  return result;
 }
 
-/**
- * Get DuckDB connection (initializes if needed)
- */
-export function getDuckDB(): duckdb.Connection {
-  if (!connection) {
-    return initDuckDB();
+export function initDuckDB(dbPath: string = DEFAULT_DB_PATH): Promise<DuckDBConnection> {
+  if (connectionPromise) {
+    if (path.resolve(dbPath) !== activePath) return Promise.reject(new Error('DuckDB is already open at another path'));
+    return connectionPromise;
   }
-  return connection;
+  try {
+    dbPath = assertPrivateStatePath(dbPath);
+    assertPrivateStatePath(`${dbPath}.wal`);
+    preparePrivateDirectory(path.dirname(dbPath));
+    const tempDir = preparePrivateDirectory(`${dbPath}.tmp`);
+    usePrivateCreationMask();
+    activePath = path.resolve(dbPath);
+    connectionPromise = (async () => {
+      let conn: DuckDBConnection | undefined;
+      try {
+        instance = await DuckDBInstance.create(dbPath);
+        conn = await instance.connect();
+        await conn.run(`SET temp_directory = '${tempDir.replaceAll("'", "''")}'`);
+        await createAnalyticsTables(conn);
+        return conn;
+      } catch (error) {
+        conn?.closeSync(); instance?.closeSync();
+        instance = undefined; activePath = undefined; connectionPromise = undefined;
+        throw error;
+      }
+    })();
+    return connectionPromise;
+  } catch (error) {
+    return Promise.reject(error);
+  }
 }
 
-/**
- * Close DuckDB connection
- */
-export function closeDuckDB(): void {
-  if (connection) {
-    connection.close();
-    connection = null;
-  }
-  if (db) {
-    db.close();
-    db = null;
-  }
-  log.info('DuckDB connection closed');
+export function getDuckDB(): Promise<DuckDBConnection> {
+  return connectionPromise ?? initDuckDB();
 }
 
-/**
- * Create analytics tables in DuckDB
- */
-function createAnalyticsTables(conn: duckdb.Connection): void {
+export function closeDuckDB(): Promise<void> {
+  return serialize(async () => {
+    const pending = connectionPromise;
+    try { if (pending) (await pending).closeSync(); }
+    finally {
+      instance?.closeSync(); instance = undefined;
+      connectionPromise = undefined; activePath = undefined;
+    }
+  });
+}
+
+async function createAnalyticsTables(conn: DuckDBConnection): Promise<void> {
   // Emails analytics table - optimized for OLAP queries
-  conn.run(`
+  await conn.run(`
     CREATE TABLE IF NOT EXISTS emails_analytics (
       id INTEGER PRIMARY KEY,
       account_id INTEGER NOT NULL,
@@ -117,7 +103,7 @@ function createAnalyticsTables(conn: duckdb.Connection): void {
   `);
 
   // Attachments analytics table
-  conn.run(`
+  await conn.run(`
     CREATE TABLE IF NOT EXISTS attachments_analytics (
       id INTEGER PRIMARY KEY,
       email_id INTEGER NOT NULL,
@@ -136,80 +122,76 @@ function createAnalyticsTables(conn: duckdb.Connection): void {
   `);
 
   // Create indexes for common analytics queries
-  conn.run('CREATE INDEX IF NOT EXISTS idx_emails_date ON emails_analytics(date)');
-  conn.run('CREATE INDEX IF NOT EXISTS idx_emails_from_domain ON emails_analytics(from_domain)');
-  conn.run('CREATE INDEX IF NOT EXISTS idx_emails_account ON emails_analytics(account_id)');
-  conn.run('CREATE INDEX IF NOT EXISTS idx_attachments_email ON attachments_analytics(email_id)');
-  conn.run('CREATE INDEX IF NOT EXISTS idx_attachments_mime ON attachments_analytics(mime_type)');
+  await conn.run('CREATE INDEX IF NOT EXISTS idx_emails_date ON emails_analytics(date)');
+  await conn.run('CREATE INDEX IF NOT EXISTS idx_emails_from_domain ON emails_analytics(from_domain)');
+  await conn.run('CREATE INDEX IF NOT EXISTS idx_emails_account ON emails_analytics(account_id)');
+  await conn.run('CREATE INDEX IF NOT EXISTS idx_attachments_email ON attachments_analytics(email_id)');
+  await conn.run('CREATE INDEX IF NOT EXISTS idx_attachments_mime ON attachments_analytics(mime_type)');
 }
 
-/**
- * Execute a query and return results as array of objects
- */
-export function queryDuckDB<T = Record<string, unknown>>(
-  sql: string,
-  params: unknown[] = []
-): Promise<T[]> {
-  return new Promise((resolve, reject) => {
-    const conn = getDuckDB();
-
-    const callback = (err: Error | null, rows: duckdb.TableData) => {
-      if (err) {
-        reject(err);
-      } else {
-        resolve((rows as T[]) || []);
-      }
-    };
-
-    if (params.length > 0) {
-      conn.all(sql, ...params, callback);
-    } else {
-      conn.all(sql, callback);
-    }
-  });
+/** Bind supported application values explicitly; never stringify unknown objects. */
+function bindValue(value: unknown): DuckDBValue {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'string' || typeof value === 'boolean' || typeof value === 'bigint' || typeof value === 'number') return value;
+  if (value instanceof Date) return timestampValue(BigInt(value.getTime()) * 1000n);
+  if (value instanceof Uint8Array) return blobValue(value);
+  if (Array.isArray(value)) return listValue(value.map(bindValue));
+  throw new TypeError('Unsupported DuckDB parameter type');
 }
 
-/**
- * Execute a statement (INSERT, UPDATE, DELETE)
- */
-export function runDuckDB(sql: string, params: unknown[] = []): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const conn = getDuckDB();
-
-    conn.run(sql, ...params, (err: Error | null) => {
-      if (err) {
-        reject(err);
-      } else {
-        resolve();
-      }
-    });
-  });
-}
-
-/**
- * Execute multiple statements in a transaction
- */
-export async function runDuckDBTransaction(statements: Array<{ sql: string; params?: unknown[] }>): Promise<void> {
-  await runDuckDB('BEGIN TRANSACTION');
-
+async function withBoundStatement<T>(conn: DuckDBConnection, sql: string, params: unknown[], operation: (stmt: DuckDBPreparedStatement) => Promise<T>): Promise<T> {
+  const stmt = await conn.prepare(sql);
   try {
-    for (const stmt of statements) {
-      await runDuckDB(stmt.sql, stmt.params || []);
+    if (stmt.parameterCount !== params.length) throw new Error('DuckDB parameter count mismatch');
+    for (let i = 0; i < params.length; i++) {
+      // An empty list has no inferable element type. Preserve the SQL target's list type.
+      const type = Array.isArray(params[i]) && stmt.parameterTypeId(i + 1) === DuckDBTypeId.LIST
+        ? stmt.parameterType(i + 1) : undefined;
+      stmt.bindValue(i + 1, bindValue(params[i]), type);
     }
-    await runDuckDB('COMMIT');
-  } catch (error) {
-    await runDuckDB('ROLLBACK');
-    throw error;
-  }
+    return await operation(stmt);
+  } finally { stmt.destroySync(); }
 }
 
-/**
- * Get DuckDB version info
- */
+async function execute(conn: DuckDBConnection, sql: string, params: unknown[]): Promise<void> {
+  if (params.length) await withBoundStatement(conn, sql, params, async stmt => { await stmt.run(); });
+  else await conn.run(sql);
+}
+
+export function queryDuckDB<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T[]> {
+  return serialize(async () => {
+    const conn = await getDuckDB();
+    if (params.length) return withBoundStatement(conn, sql, params, async stmt => (await stmt.runAndReadAll()).getRowObjectsJS() as T[]);
+    return (await conn.runAndReadAll(sql)).getRowObjectsJS() as T[];
+  });
+}
+
+export function runDuckDB(sql: string, params: unknown[] = []): Promise<void> {
+  return serialize(async () => {
+    const conn = await getDuckDB();
+    await execute(conn, sql, params);
+  });
+}
+
+export function runDuckDBTransaction(statements: Array<{ sql: string; params?: unknown[] }>): Promise<void> {
+  return serialize(async () => {
+    const conn = await getDuckDB();
+    await conn.run('BEGIN TRANSACTION');
+    try {
+      for (const stmt of statements) {
+        await execute(conn, stmt.sql, stmt.params ?? []);
+      }
+      await conn.run('COMMIT');
+    } catch (error) {
+      await conn.run('ROLLBACK');
+      throw error;
+    }
+  });
+}
+
 export async function getDuckDBVersion(): Promise<string> {
   const rows = await queryDuckDB<{ version: string }>('SELECT version() as version');
   return rows[0]?.version || 'unknown';
 }
 
-// Export type for external use
-export type { Database as DuckDatabase, Connection as DuckConnection } from 'duckdb';
+export type { DuckDBInstance as DuckDatabase, DuckDBConnection as DuckConnection } from '@duckdb/node-api';

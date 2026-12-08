@@ -141,7 +141,7 @@ Exports are compressed with zstd for optimal size/speed.`,
     const safeOutputDir = validateOutputDir(input.outputDir);
 
     // Initialize DuckDB
-    initDuckDB();
+    await initDuckDB();
 
     // Sync if requested
     if (input.syncFirst) {
