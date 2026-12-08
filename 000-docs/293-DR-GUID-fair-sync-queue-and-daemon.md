@@ -34,4 +34,4 @@ Local qualification on 2026-12-08 passed 796 tests with 9 explicit skips, plus a
 npm exec vitest run src/sync/account-lease.test.ts src/sync/imap-daemon.test.ts src/connectors/imap-sync.test.ts src/connectors/imap-entrypoints.test.ts
 ```
 
-Subsequent [schema v18 work](294-DR-GUID-failed-message-quarantine.md) implements inspectable/retryable failed-message quarantine. Permanent-failure scheduling and Gmail throttle extraction remain in Beads.
+Subsequent [schema v18 work](294-DR-GUID-failed-message-quarantine.md) implements inspectable/retryable failed-message quarantine. [Guide 295](295-DR-GUID-gmail-throttle-deadlines.md) adds Gmail throttle extraction; permanent-failure scheduling remains in Beads.

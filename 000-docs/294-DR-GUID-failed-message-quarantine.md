@@ -1,6 +1,6 @@
 # Failed-message quarantine and explicit retry
 
-**Existing implementation:** schema v18 records deterministic message failures for Gmail, Microsoft Graph and IMAP. **In development:** the complete scheduler in Bead `intent-mail-32o` still needs durable account failure backoff, permanent-failure classification and Gmail throttle extraction. This guide does not certify the full scheduler or operational soak.
+**Existing implementation:** schema v18 records deterministic message failures for Gmail, Microsoft Graph and IMAP. **In development:** the complete scheduler in Bead `intent-mail-32o` still needs durable account failure backoff and permanent-failure classification. [Guide 295](295-DR-GUID-gmail-throttle-deadlines.md) covers Gmail throttle extraction. This guide does not certify the full scheduler or operational soak.
 
 ## Failure boundary
 

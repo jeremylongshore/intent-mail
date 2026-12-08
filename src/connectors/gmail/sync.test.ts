@@ -73,7 +73,8 @@ function fixture(initial: GmailMessage[] = []) {
   });
   const oauth = new GmailOAuth({ clientId: 'synthetic', clientSecret: 'synthetic', redirectUri: 'http://localhost/cb' });
   oauth.setCredentials(credentials); oauth.getClient().transporter.request = transport as never;
-  const client = new GmailClient(oauth);
+  // Cursor/page tests inject one terminal provider result; actual transport retries have their own suite.
+  const client = new GmailClient(oauth, { maxRetries: 0 });
   const scoped = <T>(fn: () => Promise<T>) => withAccessToken(grant.token, () => withAccount(account.id, fn));
   const run = (options?: GmailSyncOptions) => scoped(() => new GmailSync(client, account.id).run(options));
   const cursor = () => getFolderCursor(account.id, GMAIL_MAILBOX_FOLDER)!;

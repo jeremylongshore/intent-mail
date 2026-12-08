@@ -8,6 +8,7 @@ import { google, gmail_v1 } from 'googleapis';
 import { GmailOAuth } from './oauth.js';
 import { guardProviderRequest } from '../../security/provider-policy.js';
 import { currentSyncSignal } from '../../sync/account-lease.js';
+import { boundedGmailRequest } from './retry.js';
 import {
   GmailMessage,
   GmailMessageFormat,
@@ -17,53 +18,33 @@ import {
 } from './types.js';
 
 /**
- * googleapis (gaxios) does not retry by default. The Gmail read path
- * (history.list / messages.get / labels.list during sync) is the one that
- * gets throttled, so we opt GETs into backoff on 429/5xx. We deliberately do
- * NOT retry POST/DELETE (send/trash/delete) to avoid double-effecting a
- * non-idempotent mutation whose 429 arrives after the server processed it.
- */
-let gmailRetryConfigured = false;
-function ensureGmailRetryConfig(): void {
-  if (gmailRetryConfigured) return;
-  gmailRetryConfigured = true;
-  google.options({
-    retryConfig: {
-      retry: 4,
-      retryDelay: 500,
-      httpMethodsToRetry: ['GET'],
-      statusCodesToRetry: [
-        [429, 429],
-        [500, 599],
-      ],
-    },
-  });
-}
-
-/**
  * Gmail API client wrapper
  */
 export class GmailClient {
   private gmail: gmail_v1.Gmail;
   private userId = 'me'; // Special value for authenticated user
 
-  constructor(oauth: GmailOAuth) {
-    ensureGmailRetryConfig();
+  constructor(oauth: GmailOAuth, retryOptions: { maxRetries?: number; maxElapsedMs?: number } = {}) {
     const auth = oauth.getClient();
     const request = auth.transporter.request.bind(auth.transporter);
-    auth.transporter.request = <T>(options: Parameters<typeof auth.transporter.request>[0] = {}) => {
-      const check = () => guardProviderRequest('gmail', String(options.url), options.method ?? 'GET');
+    auth.transporter.request = <T>(options: Parameters<typeof auth.transporter.request>[0] = {}): ReturnType<typeof request<T>> => {
+      const check = () => { currentSyncSignal()?.throwIfAborted(); guardProviderRequest('gmail', String(options.url), options.method ?? 'GET'); };
       check();
-      const signal = currentSyncSignal();
+      const syncSignal = currentSyncSignal();
+      const signal = syncSignal ? (options.signal ? AbortSignal.any([syncSignal, options.signal]) : syncSignal) : options.signal;
       const adapter = options.adapter;
-      // Gaxios retry notifications run before backoff and do not await async
-      // callbacks. The adapter runs after backoff, immediately before dispatch.
-      return request<T>({ ...options, signal: signal ? (options.signal ? AbortSignal.any([signal, options.signal]) : signal) : options.signal,
+      const observer = options.retryConfig?.retryBackoff;
+      const configuredRetries = options.retryConfig?.retry;
+      return boundedGmailRequest<Awaited<ReturnType<typeof request<T>>>>(attemptSignal => request<T>({ ...options, signal: attemptSignal,
+        retry: false, retryConfig: { retry: 0 },
         adapter: (attempt, defaultAdapter) => {
-        try { currentSyncSignal()?.throwIfAborted(); guardProviderRequest('gmail', String(attempt.url), attempt.method ?? 'GET'); }
-        catch (error) { attempt.retry = false; throw error; }
-        return adapter ? adapter(attempt, defaultAdapter) : defaultAdapter(attempt);
-      } });
+          try { currentSyncSignal()?.throwIfAborted(); guardProviderRequest('gmail', String(attempt.url), attempt.method ?? 'GET'); }
+          catch (error) { attempt.retry = false; throw error; }
+          return adapter ? adapter(attempt, defaultAdapter) : defaultAdapter(attempt);
+        } }), check, { method: options.method ?? 'GET', signal: signal ?? undefined,
+        maxRetries: options.retry === false ? 0 : Math.min(4, configuredRetries ?? 4, retryOptions.maxRetries ?? 4),
+        maxElapsedMs: retryOptions.maxElapsedMs,
+        onRetry: observer ? (error, waitMs) => observer(error as Parameters<typeof observer>[0], waitMs) : undefined });
     };
     this.gmail = google.gmail({ version: 'v1', auth });
   }
