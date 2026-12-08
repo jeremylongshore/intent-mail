@@ -28,7 +28,8 @@ const MailSyncInputSchema = z.object({
     .int()
     .positive()
     .default(1000)
-    .describe('Max messages for initial sync (default: 1000)'),
+    .describe('Max messages per Gmail/IMAP run or Outlook initial sync (default: 1000)'),
+  includeSpamTrash: z.boolean().optional().describe('Gmail archive scope; defaults to true and persists across runs'),
   forceInitial: z
     .boolean()
     .default(false)
@@ -51,6 +52,7 @@ const MailSyncOutputSchema = z.object({
   syncedAt: z.string(),
   message: z.string(),
   caughtUp: z.boolean().optional(),
+  phase: z.enum(['backfill', 'reconcile', 'history', 'ready']).optional(),
 });
 
 /**
@@ -60,7 +62,7 @@ export const mailSyncTool = secureTool({
   definition: {
     name: 'mail_sync',
     description:
-      'Sync a registered Gmail, Outlook or IMAP account. IMAP resumes a bounded read-only INBOX/Sent backfill or fetches newer UIDs; caughtUp=false means more runs are required.',
+      'Sync a registered Gmail, Outlook or IMAP account. Gmail resumes all-mail backfill/history; IMAP resumes INBOX/Sent; caughtUp=false means more runs are required.',
     inputSchema: {
       type: 'object' as const,
       properties: {
@@ -70,9 +72,10 @@ export const mailSyncTool = secureTool({
         },
         maxMessages: {
           type: 'number',
-          description: 'Max messages for initial sync (default: 1000)',
+          description: 'Max messages per Gmail/IMAP run or Outlook initial sync (default: 1000)',
           default: 1000,
         },
+        includeSpamTrash: { type: 'boolean', description: 'Gmail only: include Spam/Trash (default true); changing scope starts reconciliation' },
         forceInitial: {
           type: 'boolean',
           description: 'Force initial sync even if history exists',
@@ -102,6 +105,7 @@ export const mailSyncTool = secureTool({
         throw new Error(`Account ${account.email} is inactive`);
       }
 
+      if (account.backend !== AccountBackend.GMAIL_API && input.includeSpamTrash !== undefined) throw new Error('includeSpamTrash requires the Gmail API backend');
       if (account.backend === AccountBackend.IMAP) {
         if (input.forceInitial) throw new Error('IMAP forceInitial is unavailable; existing folder cursors are preserved');
         const result = await syncImapAccount(account.id, { maxMessages: input.maxMessages });
@@ -126,23 +130,9 @@ export const mailSyncTool = secureTool({
         const client = (await getProviderClientForAccount(account.id, 'read')).gmail!;
         const sync = createGmailSync(client, account.id);
 
-        const hasHistory = account.syncState?.lastHistoryId && !input.forceInitial;
-        syncType = hasHistory ? 'delta' : 'initial';
-
-        console.error(`Starting ${syncType} Gmail sync for ${account.email}...`);
-
-        result = hasHistory
-          ? await sync.deltaSync(account.syncState!.lastHistoryId!)
-          : await sync.initialSync(input.maxMessages);
-
-        // Update sync state with lastHistoryId for Gmail
-        await updateSyncState({
-          accountId: account.id,
-          syncState: {
-            lastHistoryId: result.newHistoryId,
-            lastSyncAt: result.syncedAt,
-          },
-        });
+        result = await sync.run({ maxMessages: input.maxMessages, forceInitial: input.forceInitial,
+          includeSpamTrash: input.includeSpamTrash });
+        syncType = result.syncType;
       } else if (account.provider === EmailProvider.OUTLOOK) {
         // Outlook sync flow
 
@@ -203,7 +193,9 @@ export const mailSyncTool = secureTool({
         labelsChanged: result.labelsChanged || 0,
         newHistoryId: result.newHistoryId || result.deltaLink || '',
         syncedAt: result.syncedAt,
-        message: `Successfully synced ${account.email}. ${syncType === 'initial' ? 'Initial' : 'Delta'} sync: +${result.messagesAdded} -${result.messagesDeleted || 0} ~${result.labelsChanged || 0} messages`,
+        caughtUp: result.caughtUp,
+        phase: result.phase,
+        message: result.caughtUp === false ? 'Gmail sync made bounded progress; run again to continue' : `Successfully synced ${account.email}. ${syncType === 'initial' ? 'Initial' : 'Delta'} sync: +${result.messagesAdded} -${result.messagesDeleted || 0} ~${result.labelsChanged || 0} messages`,
       };
 
       // Validate output

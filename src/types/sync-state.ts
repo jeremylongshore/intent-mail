@@ -18,7 +18,20 @@ export const FolderCursorSchema = z.discriminatedUnion('kind', [
     highestModSeq: z.string().regex(/^\d+$/).optional(),
     backfill: z.object({ since: z.string().datetime(), untilUid: z.number().int().min(0).max(0xffffffff) }).optional(),
   }),
-  z.object({ kind: z.literal('gmail'), historyId: z.string().regex(/^\d+$/) }),
+  z.object({
+    kind: z.literal('gmail'), historyId: z.string().regex(/^\d+$/),
+    // Missing phase identifies a legacy cursor, which must be reconciled first.
+    phase: z.enum(['backfill', 'reconcile', 'history', 'ready']).optional(),
+    includeSpamTrash: z.boolean().optional(),
+    pageToken: z.string().min(1).max(16384).optional(),
+    reconcileAfter: z.number().int().nonnegative().optional(),
+    reconcileUntil: z.number().int().nonnegative().optional(),
+    pending: z.object({
+      ids: z.array(z.string().min(1).max(2048)).max(10000),
+      nextPageToken: z.string().min(1).max(16384).optional(),
+      endHistoryId: z.string().regex(/^\d+$/),
+    }).optional(),
+  }),
   z.object({
     kind: z.literal('graph'),
     link: z.string().url().startsWith('https://'),

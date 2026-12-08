@@ -16,6 +16,8 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
   CAPABILITY_UNAVAILABLE: 'Provider capability is unavailable',
   ANALYTICS_ISOLATION_UNAVAILABLE: 'Analytics isolation unavailable; Linux bubblewrap and user namespaces are required',
   IMAP_CONFIGURATION_INVALID: 'Invalid IMAP configuration',
+  GMAIL_SYNC_INCOMPLETE: 'Gmail sync stopped without advancing its checkpoint; retry or inspect the provider response',
+  CURSOR_CONFLICT: 'Another collector advanced this account; retry from the saved checkpoint',
   UNSAFE_STATE_PATH: 'Private storage path, ownership, permissions or symlink is unsafe',
   MOVE_DESTINATION_REQUIRED: 'move requires a destination',
   INVALID_EXPORT_PATH: 'Invalid output directory',

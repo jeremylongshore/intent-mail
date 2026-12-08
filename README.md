@@ -302,7 +302,7 @@ for exact-address semantics, timezone handling, limits and migration examples.
 ## Features
 
 ### Delta Sync
-- Gmail: Uses History API with `historyId` tracking
+- Gmail: Resumable all-mail backfill and atomic History API checkpoints; see [Gmail sync semantics](000-docs/287-DR-GUID-durable-gmail-sync.md).
 - Outlook: Uses Graph API `/delta` endpoint with `deltaToken`
 - Only fetches changed emails, not entire mailbox
 - Works alongside normal email usage (web, mobile apps)

@@ -7,7 +7,7 @@ import { AccountBackend, EmailProvider } from '../types/account.js';
 const mocks = vi.hoisted(() => ({ client: vi.fn(), gmailDelta: vi.fn(), graphDelta: vi.fn(),
   expiring: vi.fn(), push: vi.fn(), watch: vi.fn(), received: vi.fn(), processed: vi.fn(), collector: vi.fn() }));
 vi.mock('../connectors/provider-client.js', () => ({ getProviderClientForAccount: mocks.client }));
-vi.mock('../connectors/gmail/index.js', () => ({ createGmailSync: () => ({ deltaSync: mocks.gmailDelta }) }));
+vi.mock('../connectors/gmail/index.js', () => ({ createGmailSync: () => ({ run: mocks.gmailDelta }) }));
 vi.mock('../connectors/outlook/sync.js', () => ({ createOutlookSync: () => ({ deltaSync: mocks.graphDelta }) }));
 vi.mock('./watch-manager.js', () => ({ getAccountsWithExpiringWatches: mocks.expiring, getAccountsWithPushEnabled: mocks.push,
   startWatch: mocks.watch, logPushNotification: mocks.received, markPushNotificationProcessed: mocks.processed }));
@@ -67,7 +67,8 @@ describe('IMAP integration with the shared daemon', () => {
     expect(await daemon.pollNonPushAccounts()).toMatchObject({ polled: 1, emailsSynced: 3, errors: [] });
     expect(await daemon.pollOutlookAccounts()).toMatchObject({ polled: 1, emailsSynced: 3, errors: [] });
     expect(mocks.client.mock.calls.map(c => c[0])).toEqual([gmail, graph]);
-    expect(getDatabase().prepare('SELECT last_history_id FROM accounts WHERE id=?').get(gmail)).toEqual({ last_history_id: '20' });
+    // The sync adapter owns its atomic checkpoint; the daemon must not overwrite it.
+    expect(getDatabase().prepare('SELECT last_history_id FROM accounts WHERE id=?').get(gmail)).toEqual({ last_history_id: '10' });
     mocks.gmailDelta.mockRejectedValueOnce(new Error('synthetic transient'));
     expect(await daemon.pollNonPushAccounts()).toMatchObject({ polled: 0, errors: [expect.stringContaining('Operation failed')] });
     mocks.graphDelta.mockRejectedValueOnce(new Error('synthetic graph failure'));
@@ -76,7 +77,7 @@ describe('IMAP integration with the shared daemon', () => {
   it('preserves push notification success/failure receipts while adding IMAP workers', async () => {
     expect(await daemon.processPushNotification('missing@example.test', '12')).toMatchObject({ success: false });
     expect(await daemon.processPushNotification('api@example.test', '12')).toMatchObject({ success: true, emailsSynced: 3 });
-    expect(mocks.gmailDelta).toHaveBeenCalledWith('10'); expect(mocks.processed).toHaveBeenCalledWith(7, true);
+    expect(mocks.gmailDelta).toHaveBeenCalledWith(); expect(mocks.processed).toHaveBeenCalledWith(7, true);
     mocks.gmailDelta.mockRejectedValueOnce(new Error('synthetic failure'));
     expect(await daemon.processPushNotification('api@example.test', '21')).toMatchObject({ success: false, error: 'Operation failed' });
     expect(mocks.processed).toHaveBeenCalledWith(7, false, 'Operation failed');

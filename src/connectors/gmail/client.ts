@@ -68,12 +68,13 @@ export class GmailClient {
   /**
    * Get user's email address
    */
-  async getUserProfile(): Promise<{ emailAddress: string; messagesTotal: number }> {
+  async getUserProfile(): Promise<{ emailAddress: string; messagesTotal: number; historyId: string }> {
     const response = await this.gmail.users.getProfile({ userId: this.userId });
 
     return {
       emailAddress: response.data.emailAddress || '',
       messagesTotal: response.data.messagesTotal || 0,
+      historyId: response.data.historyId || '',
     };
   }
 
@@ -102,6 +103,7 @@ export class GmailClient {
     labelIds?: string[];
     maxResults?: number;
     pageToken?: string;
+    includeSpamTrash?: boolean;
   }): Promise<{
     messages: GmailMessageMetadata[];
     nextPageToken?: string;
@@ -113,6 +115,7 @@ export class GmailClient {
       labelIds: params.labelIds,
       maxResults: params.maxResults || 50,
       pageToken: params.pageToken,
+      includeSpamTrash: params.includeSpamTrash,
     });
 
     return {
@@ -149,7 +152,7 @@ export class GmailClient {
     return {
       history: (response.data.history || []) as GmailHistoryRecord[],
       nextPageToken: response.data.nextPageToken || undefined,
-      historyId: response.data.historyId || params.startHistoryId,
+      historyId: response.data.historyId || '',
     };
   }
 

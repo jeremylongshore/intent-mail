@@ -206,4 +206,8 @@ export interface GmailSyncResult {
   labelsChanged: number;
   newHistoryId: string;
   syncedAt: string; // ISO 8601
+  caughtUp: boolean;
+  phase: 'backfill' | 'reconcile' | 'history' | 'ready';
+  syncType: 'initial' | 'delta';
+  messagesProcessed: number;
 }

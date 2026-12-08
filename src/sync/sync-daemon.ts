@@ -97,16 +97,8 @@ export async function processPushNotification(
     }
     const sync = createGmailSync(client.gmail, account.id);
 
-    // Perform delta sync from the notification's history ID
-    // Use the stored lastHistoryId if it's newer than the notification
-    const startHistoryId = account.last_history_id || historyId;
-    const result = await sync.deltaSync(startHistoryId);
-
-    // Update sync state
-    updateSyncState({
-      accountId: account.id,
-      syncState: { lastHistoryId: result.newHistoryId, lastSyncAt: result.syncedAt },
-    });
+    // Notifications only wake the collector; its durable mailbox cursor owns progress.
+    const result = await sync.run();
 
     // Mark notification as processed
     markPushNotificationProcessed(logId, true);
@@ -198,20 +190,14 @@ export async function pollNonPushAccounts(): Promise<{
     getAccountsWithPushEnabled().map((a) => a.id)
   );
 
-  // Active Gmail accounts without push that are authenticated and have a
-  // baseline history ID (a never-synced account needs an initial mail_sync
-  // first — there's nothing to delta against yet).
+  // Incomplete backfills/history pages keep polling even with push enabled.
+  // A notification receipt never certifies that a bounded run caught up.
   const accounts = (db.prepare(`
-    SELECT * FROM accounts
-    WHERE is_active = 1 AND provider = ? AND backend = 'gmail-api'
-  `).all(EmailProvider.GMAIL) as AccountRow[])
-    .filter(
-      (a) =>
-        !pushEnabledIds.has(a.id) &&
-        a.access_token &&
-        a.refresh_token &&
-        a.last_history_id
-    );
+    SELECT a.*, json_extract(c.cursor_json, '$.phase') AS gmail_phase FROM accounts a
+    LEFT JOIN sync_cursors c ON c.account_id=a.id AND c.folder_id='gmail:mailbox'
+    WHERE a.is_active = 1 AND a.provider = ? AND a.backend = 'gmail-api'
+  `).all(EmailProvider.GMAIL) as Array<AccountRow & { gmail_phase?: string }>)
+    .filter(a => a.access_token && a.refresh_token && (!pushEnabledIds.has(a.id) || a.gmail_phase !== 'ready'));
 
   // Most recently active mailboxes first, so they refresh before idle ones
   // when a cycle can't finish every account within the interval.
@@ -231,12 +217,7 @@ export async function pollNonPushAccounts(): Promise<{
     if (!client.gmail) return 0;
 
     const sync = createGmailSync(client.gmail, account.id);
-    const result = await sync.deltaSync(account.last_history_id!);
-
-    updateSyncState({
-      accountId: account.id,
-      syncState: { lastHistoryId: result.newHistoryId, lastSyncAt: result.syncedAt },
-    });
+    const result = await sync.run();
 
     return result.messagesAdded + result.labelsChanged;
   });

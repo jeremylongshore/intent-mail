@@ -1,0 +1,262 @@
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { GmailSyncOptions } from './sync.js';
+import type { GmailMessage, GmailHistoryRecord } from './types.js';
+const root = mkdtempSync(join(tmpdir(), 'intentmail-gmail-sync-'));
+const mask = process.umask(); process.env.INTENTMAIL_DB_PATH = join(root, 'mail.db'); process.env.INTENTMAIL_MASTER_KEY = 'b'.repeat(64);
+const { GmailOAuth } = await import('./oauth.js');
+const { GmailClient } = await import('./client.js');
+const { GmailSync, GMAIL_MAILBOX_FOLDER } = await import('./sync.js');
+const { initDatabase, closeDatabase, getDatabase } = await import('../../storage/database.js');
+const { runMigrations } = await import('../../storage/migrations.js');
+const { createAccount, getAccountById } = await import('../../storage/services/account-storage.js');
+const { getEmailByProviderMessageId } = await import('../../storage/services/email-storage.js');
+const { getAttachmentsByEmailId, updateAttachmentLocalPath } = await import('../../storage/services/attachment-storage.js');
+const { getFolderCursor, listFolders, listMessageSources } = await import('../../storage/services/folder-state.js');
+const { issueAccessGrant, withAccessToken, withAccount } = await import('../../security/access.js');
+const { approveFixtureAccount } = await import('../../../tests/helpers/account-permissions.js');
+const { EmailProvider } = await import('../../types/account.js');
+const { initSyncMetricsTable } = await import('../../storage/services/sync-metrics.js');
+const { allTools } = await import('../../mcp/registry.js');
+const { processPushNotification, pollNonPushAccounts } = await import('../../sync/sync-daemon.js');
+let sequence = 0;
+const credentials = { accessToken: 'synthetic', refreshToken: 'synthetic-refresh', expiresAt: '2099-01-01T00:00:00Z' };
+const absent = () => Object.assign(new Error('synthetic missing'), { response: { status: 404, config: {}, data: {} }, config: {} });
+function message(id: string, labels = ['INBOX']): GmailMessage {
+  return { id, threadId: 'thread-' + id, labelIds: labels, historyId: '100', internalDate: '1796700000000', sizeEstimate: 100, snippet: 'synthetic',
+    payload: { partId: '', filename: '', mimeType: 'text/plain', headers: [
+      { name: 'From', value: '"Surname, Given" <sender@example.invalid>' }, { name: 'Subject', value: 'Synthetic ' + id },
+      { name: 'Received', value: 'from mx.example.invalid by archive.example.invalid; Mon, 07 Dec 2026 10:00:00 +0000' },
+    ], body: { size: 9, data: Buffer.from('synthetic').toString('base64url') } } };
+}
+type Params = { pageToken?: string; maxResults?: number; includeSpamTrash?: boolean; startHistoryId?: string };
+type History = { historyId: string; history: GmailHistoryRecord[]; nextPageToken?: string };
+function fixture(initial: GmailMessage[] = []) {
+  const account = createAccount({ provider: EmailProvider.GMAIL, email: `gmail-${++sequence}@example.invalid`, tokens: credentials });
+  approveFixtureAccount(account.id, 'archive');
+  const grant = issueAccessGrant({ label: 'read-only collector', accountIds: [account.id], capabilities: ['read', 'sync'] });
+  const messages = new Map(initial.map(m => [m.id, structuredClone(m)]));
+  const state = {
+    head: '100', messages, bodies: new Map<string, { data: string; size: number }>(), calls: [] as Array<{ path: string; method: string; params: Params }>,
+    onGet: undefined as undefined | ((id: string) => void | Promise<void>),
+    onList: undefined as undefined | ((params: Params) => { messages: Array<{ id: string }>; nextPageToken?: string }),
+    history: (_params: Params): History => ({ historyId: state.head, history: [] }),
+  };
+  const transport = vi.fn(async (options: { url: string | URL; method?: string; params?: Params }) => {
+    const url = new URL(options.url); const path = url.pathname; const params = options.params ?? {};
+    state.calls.push({ path, method: options.method ?? 'GET', params: structuredClone(params) });
+    expect(options.method ?? 'GET').toBe('GET');
+    let data: unknown;
+    if (path.endsWith('/profile')) data = { emailAddress: account.email, messagesTotal: messages.size, historyId: state.head };
+    else if (path.endsWith('/labels')) data = { labels: ['INBOX', 'SENT', 'SPAM', 'TRASH', 'UNREAD', 'STARRED', 'Label_project'].map(id => ({ id, name: id, type: id.startsWith('Label_') ? 'user' : 'system' })) };
+    else if (path.endsWith('/history')) data = state.history(params);
+    else if (path.endsWith('/messages')) {
+      if (state.onList) data = state.onList(params);
+      else {
+        const ids = [...messages.keys()].filter(id => params.includeSpamTrash || !messages.get(id)!.labelIds.some(l => ['SPAM', 'TRASH'].includes(l)));
+        const offset = Number(params.pageToken ?? 0); const end = offset + Number(params.maxResults ?? 100);
+        data = { messages: ids.slice(offset, end).map(id => ({ id })), ...(end < ids.length ? { nextPageToken: String(end) } : {}) };
+      }
+    } else if (/\/attachments\//.test(path)) {
+      const ids = path.match(/\/messages\/([^/]+)\/attachments\/([^/]+)$/)!;
+      data = state.bodies.get(ids[1] + ':' + ids[2]); if (!data) throw absent();
+    } else {
+      const id = path.match(/\/messages\/([^/]+)$/)?.[1];
+      if (!id) throw new Error('Unexpected Gmail endpoint: ' + path);
+      await state.onGet?.(id); if (!messages.has(id)) throw absent(); data = structuredClone(messages.get(id));
+    }
+    return { data, status: 200, headers: new Headers(), config: options };
+  });
+  const oauth = new GmailOAuth({ clientId: 'synthetic', clientSecret: 'synthetic', redirectUri: 'http://localhost/cb' });
+  oauth.setCredentials(credentials); oauth.getClient().transporter.request = transport as never;
+  const client = new GmailClient(oauth);
+  const scoped = <T>(fn: () => Promise<T>) => withAccessToken(grant.token, () => withAccount(account.id, fn));
+  const run = (options?: GmailSyncOptions) => scoped(() => new GmailSync(client, account.id).run(options));
+  const cursor = () => getFolderCursor(account.id, GMAIL_MAILBOX_FOLDER)!;
+  const email = (id: string) => getEmailByProviderMessageId(account.id, id);
+  return { account, state, client, transport, run, scoped, cursor, email, grant };
+}
+beforeAll(async () => { vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('Unexpected network'); })); await initDatabase(); runMigrations(); initSyncMetricsTable(); });
+afterAll(() => { closeDatabase(); vi.restoreAllMocks(); vi.unstubAllGlobals(); process.umask(mask); rmSync(root, { recursive: true, force: true }); });
+
+describe('durable read-only Gmail sync through the real SDK client', () => {
+  it('resumes paginated all-mail backfill after reopening SQLite and replays arrivals from the earlier baseline', async () => {
+    const f = fixture([message('inbox'), message('sent', ['SENT']), message('archived', ['Label_project']), message('spam', ['SPAM']), message('trash', ['TRASH'])]);
+    const listedSnapshot = ['inbox', 'sent', 'archived', 'spam', 'trash'];
+    f.state.onList = params => { const start = Number(params.pageToken ?? 0); const end = start + Number(params.maxResults);
+      return { messages: listedSnapshot.slice(start, end).map(id => ({ id })), ...(end < listedSnapshot.length ? { nextPageToken: String(end) } : {}) }; };
+    expect(await f.run({ maxMessages: 2, maxPages: 1 })).toMatchObject({ caughtUp: false, phase: 'backfill', messagesAdded: 2, newHistoryId: '' });
+    expect(f.cursor().cursor).toMatchObject({ historyId: '100', pageToken: '2' });
+    expect(f.state.calls[0].path).toMatch(/profile$/);
+    closeDatabase(); await initDatabase();
+    f.state.messages.set('arrived', message('arrived', ['SENT', 'Label_project'])); f.state.head = '150';
+    f.state.history = params => { expect(params.startHistoryId).toBe('100'); expect(f.email('arrived')).toBeNull(); return { historyId: '150', history: [{ id: '149', messagesAdded: [{ message: { id: 'arrived', threadId: 'thread-arrived' } }] }] }; };
+    let result = await f.run({ maxMessages: 2 });
+    while (!result.caughtUp) result = await f.run({ maxMessages: 2 });
+    expect(result.newHistoryId).toBe('150');
+    expect(getDatabase().prepare('SELECT COUNT(*) n FROM emails WHERE account_id=?').get(f.account.id)).toEqual({ n: 6 });
+    expect(f.email('inbox')).toMatchObject({ from: { address: 'sender@example.invalid', name: 'Surname, Given' }, to: [], receivedAt: '2026-12-08T03:20:00.000Z' });
+    expect(listFolders(f.account.id).find(x => x.folderId === 'Label_project')?.selected).toBe(true);
+    const memberships = listMessageSources(f.account.id, f.email('arrived')!.id);
+    expect(memberships.filter(m => m.present).map(m => m.folderId).sort()).toEqual(['Label_project', 'SENT', GMAIL_MAILBOX_FOLDER].sort());
+    expect(f.state.calls.filter(c => c.path.endsWith('/messages')).every(c => c.params.includeSpamTrash === true)).toBe(true);
+    f.state.history = () => ({ historyId: '150', history: [] });
+    const count = getDatabase().prepare('SELECT COUNT(*) n FROM message_sources WHERE account_id=?').get(f.account.id);
+    expect(await f.run()).toMatchObject({ caughtUp: true, messagesAdded: 0 });
+    expect(getDatabase().prepare('SELECT COUNT(*) n FROM message_sources WHERE account_id=?').get(f.account.id)).toEqual(count);
+  });
+  it('handles empty mailboxes using the profile baseline without fetching a nonexistent message', async () => {
+    const f = fixture(); expect(await f.run()).toMatchObject({ caughtUp: true, newHistoryId: '100', messagesAdded: 0 });
+    expect(f.state.calls.some(c => /\/messages\//.test(c.path))).toBe(false);
+  });
+  it('replays later label changes for the same message across history pages and advances only at the terminal page', async () => {
+    const f = fixture([message('one')]); await f.run();
+    f.state.history = params => {
+      f.state.messages.get('one')!.labelIds = params.pageToken ? ['SENT', 'Label_project'] : ['STARRED'];
+      return { historyId: '200', ...(params.pageToken ? {} : { nextPageToken: 'history-next' }), history: [{ id: params.pageToken ? '180' : '150', labelsAdded: [{ message: { id: 'one', threadId: 'one' }, labelIds: ['synthetic'] }] }] };
+    };
+    expect(await f.run({ maxPages: 1 })).toMatchObject({ caughtUp: false, labelsChanged: 1, newHistoryId: '100' });
+    expect(f.cursor().cursor).toMatchObject({ historyId: '100', pageToken: 'history-next' });
+    expect(await f.run()).toMatchObject({ caughtUp: true, labelsChanged: 1, newHistoryId: '200' });
+    expect(f.email('one')?.labels).toEqual(['Label_project', 'SENT']);
+    expect(listMessageSources(f.account.id, f.email('one')!.id).filter(m => m.present).map(m => m.folderId)).not.toContain('STARRED');
+  });
+  it('preserves local content on provider deletion and treats messages disappearing between list/get as absent', async () => {
+    const f = fixture([message('deleted')]); await f.run(); f.state.messages.delete('deleted');
+    f.state.history = () => ({ historyId: '200', history: [{ id: '180', messagesDeleted: [{ message: { id: 'deleted', threadId: 'deleted' } }] }] });
+    expect(await f.run()).toMatchObject({ messagesDeleted: 1, caughtUp: true });
+    expect(f.email('deleted')?.bodyText).toBe('synthetic'); expect(listMessageSources(f.account.id, f.email('deleted')!.id).every(m => !m.present)).toBe(true);
+    const vanished = fixture([message('gone')]); vanished.state.onGet = id => { vanished.state.messages.delete(id); };
+    expect(await vanished.run()).toMatchObject({ caughtUp: true, messagesAdded: 0 });
+  });
+  it('rolls back a whole page and its continuation on storage failure, then replays without duplicate source records', async () => {
+    const f = fixture([message('good'), message('bad')]);
+    getDatabase().exec(`CREATE TRIGGER fail_gmail_page BEFORE INSERT ON emails WHEN NEW.provider_message_id='bad' BEGIN SELECT RAISE(ABORT,'synthetic page failure'); END;`);
+    await expect(f.run()).rejects.toThrow();
+    expect(f.email('good')).toBeNull(); expect(f.cursor().cursor).toMatchObject({ phase: 'backfill', historyId: '100' });
+    expect(getAccountById(f.account.id)?.syncState?.lastHistoryId).toBeUndefined();
+    getDatabase().exec('DROP TRIGGER fail_gmail_page'); expect(await f.run()).toMatchObject({ caughtUp: true, messagesAdded: 2 });
+    expect(getDatabase().prepare('SELECT COUNT(*) n FROM message_sources WHERE account_id=?').get(f.account.id)).toEqual({ n: 4 });
+  });
+  it('does not skip provider errors or malformed messages and retains a retryable pending history page', async () => {
+    const f = fixture([message('one')]); await f.run();
+    f.state.history = () => ({ historyId: '200', history: [{ id: '180', messagesAdded: [{ message: { id: 'two', threadId: 'two' } }] }] });
+    f.state.messages.set('two', message('two')); f.state.onGet = () => { throw Object.assign(new Error('synthetic transient'), { code: 503 }); };
+    await expect(f.run()).rejects.toThrow('synthetic transient'); expect(f.cursor().cursor).toMatchObject({ historyId: '100', pending: { ids: ['two'] } });
+    f.state.onGet = undefined; f.state.messages.get('two')!.internalDate = 'bad';
+    await expect(f.run()).rejects.toThrow('INVALID_MESSAGE_DATE'); expect(f.email('two')).toBeNull();
+    f.state.messages.get('two')!.internalDate = '1796700000000'; expect(await f.run()).toMatchObject({ caughtUp: true, newHistoryId: '200' });
+    expect(f.state.calls.filter(c => c.path.endsWith('/history'))).toHaveLength(2); // initial plus persisted failed page
+  });
+  it('slices large history pages durably across restarts without moving the baseline early', async () => {
+    const f = fixture(); await f.run(); for (const id of ['one', 'two', 'three']) f.state.messages.set(id, message(id));
+    f.state.history = () => ({ historyId: '200', history: [{ id: '180', messagesAdded: [...f.state.messages.keys()].map(id => ({ message: { id, threadId: id } })) }] });
+    expect(await f.run({ maxMessages: 1 })).toMatchObject({ caughtUp: false, messagesAdded: 1, newHistoryId: '100' });
+    expect(f.cursor().cursor).toMatchObject({ pending: { ids: ['two', 'three'] }, historyId: '100' });
+    closeDatabase(); await initDatabase();
+    expect(await f.run({ maxMessages: 1 })).toMatchObject({ caughtUp: false, messagesAdded: 1 });
+    expect(await f.run({ maxMessages: 1 })).toMatchObject({ caughtUp: true, messagesAdded: 1, newHistoryId: '200' });
+    expect(f.state.calls.filter(c => c.path.endsWith('/history'))).toHaveLength(2);
+  });
+  it('recovers expired history with bounded reconciliation including records absent from the new listing', async () => {
+    const f = fixture([message('old'), message('deleted')]); await f.run(); f.state.messages.delete('deleted'); f.state.messages.set('new', message('new')); f.state.head = '300';
+    f.state.history = params => { if (params.startHistoryId === '100') throw absent(); return { historyId: '350', history: [] }; };
+    expect(await f.run({ maxPages: 1 })).toMatchObject({ caughtUp: false, phase: 'backfill', newHistoryId: '100' });
+    let result = await f.run({ maxMessages: 1 }); let runs = 1;
+    while (!result.caughtUp && runs++ < 10) result = await f.run({ maxMessages: 1 });
+    expect(result).toMatchObject({ caughtUp: true, newHistoryId: '350' }); expect(f.email('new')).not.toBeNull();
+    expect(f.email('deleted')?.bodyText).toBe('synthetic'); expect(listMessageSources(f.account.id, f.email('deleted')!.id).every(m => !m.present)).toBe(true);
+  });
+  it('ignores legacy account checkpoints and safely reconciles a changed Spam/Trash selection', async () => {
+    const f = fixture([message('inbox'), message('spam', ['SPAM'])]);
+    getDatabase().prepare("UPDATE accounts SET last_history_id='999999' WHERE id=?").run(f.account.id);
+    expect(await f.run({ includeSpamTrash: false })).toMatchObject({ syncType: 'initial', caughtUp: true }); expect(f.email('spam')).toBeNull();
+    expect(listFolders(f.account.id).find(x => x.folderId === 'SPAM')?.selected).toBe(false);
+    expect(await f.run({ includeSpamTrash: true })).toMatchObject({ syncType: 'initial', caughtUp: true }); expect(f.email('spam')).not.toBeNull();
+    expect(await f.run({ includeSpamTrash: false })).toMatchObject({ caughtUp: true });
+    expect(f.email('spam')).not.toBeNull(); expect(listMessageSources(f.account.id, f.email('spam')!.id).every(m => !m.present)).toBe(true);
+  });
+  it('preserves attachment identities and cached paths during history replay', async () => {
+    const m = message('attachment'); m.payload!.parts = [{ partId: '1', mimeType: 'multipart/mixed', headers: [], body: { size: 0 }, parts: [{ partId: '1.1', filename: 'fixture.txt', mimeType: 'text/plain', headers: [], body: { size: 9, attachmentId: 'attachment-one' } }] }];
+    const f = fixture([m]); await f.run(); const email = f.email(m.id)!; expect(email.hasAttachments).toBe(true);
+    const attachment = getAttachmentsByEmailId(email.id)[0]; updateAttachmentLocalPath(attachment.id, join(root, 'synthetic-cache'));
+    f.state.history = () => ({ historyId: '200', history: [{ id: '180', messages: [{ id: m.id, threadId: m.id }] }] }); await f.run();
+    expect(getAttachmentsByEmailId(email.id)[0]).toMatchObject({ id: attachment.id, localPath: join(root, 'synthetic-cache') });
+  });
+  it('rejects a stale page when another collector commits while its message fetch is in flight', async () => {
+    const f = fixture([message('one')]); await f.run();
+    f.state.head = '200'; f.state.history = () => ({ historyId: '200', history: [{ id: '180', messages: [{ id: 'one', threadId: 'one' }] }] });
+    let peerRan = false;
+    f.state.onGet = async () => { if (!peerRan) { peerRan = true; await f.run(); } };
+    await expect(f.run()).rejects.toThrow('Cursor changed'); expect(f.cursor().cursor).toMatchObject({ historyId: '200', phase: 'ready' });
+  });
+  it('rejects ingestion revoked during fetch without advancing the page', async () => {
+    const f = fixture([message('one')]); f.state.onGet = () => { getDatabase().prepare("UPDATE account_content_policy SET policy='{}' WHERE account_id=?").run(f.account.id); };
+    await expect(f.run()).rejects.toThrow('disclosure'); expect(f.email('one')).toBeNull(); expect(f.cursor().cursor).toMatchObject({ phase: 'backfill' });
+  });
+  it('resets an expired listing token within the page budget and preserves already archived mail', async () => {
+    const f = fixture([message('one'), message('two')]); await f.run({ maxMessages: 1 });
+    expect(f.cursor().cursor).toMatchObject({ pageToken: '1' });
+    f.state.onList = params => { if (params.pageToken) throw Object.assign(new Error('synthetic invalid page'), { response: { status: 400, config: {} } });
+      return { messages: [{ id: 'one' }, { id: 'two' }] }; };
+    expect(await f.run({ maxPages: 1 })).toMatchObject({ phase: 'backfill', caughtUp: false });
+    expect(f.email('one')).not.toBeNull();
+    expect(await f.run()).toMatchObject({ caughtUp: true, messagesAdded: 1 });
+  });
+  it('fails closed on an invalid history response without advancing the last successful checkpoint', async () => {
+    const f = fixture([message('one')]); await f.run(); const before = f.cursor();
+    f.state.history = () => ({ historyId: '', history: [] });
+    await expect(f.run()).rejects.toThrow('INVALID_HISTORY_ID'); expect(f.cursor()).toEqual(before);
+    f.state.history = () => ({ historyId: '50', history: [] });
+    await expect(f.run()).rejects.toThrow('INVALID_HISTORY_PAGE'); expect(f.cursor()).toEqual(before);
+  });
+  it('archives unlabeled mail and external MIME text bodies with their declared charset', async () => {
+    const m = message('external', []); delete (m as Partial<GmailMessage>).labelIds;
+    m.payload!.headers.push({ name: 'Content-Type', value: 'text/plain; charset=iso-8859-1' });
+    m.payload!.body = { size: 4, attachmentId: 'body-part' };
+    const f = fixture([m]); f.state.bodies.set('external:body-part', { data: Buffer.from([99, 97, 102, 233]).toString('base64url'), size: 4 });
+    expect(await f.run()).toMatchObject({ caughtUp: true }); expect(f.email(m.id)).toMatchObject({ labels: [], bodyText: 'café', hasAttachments: false });
+    expect(listMessageSources(f.account.id, f.email(m.id)!.id).filter(m => m.present)).toHaveLength(1);
+    expect(f.state.calls.filter(c => /\/attachments\//.test(c.path))).toHaveLength(1);
+  });
+  it('keeps the checkpoint retryable when a separate MIME body is missing or truncated', async () => {
+    const m = message('body'); m.payload!.body = { size: 4, attachmentId: 'part' }; const f = fixture([m]);
+    await expect(f.run()).rejects.toThrow('synthetic missing'); expect(f.email(m.id)).toBeNull();
+    f.state.bodies.set('body:part', { size: 4, data: 'YQ' });
+    await expect(f.run()).rejects.toThrow('TRUNCATED_MESSAGE_BODY'); expect(f.email(m.id)).toBeNull();
+    f.state.bodies.set('body:part', { size: 4, data: Buffer.from('mail').toString('base64url') });
+    expect(await f.run()).toMatchObject({ caughtUp: true }); expect(f.email(m.id)?.bodyText).toBe('mail');
+  });
+  it('clears unqualified legacy success metadata while the first canonical backfill remains incomplete', async () => {
+    const f = fixture([message('one'), message('two')]);
+    getDatabase().prepare("UPDATE accounts SET last_history_id='999999',last_sync_at='2026-01-01' WHERE id=?").run(f.account.id);
+    expect(await f.run({ maxMessages: 1 })).toMatchObject({ caughtUp: false, newHistoryId: '' });
+    expect(getAccountById(f.account.id)?.syncState?.lastHistoryId).toBeUndefined();
+    expect(getAccountById(f.account.id)?.syncState?.lastSyncAt).toBeUndefined();
+    expect(await f.run()).toMatchObject({ caughtUp: true, newHistoryId: '100' });
+  });
+  it('uses the same durable cursor from the public sync tool, push wakeups and polling', async () => {
+    // The real factory remains in use; only its OAuth transport is replaced with synthetic HTTP.
+    const f = fixture([message('one'), message('two')]);
+    for (const name of ['GMAIL_CLIENT_ID', 'GMAIL_CLIENT_SECRET']) vi.stubEnv(name, 'synthetic');
+    const original = GmailOAuth.prototype.getClient;
+    const spy = vi.spyOn(GmailOAuth.prototype, 'getClient').mockImplementation(function (this: InstanceType<typeof GmailOAuth>) {
+      const client = original.call(this); client.transporter.request = f.transport as never; return client;
+    });
+    try {
+      const result = JSON.parse((await withAccessToken(f.grant.token, () => allTools.find(t => t.definition.name === 'mail_sync')!.handler({ accountId: f.account.id, maxMessages: 1 }))).content[0].text);
+      expect(result).toMatchObject({ success: true, caughtUp: false, phase: 'backfill' });
+      expect(getAccountById(f.account.id)?.syncState?.lastHistoryId).toBeUndefined();
+      // An unfinished cursor must continue polling even when push is enabled.
+      getDatabase().prepare('UPDATE accounts SET is_active=0 WHERE id<>?').run(f.account.id);
+      getDatabase().prepare('UPDATE accounts SET push_enabled=1 WHERE id=?').run(f.account.id);
+      expect(await pollNonPushAccounts()).toMatchObject({ polled: 1, errors: [] });
+      expect(f.cursor().cursor).toMatchObject({ phase: 'ready', historyId: '100' });
+      expect(await processPushNotification(f.account.email, '999999999999')).toMatchObject({ success: true });
+      expect(await pollNonPushAccounts()).toMatchObject({ polled: 0, errors: [] });
+      expect(f.state.calls.filter(c => c.path.endsWith('/history')).every(c => c.params.startHistoryId === '100')).toBe(true);
+    } finally { spy.mockRestore(); vi.unstubAllEnvs(); }
+  });
+});

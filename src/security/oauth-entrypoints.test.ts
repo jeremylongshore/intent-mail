@@ -52,7 +52,7 @@ beforeAll(async () => {
   vi.spyOn(GmailClient.prototype, 'getAttachment').mockImplementation(effects.attachment);
   vi.spyOn(OutlookClient.prototype, 'getAttachment').mockImplementation(effects.attachment);
   vi.spyOn(OutlookClient.prototype, 'listAttachments').mockImplementation(effects.list);
-  vi.spyOn(GmailSync.prototype, 'initialSync').mockImplementation(effects.sync);
+  vi.spyOn(GmailSync.prototype, 'run').mockImplementation(effects.sync);
   vi.spyOn(OutlookSync.prototype, 'initialSync').mockImplementation(effects.sync);
   vi.spyOn(GmailClient.prototype, 'watch').mockImplementation(effects.watch);
   vi.spyOn(GmailClient.prototype, 'stopWatch').mockImplementation(effects.stop);
@@ -67,7 +67,7 @@ beforeEach(() => {
   effects.get.mockResolvedValue({ id: 'synthetic-message', payload: { parts: [{ filename: 'fixture.txt', mimeType: 'text/plain', body: { attachmentId: 'synthetic-attachment', size: 7 } }] } });
   effects.attachment.mockResolvedValue({ data: Buffer.from('fixture').toString('base64'), size: 7 });
   effects.list.mockResolvedValue([{ id: 'synthetic-attachment', name: 'fixture.txt', contentType: 'text/plain', size: 7 }]);
-  effects.sync.mockResolvedValue({ messagesAdded: 0, messagesDeleted: 0, labelsChanged: 0, newHistoryId: '100', deltaLink: 'https://graph.microsoft.com/v1.0/synthetic', syncedAt: new Date().toISOString() });
+  effects.sync.mockResolvedValue({ syncType: 'initial', caughtUp: true, phase: 'ready', messagesProcessed: 0, messagesAdded: 0, messagesDeleted: 0, labelsChanged: 0, newHistoryId: '100', deltaLink: 'https://graph.microsoft.com/v1.0/synthetic', syncedAt: new Date().toISOString() });
   effects.watch.mockResolvedValue({ historyId: '100', expiration: String(Date.now() + 3600000) }); effects.stop.mockResolvedValue(undefined);
 });
 afterAll(() => { closeDatabase(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); process.umask(mask); rmSync(root, { recursive: true, force: true }); });
