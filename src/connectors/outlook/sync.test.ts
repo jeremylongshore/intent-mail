@@ -281,6 +281,16 @@ describe('folder-scoped Graph archive qualification', () => {
     resumeAccountSync(f.account.id); const calls = f.state.calls.length;
     await expect(f.recover()).rejects.toMatchObject({ code: 'SYNC_DEFERRED' }); expect(f.state.calls).toHaveLength(calls);
   });
+  it('never coerces malformed translated provider IDs into stored identities', async () => {
+    const f = await collisionFixture(); const revision = f.job().revision;
+    f.state.hook = async (path, _url, init) => path.endsWith('/translateExchangeIds') ? reply(200, {
+      value: JSON.parse(init.body as string).inputIds.map((sourceId: string) => ({ sourceId, targetId: 123 })),
+    }) : undefined;
+    await expect(f.recover()).rejects.toMatchObject({ code: 'GRAPH_SYNC_INCOMPLETE' });
+    resumeAccountSync(f.account.id); await expect(f.run()).rejects.toMatchObject({ code: 'GRAPH_SYNC_INCOMPLETE' });
+    expect(f.job().revision).toBe(revision); expect(f.job().state.migrationAfter).toBe(0);
+    expect(f.email('123')).toBeNull(); expect(f.rows.map(r => f.email(r.email.providerMessageId)?.id)).toEqual(f.input.emailIds);
+  });
   it('resets pre-preservation delta jobs once and backfills their originals without duplicate mail', async () => {
     const f = fixture([message('one'), message('two')]); await f.finish();
     getDatabase().prepare('DELETE FROM archive_sources WHERE account_id=?').run(f.account.id);

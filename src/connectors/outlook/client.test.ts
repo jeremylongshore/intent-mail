@@ -151,6 +151,21 @@ describe('OutlookClient empty-body tolerance', () => {
   });
 });
 
+describe('Outlook ID translation response validation', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it('rejects malformed batches and IDs before SQLite can coerce their types', async () => {
+    const fetcher = vi.fn(); vi.stubGlobal('fetch', fetcher); const client = new OutlookClient(makeOAuth());
+    for (const value of [null, {}, [null], [{ sourceId: 7, targetId: 'one' }], [{ sourceId: 'old', targetId: 7 }],
+      [{ sourceId: 'old', targetId: {} }], [{ sourceId: 'old', targetId: '' }], [{ sourceId: 'old', targetId: 'x'.repeat(2049) }],
+      [{ sourceId: 'old', targetId: 'one' }, { sourceId: 'extra', targetId: 'two' }]]) {
+      fetcher.mockResolvedValueOnce(resp(200, { value }));
+      await expect(client.translateIds(['old'])).rejects.toMatchObject({ code: 'GRAPH_SYNC_INCOMPLETE' });
+    }
+    fetcher.mockResolvedValueOnce(resp(200, { value: [{ sourceId: 'old', targetId: 'one' }] }));
+    expect(await client.translateIds(['old'])).toEqual([{ sourceId: 'old', targetId: 'one' }]);
+  });
+});
+
 describe('OutlookClient flag / importance / folders', () => {
   let fetchMock: ReturnType<typeof vi.fn>;
   beforeEach(() => {

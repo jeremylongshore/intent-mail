@@ -18,6 +18,7 @@ import { currentSyncSignal } from '../../sync/account-lease.js';
 import { BlobError, MAX_ARCHIVE_BYTES } from '../../storage/blob-store.js';
 import { guardGraphMessageIdentity } from '../../storage/services/graph-identity.js';
 import { hasAccessContext, requireAccount } from '../../security/access.js';
+import { diagnosticError } from '../../security/diagnostics.js';
 
 /**
  * Graph API base URL
@@ -475,10 +476,17 @@ export class OutlookClient {
   /** ID-format conversion changes no mailbox resource; User.Read is part of archive consent. */
   async translateIds(inputIds: string[]): Promise<Array<{ sourceId: string; targetId?: string }>> {
     if (!inputIds.length || inputIds.length > 1000) throw new Error('Invalid ID translation batch');
-    const result = await this.request<{ value: Array<{ sourceId: string; targetId?: string }> }>('/me/translateExchangeIds', {
+    const result = await this.request<unknown>('/me/translateExchangeIds', {
       method: 'POST', body: JSON.stringify({ inputIds, sourceIdType: 'restId', targetIdType: 'restImmutableEntryId' }),
     });
-    return result.value;
+    const values = result && typeof result === 'object' ? (result as { value?: unknown }).value : undefined;
+    if (!Array.isArray(values) || values.length > inputIds.length || values.some((value: unknown) => {
+      if (!value || typeof value !== 'object') return true;
+      const row = value as Record<string, unknown>;
+      return typeof row.sourceId !== 'string' || !row.sourceId || row.sourceId.length > 2048 ||
+        row.targetId !== undefined && (typeof row.targetId !== 'string' || !row.targetId || row.targetId.length > 2048);
+    })) throw diagnosticError('GRAPH_SYNC_INCOMPLETE');
+    return values as Array<{ sourceId: string; targetId?: string }>;
   }
 
   /**
