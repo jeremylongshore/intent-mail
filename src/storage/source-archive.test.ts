@@ -11,11 +11,11 @@ const mask = process.umask(); process.env.INTENTMAIL_DB_PATH = join(root, 'mail.
 const { initDatabase, getDatabase, closeDatabase } = await import('./database.js');
 const { runMigrations } = await import('./migrations.js');
 const { storeBlob, readBlob, MAX_ARCHIVE_BYTES } = await import('./blob-store.js');
-const { captureOriginal, captureArchivePart, readOriginal, readArchivePart, inspectSourceArchive, listSourceArchives, commitSourceArchive, markArchiveParseFailure } = await import('./services/source-archive.js');
+const { captureOriginal, captureArchivePart, readOriginal, readArchivePart, inspectSourceArchive, listSourceArchives, commitSourceArchive, markArchiveParseFailure, markArchivePartUnavailable } = await import('./services/source-archive.js');
 const { createAccount } = await import('./services/account-storage.js');
 const { upsertEmail } = await import('./services/email-storage.js');
 const { upsertFolder, commitFolderPage, getFolderCursor } = await import('./services/folder-state.js');
-const { runAccountSync } = await import('../sync/account-lease.js');
+const { runAccountSync, acquireSyncLease, withSyncLease, releaseSyncLease } = await import('../sync/account-lease.js');
 const { issueAccessGrant, withAccessToken, withAccount, revokeAccessGrant } = await import('../security/access.js');
 const { writeAccessTokenFile } = await import('../security/credential-file.js');
 const { mailListOriginalsTool } = await import('../mcp/tools/mail-list-originals.js');
@@ -40,6 +40,30 @@ afterEach(async () => {
 afterAll(() => { closeDatabase(); process.umask(mask); rmSync(root, { recursive: true, force: true }); });
 
 describe('immutable original and attachment storage', () => {
+  it('rolls back every archive metadata write if its lease expires at the database boundary', async () => {
+    const key = identity(); const id = await captureOriginal(key, [Buffer.from('fenced original')]);
+    const db = getDatabase(); const lease = acquireSyncLease(key.accountId); const signal = new AbortController().signal;
+    const cases: Array<{ table: string; event: string; predicate: string; write: () => unknown }> = [
+      { table: 'archive_sources', event: 'INSERT', predicate: `NEW.account_id=${key.accountId}`,
+        write: () => captureOriginal({ ...key, remoteId: 'fenced-new' }, [Buffer.from('unreferenced complete bytes')]) },
+      { table: 'archive_parts', event: 'INSERT', predicate: `NEW.source_id=${id}`,
+        write: () => captureArchivePart(key.accountId, id, 'fenced-part', [Buffer.from('part')]) },
+      { table: 'archive_parts', event: 'INSERT', predicate: `NEW.source_id=${id}`,
+        write: () => markArchivePartUnavailable(key.accountId, id, 'fenced-reference', 'REFERENCE_ATTACHMENT') },
+      { table: 'archive_sources', event: 'UPDATE', predicate: `NEW.id=${id}`,
+        write: () => markArchiveParseFailure(key.accountId, id, 'MIME_PARSE_FAILED') },
+    ];
+    try {
+      for (const entry of cases) {
+        db.exec(`CREATE TRIGGER expire_archive_write AFTER ${entry.event} ON ${entry.table} WHEN ${entry.predicate}
+          BEGIN UPDATE sync_schedule SET expires_at=0 WHERE account_id=${key.accountId}; END;`);
+        try { await expect(Promise.resolve().then(() => withSyncLease(lease, signal, entry.write))).rejects.toMatchObject({ code: 'SYNC_LEASE_LOST' }); }
+        finally { db.exec('DROP TRIGGER expire_archive_write'); }
+        expect(inspectSourceArchive(key.accountId, id)).toMatchObject({ parseStatus: 'pending', diagnostic: null, parts: [] });
+        expect(listSourceArchives(key.accountId).items).toHaveLength(1);
+      }
+    } finally { releaseSyncLease(lease); }
+  });
   it('exposes verified bounded original reads through scoped MCP and the actual credential-file CLI', async () => {
     const key = identity(); const foreign = identity(); const bytes = Buffer.from('Subject: café\r\n\r\nprivate synthetic original\x00');
     const id = await captureOriginal(key, [bytes]); const foreignId = await captureOriginal(foreign, [Buffer.from('foreign')]);

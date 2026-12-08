@@ -38,6 +38,7 @@ export async function captureOriginal(identity: SourceIdentity, bytes: AsyncIter
     const row = getDatabase().prepare(`SELECT id,provenance FROM archive_sources WHERE account_id=? AND folder_id=? AND epoch=? AND remote_id=? AND sha256=?`)
       .get(accountId, folderId, epoch, remoteId, blob.sha256) as { id: number; provenance: string };
     if (row.provenance !== (options.provenance ?? 'provider-original')) throw new BlobError('BLOB_INVALID');
+    writable(accountId); signal?.throwIfAborted();
     return row.id;
   }).immediate();
 }
@@ -58,22 +59,29 @@ export async function captureArchivePart(accountId: number, sourceId: number, pa
     getDatabase().prepare(`INSERT INTO archive_parts(source_id,part_id,sha256,size_bytes) VALUES(?,?,?,?)
       ON CONFLICT(source_id,part_id) DO UPDATE SET sha256=excluded.sha256,size_bytes=excluded.size_bytes,unavailable_reason=NULL`)
       .run(sourceId, partId, blob.sha256, blob.size);
+    writable(accountId); signal?.throwIfAborted();
   }).immediate();
 }
 
 /** A reference/link attachment is not an empty file. Preserve its explicit lack of bytes. */
 export function markArchivePartUnavailable(accountId: number, sourceId: number, partId: string,
   reason: 'REFERENCE_ATTACHMENT' | 'PROVIDER_UNAVAILABLE' | 'TOO_LARGE'): void {
-  writable(accountId); source(accountId, sourceId);
-  if (!partId || partId.length > 2048) throw new BlobError('BLOB_INVALID');
-  getDatabase().prepare(`INSERT INTO archive_parts(source_id,part_id,unavailable_reason) VALUES(?,?,?)
-    ON CONFLICT(source_id,part_id) DO NOTHING`).run(sourceId, partId, reason);
+  getDatabase().transaction(() => {
+    writable(accountId); source(accountId, sourceId);
+    if (!partId || partId.length > 2048) throw new BlobError('BLOB_INVALID');
+    getDatabase().prepare(`INSERT INTO archive_parts(source_id,part_id,unavailable_reason) VALUES(?,?,?)
+      ON CONFLICT(source_id,part_id) DO NOTHING`).run(sourceId, partId, reason);
+    writable(accountId);
+  }).immediate();
 }
 
 export function markArchiveParseFailure(accountId: number, sourceId: number, diagnostic: NonNullable<SourceRow['diagnostic']>): void {
-  writable(accountId); source(accountId, sourceId);
-  getDatabase().prepare("UPDATE archive_sources SET parse_status='failed',diagnostic=? WHERE account_id=? AND id=? AND parse_status<>'parsed'")
-    .run(diagnostic, accountId, sourceId);
+  getDatabase().transaction(() => {
+    writable(accountId); source(accountId, sourceId);
+    getDatabase().prepare("UPDATE archive_sources SET parse_status='failed',diagnostic=? WHERE account_id=? AND id=? AND parse_status<>'parsed'")
+      .run(diagnostic, accountId, sourceId);
+    writable(accountId);
+  }).immediate();
 }
 
 /** Must share the transaction which commits parsed content and its source cursor. */
