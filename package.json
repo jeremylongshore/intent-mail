@@ -84,7 +84,7 @@
     "keytar": "^7.9.0",
     "mailparser": "^3.9.28",
     "nodemailer": "^10.0.1",
-    "openai": "^7.23.0",
+    "openai": "^7.71.0",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
     "zod": "^4.6.7",
