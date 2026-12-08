@@ -28,6 +28,23 @@ const program = new Command()
   .description(pkg.description)
   .version(pkg.version);
 
+const access = program.command('access').description('Administer private account-scoped credentials as the local archive owner');
+access.command('issue').requiredOption('--label <label>', 'Credential label')
+  .requiredOption('--accounts <ids>', 'Comma-separated explicit account IDs')
+  .requiredOption('--file <path>', 'New private credential file outside Git')
+  .option('--capabilities <names>', 'Comma-separated capabilities (default: read)')
+  .option('--days <days>', 'Expires after 1–365 days (default: 90)')
+  .action(async (options) => {
+    const { issueCredential } = await import('./commands/access.js');
+    await issueCredential(options);
+  });
+access.command('list').description('List credential metadata without secrets').action(async () => {
+  const { listCredentials } = await import('./commands/access.js'); await listCredentials();
+});
+access.command('revoke <id>').description('Revoke a credential immediately').action(async (id: string) => {
+  const { revokeCredential } = await import('./commands/access.js'); await revokeCredential(id);
+});
+
 const imap = program.command('imap').description('Register and synchronize a private read-only IMAP archive');
 imap.command('register <profile>').description('Register a private JSON profile containing secret references')
   .action(async (profile: string) => {

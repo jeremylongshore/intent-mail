@@ -171,6 +171,25 @@ CREATE INDEX IF NOT EXISTS idx_digest_cache_email ON digest_cache(email_id);
     );`,
     checksum: '',
   },
+  {
+    version: 9,
+    name: 'revocable_account_access_grants',
+    up: `CREATE TABLE access_grants (
+      id TEXT PRIMARY KEY,
+      token_hash TEXT NOT NULL UNIQUE,
+      label TEXT NOT NULL,
+      capabilities TEXT NOT NULL CHECK(json_valid(capabilities)),
+      created_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL CHECK(expires_at > created_at),
+      revoked_at INTEGER
+    );
+    CREATE TABLE access_grant_accounts (
+      grant_id TEXT NOT NULL REFERENCES access_grants(id) ON DELETE CASCADE,
+      account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+      PRIMARY KEY(grant_id, account_id)
+    );`,
+    checksum: '',
+  },
 ];
 
 // Calculate checksums for all migrations

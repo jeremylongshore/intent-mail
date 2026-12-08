@@ -37,7 +37,7 @@ describe('account table rebuild rollback', () => {
     expectLegacyIntact();
     storage.getDatabase().exec('DROP TABLE mail_folders');
     migrations.runMigrations();
-    expect(migrations.getCurrentVersion()).toBe(8);
+    expect(migrations.getCurrentVersion()).toBe(9);
     expect(storage.getDatabase().pragma('foreign_key_check')).toEqual([]);
     expect(storage.getDatabase().prepare('SELECT access_token FROM accounts WHERE id=1').get()).toEqual({ access_token: 'unchanged-token' });
   });

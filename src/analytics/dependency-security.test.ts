@@ -33,7 +33,7 @@ describe('security dependency compatibility', () => {
       expect(result.manifestEntries.map(row => row.url)).toEqual(['app.js']);
       expect(result.manifestEntries[0].revision).toMatch(/^[0-9a-f]{32}$/);
     } finally { rmSync(dir, { recursive: true }); }
-  });
+  }, 20_000); // Cold Workbox imports under coverage can exceed the unit-test timeout.
 
   it('honors custom CA trust while rejecting untrusted TLS with the patched HTTP client', async () => {
     const { Agent, request } = require('undici') as typeof import('undici');
