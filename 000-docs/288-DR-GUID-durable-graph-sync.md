@@ -1,8 +1,10 @@
 # Durable Microsoft Graph archive synchronization
 
-Status: In development under `intent-mail-49n`; implementation and synthetic
-qualification are present, with final publication gates pending. This document
-describes the implemented contract, not certification of a live mailbox.
+Status: Existing implementation, qualified by `intent-mail-49n` at source commit
+`dd132cad530aa5777086138c580eea060e269993`. Exact-source CI `48093587286` and
+Security `48093587498` passed. Local validation: 740 tests passed, three skipped;
+lint, typecheck, coverage and server/web builds passed. Synthetic qualification
+does not certify a live mailbox.
 
 ## Scope and entrypoints
 
