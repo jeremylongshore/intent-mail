@@ -96,8 +96,8 @@ describe('account token encryption at rest', () => {
     // directly with token_enc_version = 0.
     const db = getDatabase();
     db.prepare(
-      `INSERT INTO accounts (provider, email, access_token, refresh_token, token_expires_at, token_enc_version, is_active)
-       VALUES ('gmail', 'legacy@example.com', 'LEGACY-ACCESS', 'LEGACY-REFRESH', ?, 0, 1)`
+      `INSERT INTO accounts (provider, backend, email, access_token, refresh_token, token_expires_at, token_enc_version, is_active)
+       VALUES ('gmail', 'gmail-api', 'legacy@example.com', 'LEGACY-ACCESS', 'LEGACY-REFRESH', ?, 0, 1)`
     ).run(new Date(Date.now() + 3_600_000).toISOString());
 
     const legacy = db

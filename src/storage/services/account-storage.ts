@@ -16,6 +16,9 @@ import {
   AccountRow,
   AccountWithStats,
   CreateAccountInput,
+  CreateAccountInputSchema,
+  backendCapabilities,
+  defaultBackend,
   EmailProvider,
   UpdateSyncStateInput,
   UpdateTokensInput,
@@ -28,6 +31,8 @@ function rowToAccount(row: AccountRow, includeTokens = false): Account {
   const account: Account = {
     id: row.id,
     provider: row.provider as EmailProvider,
+    backend: row.backend,
+    capabilities: backendCapabilities(row.backend),
     email: row.email,
     displayName: row.display_name || undefined,
     isActive: row.is_active === 1,
@@ -82,24 +87,26 @@ function lazyReencryptRow(row: AccountRow): void {
  * Create new account
  */
 export function createAccount(input: CreateAccountInput): Account {
+  input = CreateAccountInputSchema.parse(input);
   const db = getDatabase();
 
   const stmt = db.prepare(`
     INSERT INTO accounts (
-      provider, email, display_name,
+      provider, backend, email, display_name,
       access_token, refresh_token, token_expires_at,
       token_enc_version, is_active
-    ) VALUES (?, ?, ?, ?, ?, ?, 1, 1)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 1)
   `);
 
   try {
     const result = stmt.run(
       input.provider,
+      input.backend ?? defaultBackend(input.provider),
       input.email,
       input.displayName || null,
-      encryptNullable(input.tokens.accessToken),
-      encryptNullable(input.tokens.refreshToken),
-      input.tokens.expiresAt
+      encryptNullable(input.tokens?.accessToken),
+      encryptNullable(input.tokens?.refreshToken),
+      input.tokens?.expiresAt ?? null
     );
 
     const accountId = result.lastInsertRowid as number;

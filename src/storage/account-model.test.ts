@@ -1,0 +1,192 @@
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { AccountBackend, EmailProvider, requireBackendCapability } from '../types/account.js';
+
+const temp = mkdtempSync(join(tmpdir(), 'intentmail-model-'));
+const oldMask = process.umask();
+process.env.INTENTMAIL_DB_PATH = join(temp, 'mail.db');
+process.env.INTENTMAIL_MASTER_KEY = 'e'.repeat(64);
+const { initDatabase, getDatabase, closeDatabase } = await import('./database.js');
+const { runMigrations, getCurrentVersion, getMigrationHistory } = await import('./migrations.js');
+const { createAccount, getAccountById } = await import('./services/account-storage.js');
+const { encryptToken } = await import('./token-crypto.js');
+const { getProviderClientForAccount } = await import('../connectors/provider-client.js');
+const { mailListAccountsTool } = await import('../mcp/tools/mail-list-accounts.js');
+const {
+  upsertFolder, listFolders, getFolderCursor, commitFolderPage, upsertMessageSource, listMessageSources,
+} = await import('./services/folder-state.js');
+
+let tokenCiphertext: string;
+let legacyChecksums: string[];
+beforeAll(async () => {
+  await initDatabase();
+  const db = getDatabase();
+  db.exec(readFileSync(new URL('./fixtures/v0.5.1-schema.sql', import.meta.url), 'utf8'));
+  tokenCiphertext = encryptToken('synthetic-access');
+  db.prepare(`INSERT INTO accounts (id, provider, email, access_token, refresh_token, token_expires_at, token_enc_version, last_history_id)
+    VALUES (1, 'gmail', 'legacy@example.invalid', ?, ?, '2099-01-01', 1, '123')`)
+    .run(tokenCiphertext, encryptToken('synthetic-refresh'));
+  db.exec(`
+    INSERT INTO accounts (id, provider, email, delta_token) VALUES (2, 'outlook', 'graph@example.invalid', 'legacy-delta');
+    INSERT INTO accounts (id, provider, email) VALUES (100, 'gmail', 'removed@example.invalid');
+    DELETE FROM accounts WHERE id = 100;
+    INSERT INTO emails (id, account_id, provider_message_id, from_address, to_addresses, subject, body_text, date)
+      VALUES (1, 1, 'original', 'sender@example.invalid', '[]', 'Keep me', 'synthetic archive', '2026-01-01');
+    INSERT INTO attachments (id, email_id, filename, mime_type, size_bytes) VALUES (1, 1, 'fixture.txt', 'text/plain', 7);
+    INSERT INTO rules (account_id, name, trigger, conditions, actions) VALUES (1, 'retained', 'manual', '[]', '[]');
+    CREATE INDEX custom_account_display ON accounts(display_name);
+    CREATE VIEW account_message_counts AS SELECT a.id, COUNT(e.id) AS total FROM accounts a LEFT JOIN emails e ON a.id=e.account_id GROUP BY a.id;
+    CREATE TABLE migration_trigger_receipts (account_id INTEGER);
+    CREATE TRIGGER custom_account_trigger AFTER INSERT ON accounts BEGIN INSERT INTO migration_trigger_receipts VALUES (NEW.id); END;
+  `);
+  legacyChecksums = getMigrationHistory().map((m) => m.checksum);
+  expect(getCurrentVersion()).toBe(6);
+  runMigrations();
+});
+afterEach(() => vi.unstubAllGlobals());
+afterAll(() => { closeDatabase(); process.umask(oldMask); rmSync(temp, { recursive: true, force: true }); });
+
+describe('v0.5.1 account migration', () => {
+  it('preserves tokens, mail, references, custom objects, counters and historical checksums', () => {
+    runMigrations();
+    const db = getDatabase();
+    expect(getCurrentVersion()).toBe(7);
+    expect(getMigrationHistory().slice(0, 6).map((m) => m.checksum)).toEqual(legacyChecksums);
+    expect(getAccountById(1, true)).toMatchObject({ backend: AccountBackend.GMAIL_API, tokens: { accessToken: 'synthetic-access' }, syncState: { lastHistoryId: '123' } });
+    expect(db.prepare('SELECT access_token FROM accounts WHERE id=1').get()).toEqual({ access_token: tokenCiphertext });
+    expect(getAccountById(2)).toMatchObject({ backend: AccountBackend.MICROSOFT_GRAPH, syncState: { deltaToken: 'legacy-delta' } });
+    for (const table of ['emails', 'attachments', 'rules']) {
+      expect(db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get()).toEqual({ count: 1 });
+    }
+    expect(db.prepare('SELECT * FROM account_message_counts WHERE id=1').get()).toEqual({ id: 1, total: 1 });
+    expect(db.prepare("SELECT name FROM sqlite_schema WHERE name='custom_account_display'").get()).toBeDefined();
+    expect(db.pragma('foreign_key_check')).toEqual([]);
+    expect(db.pragma('foreign_keys', { simple: true })).toBe(1);
+    const created = createAccount({ provider: EmailProvider.IMAP, email: 'imap@example.invalid' });
+    expect(created.id).toBeGreaterThan(100);
+    expect(created.backend).toBe(AccountBackend.IMAP);
+    expect(created.tokens).toBeUndefined();
+    expect(db.prepare('SELECT * FROM migration_trigger_receipts WHERE account_id=?').get(created.id)).toEqual({ account_id: created.id });
+    expect(() => runMigrations()).not.toThrow();
+  });
+
+  it('exposes adapter capabilities while keeping unsupported calls away from credentials/network', async () => {
+    const imap = createAccount({ provider: EmailProvider.IMAP, email: 'unsupported@example.invalid' });
+    // Unsupported calls must fail before even trying to decrypt a malformed secret.
+    getDatabase().prepare(`UPDATE accounts SET access_token='enc:v1:malformed', refresh_token='enc:v1:malformed',
+      token_expires_at='2099-01-01' WHERE id=?`).run(imap.id);
+    expect(imap.capabilities).toEqual([]);
+    const fetch = vi.fn(); vi.stubGlobal('fetch', fetch);
+    await expect(getProviderClientForAccount(imap.id, 'send')).rejects.toMatchObject({ code: 'CAPABILITY_UNAVAILABLE' });
+    expect(() => requireBackendCapability(AccountBackend.MICROSOFT_GRAPH, 'raw')).toThrow('does not implement');
+    expect(fetch).not.toHaveBeenCalled();
+    const output = JSON.parse((await mailListAccountsTool.handler({})).content[0].text);
+    expect(output.accounts.find((a: { id: number }) => a.id === imap.id)).toMatchObject({ backend: 'imap', capabilities: [] });
+    expect(JSON.stringify(output)).not.toContain('synthetic-access');
+  });
+
+  it('rejects mismatched backends and OAuth tokens stored as IMAP passwords', () => {
+    expect(() => createAccount({ provider: EmailProvider.IMAP, backend: AccountBackend.GMAIL_API, email: 'bad@example.invalid' })).toThrow();
+    expect(() => createAccount({ provider: EmailProvider.GMAIL, email: 'no-token@example.invalid' })).toThrow('require tokens');
+    expect(() => createAccount({ provider: EmailProvider.IMAP, email: 'password@example.invalid',
+      tokens: { accessToken: 'password', refreshToken: 'password', expiresAt: '2099-01-01' } })).toThrow('secret reference');
+  });
+});
+
+describe('atomic folder state and source identity', () => {
+  let accountA: number;
+  let accountB: number;
+  beforeAll(() => {
+    // Run independently when this describe is selected with a test-name filter.
+    runMigrations();
+    accountA = createAccount({ provider: EmailProvider.IMAP, email: 'a@example.invalid' }).id;
+    accountB = createAccount({ provider: EmailProvider.IMAP, email: 'b@example.invalid' }).id;
+    for (const accountId of [accountA, accountB]) {
+      for (const folderId of ['INBOX', 'Sent']) upsertFolder({ accountId, folderId, displayName: folderId, selected: true });
+      getDatabase().prepare(`INSERT INTO emails (account_id, provider_message_id, from_address, to_addresses, subject, date)
+        VALUES (?, 'same-remote-id', 'sender@example.invalid', '[]', 'fixture', '2026-01-01')`).run(accountId);
+    }
+    commitFolderPage(accountA, 'INBOX', 0, { kind: 'imap', uidValidity: '1', lastUid: 10 }, () => undefined);
+    commitFolderPage(accountA, 'Sent', 0, { kind: 'imap', uidValidity: '2', lastUid: 20 }, () => undefined);
+    commitFolderPage(accountB, 'INBOX', 0, { kind: 'imap', uidValidity: '3', lastUid: 30 }, () => undefined);
+  });
+
+  it('keeps same-named folder cursors independent across accounts and folders', () => {
+    expect(getFolderCursor(accountA, 'INBOX')?.cursor).toMatchObject({ lastUid: 10 });
+    expect(getFolderCursor(accountA, 'Sent')?.cursor).toMatchObject({ lastUid: 20 });
+    expect(getFolderCursor(accountB, 'INBOX')?.cursor).toMatchObject({ lastUid: 30 });
+    expect(getFolderCursor(accountB, 'Sent')).toBeNull();
+  });
+
+  it('rolls back message writes and keeps the previous cursor when a page fails', () => {
+    const old = getFolderCursor(accountA, 'INBOX');
+    const email = getDatabase().prepare('SELECT id FROM emails WHERE account_id=?').get(accountA) as { id: number };
+    const sources = listMessageSources(accountA, email.id);
+    expect(() => commitFolderPage(accountA, 'INBOX', old?.revision ?? 0, { kind: 'imap', uidValidity: '1', lastUid: 99 }, () => {
+      getDatabase().prepare("UPDATE emails SET subject='not committed' WHERE account_id=?").run(accountA);
+      upsertMessageSource({ accountId: accountA, folderId: 'INBOX', epoch: '1', remoteId: '99', emailId: email.id, present: true });
+      throw new Error('injected page failure');
+    })).toThrow('injected page failure');
+    expect(getFolderCursor(accountA, 'INBOX')).toEqual(old);
+    expect(listMessageSources(accountA, email.id)).toEqual(sources);
+    expect(getDatabase().prepare('SELECT subject FROM emails WHERE account_id=?').get(accountA)).toEqual({ subject: 'fixture' });
+  });
+
+  it('refuses stale page revisions before executing any writes', () => {
+    const apply = vi.fn();
+    let caught: unknown;
+    try { commitFolderPage(accountA, 'INBOX', 0, { kind: 'imap', uidValidity: '1', lastUid: 99 }, apply); }
+    catch (error) { caught = error; }
+    expect(caught).toMatchObject({ code: 'CURSOR_CONFLICT' });
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it('commits a complete page and its source membership with the next revision', () => {
+    upsertFolder({ accountId: accountA, folderId: 'Archive', displayName: 'Archive', selected: true });
+    const page = commitFolderPage(accountA, 'Archive', 0, { kind: 'imap', uidValidity: '4', lastUid: 7 }, () => {
+      const inserted = getDatabase().prepare(`INSERT INTO emails
+        (account_id, provider_message_id, from_address, to_addresses, subject, date)
+        VALUES (?, 'archive-page', 'sender@example.invalid', '[]', 'committed page', '2026-01-01')`).run(accountA);
+      const emailId = Number(inserted.lastInsertRowid);
+      upsertMessageSource({ accountId: accountA, folderId: 'Archive', epoch: '4', remoteId: '7', emailId, present: true });
+      return emailId;
+    });
+    expect(page.revision).toBe(1);
+    expect(getFolderCursor(accountA, 'Archive')).toMatchObject({ revision: 1, cursor: { lastUid: 7 } });
+    expect(listMessageSources(accountA, page.result)).toEqual([
+      { accountId: accountA, folderId: 'Archive', epoch: '4', remoteId: '7', emailId: page.result, present: true },
+    ]);
+    expect(getDatabase().prepare('SELECT subject FROM emails WHERE id=?').get(page.result)).toEqual({ subject: 'committed page' });
+  });
+
+  it('separates provider source membership from logical message IDs and rejects cross-account references', () => {
+    const email = getDatabase().prepare('SELECT id FROM emails WHERE account_id=?').get(accountA) as { id: number };
+    const source = { accountId: accountA, folderId: 'INBOX', epoch: '1', remoteId: '10', emailId: email.id, present: true };
+    upsertMessageSource(source); upsertMessageSource(source);
+    upsertMessageSource({ ...source, folderId: 'Sent' });
+    upsertMessageSource({ ...source, epoch: '2' });
+    expect(listMessageSources(accountA, email.id)).toHaveLength(3);
+    expect(() => upsertMessageSource({ ...source, accountId: accountB })).toThrow('FOREIGN KEY');
+    expect(listMessageSources(accountB, email.id)).toEqual([]);
+    expect(() => upsertMessageSource({ ...source, epoch: '' })).toThrow('UIDVALIDITY');
+  });
+
+  it('refuses wrong-backend, inactive, unselected and asynchronous page operations', () => {
+    const apply = vi.fn();
+    expect(() => commitFolderPage(accountB, 'Sent', 0, { kind: 'gmail', historyId: '5' }, apply)).toThrow('backend');
+    upsertFolder({ accountId: accountB, folderId: 'Hidden', displayName: 'Hidden', selected: false });
+    expect(() => commitFolderPage(accountB, 'Hidden', 0, { kind: 'imap', uidValidity: '1', lastUid: 1 }, apply)).toThrow('unselected');
+    expect(() => commitFolderPage(accountB, 'Sent', 0, { kind: 'imap', uidValidity: '1', lastUid: 1 }, async () => { apply(); })).toThrow('synchronous');
+    getDatabase().prepare('UPDATE accounts SET is_active=0 WHERE id=?').run(accountB);
+    expect(() => commitFolderPage(accountB, 'Sent', 0, { kind: 'imap', uidValidity: '1', lastUid: 1 }, apply)).toThrow('inactive');
+    expect(apply).not.toHaveBeenCalled();
+    expect(listFolders(accountB).find((f) => f.folderId === 'Hidden')?.selected).toBe(false);
+  });
+
+  it('persists cursor state through a process connection restart', async () => {
+    const before = getFolderCursor(accountA, 'Sent'); closeDatabase(); await initDatabase();
+    expect(getFolderCursor(accountA, 'Sent')).toEqual(before);
+  });
+});

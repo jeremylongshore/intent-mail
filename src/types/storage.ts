@@ -15,6 +15,7 @@ export const MigrationSchema = z.object({
   up: z.string(), // SQL to apply
   down: z.string().optional(), // SQL to rollback (optional)
   checksum: z.string(), // SHA-256 of 'up' SQL
+  rebuildAccounts: z.boolean().optional(),
 });
 
 export type Migration = z.infer<typeof MigrationSchema>;

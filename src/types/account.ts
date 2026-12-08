@@ -12,6 +12,49 @@ import { z } from 'zod';
 export enum EmailProvider {
   GMAIL = 'gmail',
   OUTLOOK = 'outlook',
+  IMAP = 'imap',
+}
+
+export enum AccountBackend {
+  GMAIL_API = 'gmail-api',
+  MICROSOFT_GRAPH = 'microsoft-graph',
+  IMAP = 'imap',
+}
+
+export const OAuthProviderSchema = z.enum([EmailProvider.GMAIL, EmailProvider.OUTLOOK]);
+export const CapabilitySchema = z.enum([
+  'read', 'attachments', 'raw', 'flags', 'folders', 'draft', 'send', 'delete', 'watch', 'oauth-api',
+]);
+export type ProviderCapability = z.infer<typeof CapabilitySchema>;
+
+export function defaultBackend(provider: EmailProvider): AccountBackend {
+  switch (provider) {
+    case EmailProvider.GMAIL: return AccountBackend.GMAIL_API;
+    case EmailProvider.OUTLOOK: return AccountBackend.MICROSOFT_GRAPH;
+    case EmailProvider.IMAP: return AccountBackend.IMAP;
+  }
+}
+
+/** Implemented adapter operations, NOT consent or authorization to invoke them. */
+export function backendCapabilities(backend: AccountBackend): ProviderCapability[] {
+  switch (backend) {
+    case AccountBackend.GMAIL_API: return ['read', 'attachments', 'raw', 'flags', 'folders', 'send', 'delete', 'watch', 'oauth-api'];
+    case AccountBackend.MICROSOFT_GRAPH: return ['read', 'attachments', 'flags', 'folders', 'send', 'delete', 'oauth-api'];
+    // Generic IMAP account storage precedes adapter qualification (e23.6/e23.7).
+    case AccountBackend.IMAP: return [];
+  }
+}
+
+export class CapabilityUnavailableError extends Error {
+  readonly code = 'CAPABILITY_UNAVAILABLE';
+  constructor(public backend: AccountBackend, public capability: ProviderCapability) {
+    super(`Backend ${backend} does not implement capability ${capability}`);
+    this.name = 'CapabilityUnavailableError';
+  }
+}
+
+export function requireBackendCapability(backend: AccountBackend, capability: ProviderCapability): void {
+  if (!backendCapabilities(backend).includes(capability)) throw new CapabilityUnavailableError(backend, capability);
 }
 
 /**
@@ -53,6 +96,8 @@ export type WatchState = z.infer<typeof WatchStateSchema>;
 export const AccountSchema = z.object({
   id: z.number().int().positive(),
   provider: z.nativeEnum(EmailProvider),
+  backend: z.nativeEnum(AccountBackend),
+  capabilities: z.array(CapabilitySchema),
   email: z.string().email(),
   displayName: z.string().optional(),
 
@@ -80,7 +125,8 @@ export type Account = z.infer<typeof AccountSchema>;
  */
 export interface AccountRow {
   id: number;
-  provider: string;  // 'gmail' | 'outlook'
+  provider: string;
+  backend: AccountBackend;
   email: string;
   display_name: string | null;
 
@@ -113,9 +159,21 @@ export interface AccountRow {
  */
 export const CreateAccountInputSchema = z.object({
   provider: z.nativeEnum(EmailProvider),
+  backend: z.nativeEnum(AccountBackend).optional(),
   email: z.string().email(),
   displayName: z.string().optional(),
-  tokens: OAuthTokensSchema,
+  tokens: OAuthTokensSchema.optional(),
+}).superRefine((input, context) => {
+  const backend = input.backend ?? defaultBackend(input.provider);
+  if (backend !== AccountBackend.IMAP && backend !== defaultBackend(input.provider)) {
+    context.addIssue({ code: 'custom', message: 'Provider and backend do not match', path: ['backend'] });
+  }
+  if (backend !== AccountBackend.IMAP && !input.tokens) {
+    context.addIssue({ code: 'custom', message: 'OAuth API accounts require tokens', path: ['tokens'] });
+  }
+  if (backend === AccountBackend.IMAP && input.tokens) {
+    context.addIssue({ code: 'custom', message: 'IMAP credentials must use a secret reference, not OAuth token fields', path: ['tokens'] });
+  }
 });
 
 export type CreateAccountInput = z.infer<typeof CreateAccountInputSchema>;

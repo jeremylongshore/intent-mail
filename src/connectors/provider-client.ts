@@ -7,7 +7,7 @@
  * refresh-persist hook wired.
  */
 
-import { EmailProvider } from '../types/account.js';
+import { AccountBackend, EmailProvider, defaultBackend, requireBackendCapability, type ProviderCapability } from '../types/account.js';
 import { getAccountById, updateTokens } from '../storage/services/account-storage.js';
 import { createGmailOAuth, getGmailOAuthConfigFromEnv } from './gmail/oauth.js';
 import { createOutlookOAuth, getOutlookOAuthConfigFromEnv } from './outlook/oauth.js';
@@ -19,7 +19,8 @@ import { createOutlookClient, OutlookClient } from './outlook/client.js';
  * matching `provider`.
  */
 export interface ProviderClient {
-  provider: EmailProvider;
+  provider: EmailProvider.GMAIL | EmailProvider.OUTLOOK;
+  backend: AccountBackend;
   accountId: number;
   email: string;
   gmail?: GmailClient;
@@ -35,8 +36,14 @@ export interface ProviderClient {
  *
  * @throws if the account is missing, inactive, or has no OAuth tokens.
  */
-export async function getProviderClientForAccount(accountId: number): Promise<ProviderClient> {
-  const account = getAccountById(accountId, true); // includeTokens
+export async function getProviderClientForAccount(accountId: number, capability: ProviderCapability = 'oauth-api'): Promise<ProviderClient> {
+  const metadata = getAccountById(accountId);
+  if (!metadata) throw new Error(`Account with ID ${accountId} not found`);
+  const backend = metadata.backend ?? defaultBackend(metadata.provider);
+  // Unsupported backends/operations fail before reading secrets, refreshing or connecting.
+  requireBackendCapability(backend, capability);
+  requireBackendCapability(backend, 'oauth-api');
+  const account = getAccountById(accountId, true);
   if (!account) {
     throw new Error(`Account with ID ${accountId} not found`);
   }
@@ -59,6 +66,7 @@ export async function getProviderClientForAccount(accountId: number): Promise<Pr
     }
     return {
       provider: account.provider,
+      backend,
       accountId: account.id,
       email: account.email,
       gmail: createGmailClient(oauth),
@@ -80,6 +88,7 @@ export async function getProviderClientForAccount(accountId: number): Promise<Pr
     });
     return {
       provider: account.provider,
+      backend,
       accountId: account.id,
       email: account.email,
       outlook,

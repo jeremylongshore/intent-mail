@@ -8,6 +8,7 @@ import { createHash } from 'crypto';
 import { getDatabase } from './database.js';
 import { Migration, MigrationRow, StorageError } from '../types/storage.js';
 import { ALL_SCHEMA } from './schema.js';
+import { ACCOUNT_BACKENDS_AND_FOLDER_STATE } from './schema-v7.js';
 
 /**
  * Calculate SHA-256 checksum of SQL string
@@ -152,6 +153,13 @@ CREATE INDEX IF NOT EXISTS idx_digest_cache_email ON digest_cache(email_id);
 `,
     checksum: '', // Will be calculated
   },
+  {
+    version: 7,
+    name: 'account_backends_and_folder_state',
+    up: ACCOUNT_BACKENDS_AND_FOLDER_STATE,
+    checksum: '',
+    rebuildAccounts: true,
+  },
 ];
 
 // Calculate checksums for all migrations
@@ -186,12 +194,41 @@ function getAppliedMigrations(): MigrationRow[] {
 function applyMigration(migration: Migration): void {
   const db = getDatabase();
 
-  console.log(`Applying migration v${migration.version}: ${migration.name}`);
+  console.error(`Applying migration v${migration.version}: ${migration.name}`);
+
+  if (migration.rebuildAccounts && db.inTransaction) {
+    throw new StorageError('Account rebuild cannot run inside another transaction', 'MIGRATION_NESTED_TRANSACTION');
+  }
+  const foreignKeys = db.pragma('foreign_keys', { simple: true }) as number;
+  // SQLite's documented table-rebuild procedure disables FK enforcement before BEGIN,
+  // preserves schema objects, checks references inside the transaction, and restores FK mode.
+  // https://sqlite.org/lang_altertable.html#making_other_kinds_of_table_schema_changes
+  if (migration.rebuildAccounts) db.pragma('foreign_keys = OFF');
 
   // Run migration in transaction
   const transaction = db.transaction(() => {
+    const objects = migration.rebuildAccounts
+      ? db.prepare(`SELECT type, name, sql FROM sqlite_schema WHERE sql IS NOT NULL
+          AND (type IN ('view', 'trigger') OR (type = 'index' AND tbl_name = 'accounts'))`)
+        .all() as Array<{ type: string; name: string; sql: string }>
+      : [];
+    const sequence = migration.rebuildAccounts
+      ? (db.prepare("SELECT seq FROM sqlite_sequence WHERE name = 'accounts'").get() as { seq: number } | undefined)?.seq
+      : undefined;
+    // Preserve views and triggers while the referenced accounts table is temporarily absent.
+    for (const object of objects) {
+      if (object.type !== 'index') db.exec(`DROP ${object.type.toUpperCase()} "${object.name.replaceAll('"', '""')}"`);
+    }
     // Execute migration SQL
     db.exec(migration.up);
+    for (const object of objects) db.exec(object.sql);
+    if (sequence !== undefined) {
+      const updated = db.prepare("UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'accounts'").run(sequence);
+      if (!updated.changes) db.prepare("INSERT INTO sqlite_sequence(name, seq) VALUES ('accounts', ?)").run(sequence);
+    }
+    if (migration.rebuildAccounts && (db.pragma('foreign_key_check') as unknown[]).length) {
+      throw new StorageError('Account migration would leave broken references', 'MIGRATION_FOREIGN_KEY_ERROR');
+    }
 
     // Record migration
     db.prepare(`
@@ -200,16 +237,19 @@ function applyMigration(migration: Migration): void {
     `).run(migration.version, migration.name, migration.checksum);
   });
 
-  transaction();
+  try { transaction.immediate(); }
+  finally {
+    if (migration.rebuildAccounts) db.pragma(`foreign_keys = ${foreignKeys ? 'ON' : 'OFF'}`);
+  }
 
-  console.log(`✓ Migration v${migration.version} applied successfully`);
+  console.error(`✓ Migration v${migration.version} applied successfully`);
 }
 
 /**
  * Run all pending migrations
  */
 export function runMigrations(): void {
-  console.log('Checking for pending migrations...');
+  console.error('Checking for pending migrations...');
 
   const appliedMigrations = getAppliedMigrations();
   const appliedVersions = new Map(
@@ -232,7 +272,7 @@ export function runMigrations(): void {
           'MIGRATION_CHECKSUM_MISMATCH'
         );
       }
-      console.log(`✓ Migration v${migration.version} already applied (checksum verified)`);
+      console.error(`✓ Migration v${migration.version} already applied (checksum verified)`);
       continue;
     }
 
@@ -242,9 +282,9 @@ export function runMigrations(): void {
   }
 
   if (migrationsApplied === 0) {
-    console.log('All migrations up to date');
+    console.error('All migrations up to date');
   } else {
-    console.log(`Applied ${migrationsApplied} migration(s)`);
+    console.error(`Applied ${migrationsApplied} migration(s)`);
   }
 }
 

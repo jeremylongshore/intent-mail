@@ -18,7 +18,7 @@ const { exportEmailsToParquet, exportAttachmentsToParquet } = await import('../a
 beforeAll(async () => {
   await initDatabase(); runMigrations();
   getDatabase().exec(`
-    INSERT INTO accounts (id, provider, email) VALUES (1, 'gmail', 'one@example.invalid');
+    INSERT INTO accounts (id, provider, backend, email) VALUES (1, 'gmail', 'gmail-api', 'one@example.invalid');
     INSERT INTO emails (id, account_id, provider_message_id, from_address, to_addresses, subject, date)
       VALUES (1, 1, 'synthetic-1', 'sender@example.invalid', '["one@example.invalid"]', 'Synthetic mail', '2026-01-01T00:00:00Z');
     INSERT INTO attachments (id, email_id, filename, mime_type, size_bytes)

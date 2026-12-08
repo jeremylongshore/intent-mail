@@ -16,7 +16,7 @@ import {
 import { createGmailClient } from '../../connectors/gmail/client.js';
 import { createOutlookClient } from '../../connectors/outlook/client.js';
 import { createAccount } from '../../storage/services/account-storage.js';
-import { EmailProvider } from '../../types/account.js';
+import { EmailProvider, OAuthProviderSchema } from '../../types/account.js';
 
 /**
  * Input schema for mail_auth_complete
@@ -24,8 +24,7 @@ import { EmailProvider } from '../../types/account.js';
 const MailAuthCompleteInputSchema = z.object({
   code: z.string().describe('Authorization code from OAuth callback'),
   codeVerifier: z.string().describe('PKCE code verifier from mail_auth_start'),
-  provider: z
-    .nativeEnum(EmailProvider)
+  provider: OAuthProviderSchema
     .default(EmailProvider.GMAIL)
     .describe('Email provider (gmail or outlook)'),
   displayName: z.string().optional().describe('Display name for the account'),
@@ -63,7 +62,7 @@ export const mailAuthCompleteTool = {
         },
         provider: {
           type: 'string',
-          enum: Object.values(EmailProvider),
+          enum: OAuthProviderSchema.options,
           description: 'Email provider (currently only Gmail supported)',
           default: 'gmail',
         },

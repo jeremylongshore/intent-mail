@@ -15,14 +15,13 @@ import {
 } from '../../connectors/outlook/oauth.js';
 import { startCallbackServer } from '../../connectors/gmail/callback-server.js';
 import { createAccount } from '../../storage/services/account-storage.js';
-import { EmailProvider } from '../../types/account.js';
+import { EmailProvider, OAuthProviderSchema } from '../../types/account.js';
 
 /**
  * Input schema for mail_auth_start
  */
 const MailAuthStartInputSchema = z.object({
-  provider: z
-    .nativeEnum(EmailProvider)
+  provider: OAuthProviderSchema
     .default(EmailProvider.GMAIL)
     .describe('Email provider (gmail or outlook)'),
   displayName: z.string().optional().describe('Display name for the account'),
@@ -65,7 +64,7 @@ export const mailAuthStartTool = {
       properties: {
         provider: {
           type: 'string',
-          enum: Object.values(EmailProvider),
+          enum: OAuthProviderSchema.options,
           description: 'Email provider (gmail or outlook)',
           default: 'gmail',
         },

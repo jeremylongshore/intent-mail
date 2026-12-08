@@ -5,7 +5,7 @@
  */
 
 import { z } from 'zod';
-import { EmailProvider } from '../../types/account.js';
+import { AccountBackend, CapabilitySchema, EmailProvider } from '../../types/account.js';
 import { listAccountsWithStats } from '../../storage/services/account-storage.js';
 
 /**
@@ -23,6 +23,8 @@ const MailListAccountsOutputSchema = z.object({
     z.object({
       id: z.number().int().positive(),
       provider: z.nativeEnum(EmailProvider),
+      backend: z.nativeEnum(AccountBackend),
+      capabilities: z.array(CapabilitySchema),
       email: z.string(),
       displayName: z.string().optional(),
       isActive: z.boolean(),
@@ -67,6 +69,8 @@ export const mailListAccountsTool = {
       accounts: accounts.map((account) => ({
         id: account.id,
         provider: account.provider,
+        backend: account.backend,
+        capabilities: account.capabilities,
         email: account.email,
         displayName: account.displayName,
         isActive: account.isActive,
