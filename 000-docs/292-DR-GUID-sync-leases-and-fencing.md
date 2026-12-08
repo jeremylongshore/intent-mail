@@ -1,10 +1,10 @@
 # Sync admission, deadlines and recovery
 
-Bead `intent-mail-32o` remains **in development**. Schema v16 implements durable account ownership and a shared active-sync ceiling. The fair daemon scheduler and failed-item quarantine are still required for the complete workstream.
+Bead `intent-mail-32o` remains **in development**. Schema v16 implements durable account ownership and a shared active-sync ceiling. [Schema v17 admission and daemon work](293-DR-GUID-fair-sync-queue-and-daemon.md) adds queueing and lifecycle coordination; failed-item quarantine remains required.
 
 ## Implemented boundary
 
-Gmail `run`, Outlook `run`, IMAP account sync and the borrowed IMAP-session entry point acquire an account lease before fetching sync pages. All processes using the same SQLite archive share a maximum of three active sync leases. A duplicate account fails with `SYNC_IN_PROGRESS`; a full worker pool fails with `SYNC_CAPACITY`. These are admission failures, not successful empty syncs. Existing CLI, MCP, polling and push paths use these entry points.
+Gmail `run`, Outlook `run`, IMAP account sync and the borrowed IMAP-session entry point acquire an account lease before fetching sync pages. All processes using the same SQLite archive share a maximum of three active sync leases. A duplicate account fails with `SYNC_IN_PROGRESS`. Since schema v17, native entry points queue fairly when capacity is occupied; the low-level nonwaiting lease API still fails with `SYNC_CAPACITY`. Admission failures are not successful empty syncs. Existing CLI, MCP, polling and push paths use these entry points.
 
 Admission uses an immediate SQLite transaction. Each acquisition stores a random owner and increments a persistent epoch. Production leases expire after 30 seconds and renew every 10 seconds while a turn is active. Release matches both owner and epoch. An expired worker cannot renew its lease, release a replacement's lease, or replace its retry deadline. A crashed process needs no manual lock deletion: another process can acquire after expiry.
 
@@ -28,4 +28,4 @@ npm exec vitest run src/sync/account-lease.test.ts src/connectors/gmail/sync.tes
 
 ## Remaining scheduler scope
 
-The ceiling covers active sync turns in one archive database, not separate databases, IMAP IDLE connections, OAuth watch renewal, or all application network activity. The existing daemon still uses separate provider polling and IMAP collectors. Durable fair admission/queueing, coordinated IDLE budgets, dynamic account registration, shutdown of all poll work, scheduler-level jitter and permanent-failure classification, Gmail throttle extraction, and visible/retryable failed-item quarantine remain part of `intent-mail-32o`. In particular, capacity rejection does not yet provide fair eventual admission: callers currently retry through their existing polling behavior. Do not treat this milestone as completion of the scheduler or a seven-day operational qualification.
+The active-turn ceiling covers one archive database, not separate databases or all application network activity. [Guide 293](293-DR-GUID-fair-sync-queue-and-daemon.md) documents subsequent fair admission, a separate IDLE budget, dynamic account registration and daemon shutdown coordination. Scheduler-level failure backoff/classification, Gmail throttle extraction and visible/retryable failed-item quarantine remain part of `intent-mail-32o`. Neither milestone completes the scheduler or constitutes a seven-day operational qualification.

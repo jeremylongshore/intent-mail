@@ -98,7 +98,7 @@ Use the [incremental archive commands](000-docs/278-DR-GUID-incremental-imap-arc
 
 The [hands-on operator comparison](000-docs/290-RA-ANLY-private-mail-operator-comparison.md) tests IntentMail, Himalaya/Neverest and Mail Archiver against the same synthetic mail, including original export, scoped MCP access and restore. It records current gaps and the build-versus-integration decision.
 
-Sync uses [bounded HTTP retries](000-docs/291-DR-GUID-bounded-provider-retries.md) and [durable account leases](000-docs/292-DR-GUID-sync-leases-and-fencing.md) to limit active workers and reject stale cursor writes after cancellation or takeover. Fair scheduling and failed-message quarantine remain in development.
+Sync uses [bounded HTTP retries](000-docs/291-DR-GUID-bounded-provider-retries.md), [durable account leases](000-docs/292-DR-GUID-sync-leases-and-fencing.md), and a [fair admission queue](000-docs/293-DR-GUID-fair-sync-queue-and-daemon.md) to limit workers and reject stale cursor writes after cancellation or takeover. Failed-message quarantine remains in development.
 All-folder coverage and original MIME/attachment-byte preservation remain in development.
 
 ### Prerequisites

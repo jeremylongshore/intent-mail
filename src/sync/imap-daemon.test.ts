@@ -35,6 +35,11 @@ beforeAll(async () => {
 });
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.collector.mockImplementation(() => {
+    let finish!: () => void;
+    const done = new Promise<void>(resolve => { finish = resolve; });
+    return { done, stop: vi.fn(async () => { finish(); }) };
+  });
   mocks.push.mockReturnValue([]); mocks.expiring.mockReturnValue([]); mocks.received.mockReturnValue(7);
   mocks.client.mockImplementation(async (id: number) => id === gmail ? { gmail: {} } : { outlook: {} });
   mocks.gmailDelta.mockResolvedValue({ messagesAdded: 2, labelsChanged: 1, newHistoryId: '20', syncedAt: '2026-12-08T00:00:00Z' });
@@ -87,5 +92,52 @@ describe('IMAP integration with the shared daemon', () => {
     expect(await daemon.renewExpiringWatches('synthetic-topic')).toMatchObject({ renewed: 1, failed: 1 });
     mocks.watch.mockRejectedValueOnce(new Error('synthetic watch failure'));
     expect(await daemon.renewExpiringWatches('synthetic-topic')).toMatchObject({ renewed: 0, failed: 2 });
+  });
+  it('starts Graph alongside a slow Gmail cycle and cancels polling during shutdown', async () => {
+    vi.useFakeTimers(); let runningSignal: AbortSignal | undefined;
+    mocks.gmailDelta.mockImplementationOnce(({ signal }: { signal: AbortSignal }) => new Promise((_, reject) => {
+      runningSignal = signal; signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    }));
+    daemon.startDaemon({ autoRenewWatches: false, pollingInterval: 1000 });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(mocks.gmailDelta).toHaveBeenCalledOnce(); expect(mocks.graphDelta).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(2000); expect(mocks.gmailDelta).toHaveBeenCalledOnce();
+    await daemon.stopDaemon(); expect(runningSignal?.aborted).toBe(true); expect(daemon.isDaemonRunning()).toBe(false);
+    const count = mocks.client.mock.calls.length; await vi.advanceTimersByTimeAsync(3000); expect(mocks.client).toHaveBeenCalledTimes(count);
+  });
+  it('discovers new IMAP profiles and stops deactivated profiles without restarting the daemon', async () => {
+    vi.useFakeTimers(); daemon.startDaemon({ autoRenewWatches: false, pollingInterval: 1000 });
+    const original = mocks.collector.mock.results[0].value;
+    try {
+      saveImapProfile(disguised, { host: 'imap.example.test', port: 993, tls: 'implicit', user: 'imap-gmail@example.test', password: { kind: 'env', name: 'TEST_PASSWORD' } });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(mocks.collector.mock.calls.map(c => c[0])).toEqual([imap, disguised]);
+      getDatabase().prepare('UPDATE accounts SET is_active=0 WHERE id=?').run(imap);
+      await vi.advanceTimersByTimeAsync(1000); expect(original.stop).toHaveBeenCalledOnce();
+    } finally {
+      await daemon.stopDaemon();
+      getDatabase().prepare('UPDATE accounts SET is_active=1 WHERE id=?').run(imap);
+      getDatabase().prepare('DELETE FROM imap_profiles WHERE account_id=?').run(disguised);
+    }
+  });
+  it('awaits renewal and collector cleanup, prevents overlapping renewals and rejects restarts during shutdown', async () => {
+    vi.useFakeTimers(); let renewed!: () => void; let stopped!: () => void;
+    mocks.expiring.mockReturnValue([{ id: gmail, email: 'api@example.test' }]);
+    mocks.watch.mockImplementationOnce(() => new Promise<void>(resolve => { renewed = resolve; }));
+    const cleanup = new Promise<void>(resolve => { stopped = resolve; });
+    const stop = vi.fn(() => cleanup); mocks.collector.mockReturnValueOnce({ done: cleanup, stop });
+    daemon.startDaemon({ pubsubTopic: 'synthetic', autoRenewWatches: true, renewalCheckInterval: 100, pollingInterval: 1000 });
+    await vi.advanceTimersByTimeAsync(500); expect(mocks.watch).toHaveBeenCalledOnce();
+    const shuttingDown = daemon.stopDaemon(); const concurrentStop = daemon.stopDaemon();
+    daemon.startDaemon({ autoRenewWatches: false }); expect(mocks.collector).toHaveBeenCalledOnce();
+    expect(daemon.isDaemonRunning()).toBe(true); stopped(); renewed();
+    await Promise.all([shuttingDown, concurrentStop]); expect(stop).toHaveBeenCalledOnce(); expect(daemon.isDaemonRunning()).toBe(false);
+  });
+  it('handles collector rejection without an unhandled rejection and validates timer intervals', async () => {
+    vi.useFakeTimers();
+    expect(() => daemon.startDaemon({ pollingInterval: 0 })).toThrow('interval'); expect(daemon.isDaemonRunning()).toBe(false);
+    mocks.collector.mockReturnValueOnce({ done: Promise.reject(new Error('synthetic failure')), stop: async () => undefined });
+    daemon.startDaemon({ autoRenewWatches: false, pollingInterval: 1000 });
+    await vi.advanceTimersByTimeAsync(1000); expect(mocks.collector).toHaveBeenCalledTimes(2);
   });
 });

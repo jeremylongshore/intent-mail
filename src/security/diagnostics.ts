@@ -24,6 +24,7 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
   CURSOR_CONFLICT: 'Another collector advanced this account; retry from the saved checkpoint',
   SYNC_IN_PROGRESS: 'This account already has an active sync worker',
   SYNC_CAPACITY: 'Sync worker capacity is occupied; retry shortly',
+  SYNC_QUEUE_TIMEOUT: 'Sync queue wait exceeded its budget; retry shortly',
   SYNC_DEFERRED: 'Provider throttling defers this account; saved progress is retained',
   SYNC_LEASE_LOST: 'Sync worker ownership expired; retry from the saved checkpoint',
   SYNC_SCOPE_UNAVAILABLE: 'Account is unavailable for sync',

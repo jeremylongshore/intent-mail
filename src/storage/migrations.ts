@@ -326,6 +326,20 @@ migrations.push({ version: 16, name: 'durable_sync_account_leases', checksum: ''
   CREATE INDEX sync_schedule_active ON sync_schedule(expires_at) WHERE owner IS NOT NULL;
 ` });
 
+migrations.push({ version: 17, name: 'fair_sync_admission_queue', checksum: '', up: `
+  CREATE TABLE sync_waiters (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id INTEGER NOT NULL UNIQUE REFERENCES accounts(id) ON DELETE CASCADE,
+    owner TEXT NOT NULL UNIQUE,
+    expires_at INTEGER NOT NULL
+  );
+  CREATE INDEX sync_waiters_expiry ON sync_waiters(expires_at);
+  CREATE TABLE sync_idle_leases (
+    account_id INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+    owner TEXT NOT NULL, expires_at INTEGER NOT NULL
+  );
+` });
+
 // Calculate checksums for all migrations
 migrations.forEach((migration) => {
   migration.checksum = calculateChecksum(migration.up);

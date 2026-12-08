@@ -7,8 +7,10 @@ import { guardAccount, guardStorageCapability } from '../security/storage-scope.
 export const MAX_ACTIVE_SYNCS = 3;
 const LEASE_MS = 30_000;
 const TURN_MS = 120_000;
+const QUEUE_HEARTBEAT_MS = 100;
+const QUEUE_EXPIRY_MS = 10_000;
 export class SyncAdmissionError extends Error {
-  constructor(readonly code: 'SYNC_IN_PROGRESS' | 'SYNC_CAPACITY' | 'SYNC_DEFERRED' | 'SYNC_LEASE_LOST' | 'SYNC_SCOPE_UNAVAILABLE', readonly retryAt?: number) {
+  constructor(readonly code: 'SYNC_IN_PROGRESS' | 'SYNC_CAPACITY' | 'SYNC_DEFERRED' | 'SYNC_LEASE_LOST' | 'SYNC_SCOPE_UNAVAILABLE' | 'SYNC_QUEUE_TIMEOUT', readonly retryAt?: number) {
     super(code === 'SYNC_LEASE_LOST' ? 'Sync worker no longer owns this account' : 'Account sync cannot start now');
   }
 }
@@ -18,6 +20,13 @@ const context = new AsyncLocalStorage<LeaseContext>();
 
 /** Atomic admission precedes remote reads. Epochs survive release, timeout and process death. */
 export function acquireSyncLease(accountId: number, leaseMs = LEASE_MS): SyncLease {
+  const lease = admit(accountId, leaseMs);
+  if (!lease) throw new SyncAdmissionError('SYNC_CAPACITY');
+  return lease;
+}
+
+/** Returning null commits a queued request; throwing would roll its place back. */
+function admit(accountId: number, leaseMs: number, waiter?: string): SyncLease | null {
   guardAccount(accountId); guardStorageCapability('sync');
   if (!Number.isSafeInteger(leaseMs) || leaseMs < 100 || leaseMs > LEASE_MS) throw new RangeError('Invalid sync lease duration');
   const db = getDatabase();
@@ -32,14 +41,56 @@ export function acquireSyncLease(accountId: number, leaseMs = LEASE_MS): SyncLea
     };
     if (row.owner && row.expires_at > now) throw new SyncAdmissionError('SYNC_IN_PROGRESS', row.expires_at);
     if (row.next_attempt_at > now) throw new SyncAdmissionError('SYNC_DEFERRED', row.next_attempt_at);
+    db.prepare('DELETE FROM sync_waiters WHERE expires_at<=?').run(now);
+    const queued = db.prepare('SELECT owner FROM sync_waiters WHERE account_id=?').get(accountId) as { owner: string } | undefined;
+    if (queued && queued.owner !== waiter) throw new SyncAdmissionError('SYNC_IN_PROGRESS');
+    if (waiter) db.prepare(`INSERT INTO sync_waiters(account_id,owner,expires_at) VALUES(?,?,?)
+      ON CONFLICT(account_id) DO UPDATE SET expires_at=excluded.expires_at WHERE owner=excluded.owner`)
+      .run(accountId, waiter, now + QUEUE_EXPIRY_MS);
     const active = db.prepare('SELECT COUNT(*) count FROM sync_schedule WHERE owner IS NOT NULL AND expires_at>?').get(now) as { count: number };
-    if (active.count >= MAX_ACTIVE_SYNCS) throw new SyncAdmissionError('SYNC_CAPACITY');
+    const slots = MAX_ACTIVE_SYNCS - active.count;
+    if (slots <= 0) return null;
+    // Reserve the available slots for the oldest live, eligible waiters, even
+    // when a newer caller happens to wake first. A hot account cannot cut in.
+    const first = db.prepare(`SELECT w.owner FROM sync_waiters w JOIN accounts a ON a.id=w.account_id
+      JOIN sync_schedule s ON s.account_id=w.account_id
+      WHERE a.is_active=1 AND s.next_attempt_at<=? AND (s.owner IS NULL OR s.expires_at<=?)
+      ORDER BY w.id LIMIT ?`).all(now, now, slots) as Array<{ owner: string }>;
+    if (waiter ? !first.some(w => w.owner === waiter) : first.length >= slots) return null;
     const lease = { accountId, owner: randomUUID(), epoch: row.epoch + 1 };
     if (!Number.isSafeInteger(lease.epoch)) throw new SyncAdmissionError('SYNC_LEASE_LOST');
     db.prepare('UPDATE sync_schedule SET owner=?,epoch=?,expires_at=?,last_started_at=? WHERE account_id=?')
       .run(lease.owner, lease.epoch, now + leaseMs, now, accountId);
+    if (waiter) db.prepare('DELETE FROM sync_waiters WHERE owner=?').run(waiter);
     return lease;
   }).immediate();
+}
+
+function queueDelay(ms: number, signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const abort = () => { clearTimeout(timer); signal?.removeEventListener('abort', abort); reject(signal?.reason); };
+    const timer = setTimeout(() => { signal?.removeEventListener('abort', abort); resolve(); }, ms);
+    signal?.addEventListener('abort', abort, { once: true });
+  });
+}
+/** A live caller renews its durable FIFO place; killed callers expire without blocking the queue. */
+async function awaitSyncLease(accountId: number, options: SyncTurnOptions): Promise<SyncLease> {
+  const budget = options.maxQueueWaitMs ?? TURN_MS;
+  if (!Number.isSafeInteger(budget) || budget < 1 || budget > 300_000) throw new RangeError('Invalid sync queue budget');
+  const until = Date.now() + budget;
+  const waiter = randomUUID();
+  try {
+    for (;;) {
+      options.signal?.throwIfAborted();
+      if (Date.now() >= until) throw new SyncAdmissionError('SYNC_QUEUE_TIMEOUT');
+      const lease = admit(accountId, LEASE_MS, waiter);
+      if (lease) return lease;
+      const remaining = until - Date.now();
+      if (remaining <= 0) throw new SyncAdmissionError('SYNC_QUEUE_TIMEOUT');
+      await queueDelay(Math.min(remaining, QUEUE_HEARTBEAT_MS + Math.floor(Math.random() * QUEUE_HEARTBEAT_MS)), options.signal);
+    }
+  } finally { getDatabase().prepare('DELETE FROM sync_waiters WHERE owner=?').run(waiter); }
 }
 
 export function renewSyncLease(lease: SyncLease): boolean {
@@ -84,12 +135,12 @@ export function withSyncLease<T>(lease: SyncLease, signal: AbortSignal, operatio
   return context.run({ lease, signal, deadlineAt }, operation);
 }
 
-export interface SyncTurnOptions { signal?: AbortSignal; maxElapsedMs?: number }
+export interface SyncTurnOptions { signal?: AbortSignal; maxElapsedMs?: number; maxQueueWaitMs?: number }
 export async function runAccountSync<T>(accountId: number, operation: (signal: AbortSignal) => Promise<T>, options: SyncTurnOptions = {}): Promise<T> {
   const budget = options.maxElapsedMs ?? TURN_MS;
   if (!Number.isSafeInteger(budget) || budget < 1 || budget > 300_000) throw new RangeError('Invalid sync turn budget');
   options.signal?.throwIfAborted();
-  const lease = acquireSyncLease(accountId);
+  const lease = await awaitSyncLease(accountId, options);
   const deadlineAt = Date.now() + budget;
   const controller = new AbortController();
   const parentAbort = () => controller.abort(options.signal?.reason);

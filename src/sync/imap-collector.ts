@@ -6,6 +6,7 @@ import { getImapProfile } from '../storage/services/imap-profile.js';
 import { getAccountById } from '../storage/services/account-storage.js';
 import { AccessDeniedError, hasAccessContext, requireAccess } from '../security/access.js';
 import { SecretUnavailableError } from '../security/secret-source.js';
+import { withIdleSlot } from './idle-lease.js';
 
 function delay(ms: number, signal: AbortSignal): Promise<void> {
   if (signal.aborted) return Promise.resolve();
@@ -20,28 +21,28 @@ function delay(ms: number, signal: AbortSignal): Promise<void> {
 export async function waitForImapChange(client: ImapFlow, milliseconds: number, signal: AbortSignal, folder = 'INBOX'): Promise<void> {
   if (signal.aborted || milliseconds <= 0) return;
   if (!client.capabilities.has('IDLE')) return delay(milliseconds, signal);
-  const lock = await client.getMailboxLock(folder, { readOnly: true });
+  let lock: Awaited<ReturnType<ImapFlow['getMailboxLock']>> | undefined;
   let finish: () => void = () => undefined;
-  let timer: NodeJS.Timeout | undefined;
   let idle: Promise<boolean | undefined> | undefined;
   const closed = () => finish();
   const aborted = () => { client.close(); finish(); };
+  signal.addEventListener('abort', aborted, { once: true });
+  const timer = setTimeout(aborted, milliseconds);
   try {
+    lock = await client.getMailboxLock(folder, { readOnly: true });
+    if (signal.aborted) { aborted(); return; }
     await new Promise<void>(resolve => {
       finish = resolve;
       client.once('exists', closed); client.once('flags', closed); client.once('expunge', closed); client.once('close', closed);
-      signal.addEventListener('abort', aborted, { once: true });
-      timer = setTimeout(finish, milliseconds);
       if (signal.aborted) { aborted(); return; }
       idle = client.idle();
       idle.then(closed, closed);
     });
   } finally {
-    clearTimeout(timer); client.removeListener('exists', closed); client.removeListener('close', closed);
+    client.removeListener('exists', closed); client.removeListener('close', closed);
     client.removeListener('flags', closed); client.removeListener('expunge', closed);
-    signal.removeEventListener('abort', aborted);
     try { if (client.usable) await client.noop(); await idle?.catch(() => false); }
-    finally { lock.release(); }
+    finally { clearTimeout(timer); signal.removeEventListener('abort', aborted); lock?.release(); }
   }
 }
 
@@ -74,8 +75,16 @@ export function startImapCollector(accountId: number, onResult: (result: ImapSyn
           ?? result.coverage.find(f => f.selected && f.status === 'complete')?.folderId;
         if (!folder) { await delay(interval, signal); continue; }
         requireIngestionPolicy(accountId);
-        client = await connectImapSession(profile.connection);
-        await waitForImapChange(client, Math.max(0, started + interval - Date.now()), signal, folder);
+        const watched = await withIdleSlot(accountId, signal, async idleSignal => {
+          client = await connectImapSession(profile.connection, idleSignal);
+          const abort = () => client?.close();
+          idleSignal.addEventListener('abort', abort, { once: true });
+          try {
+            idleSignal.throwIfAborted();
+            await waitForImapChange(client, Math.max(0, started + interval - Date.now()), idleSignal, folder);
+          } finally { idleSignal.removeEventListener('abort', abort); client.close(); client = undefined; }
+        });
+        if (!watched) await delay(Math.max(0, started + interval - Date.now()), signal);
       } catch (error) {
         if (error instanceof DisclosureDeniedError) { onError('IMAP_COLLECTOR_POLICY_DENIED'); throw error; }
         if (error instanceof AccessDeniedError) { onError('IMAP_COLLECTOR_ACCESS_DENIED'); return; }

@@ -316,6 +316,19 @@ describe('read-only incremental IMAP archive', () => {
     } finally { await collector.stop(); }
     await vi.waitFor(() => expect(server.connections()).toBe(0), { timeout: 500, interval: 10 });
   });
+  it('falls back to polling when other processes occupy every IDLE slot', async () => {
+    const { acquireIdleLease, releaseIdleLease } = await import('../sync/idle-lease.js');
+    const held = [0, 1, 2].map(i => acquireIdleLease(createAccount({ provider: EmailProvider.IMAP, email: `idle-slot-${i}@example.invalid` }).id)!);
+    const { server, account } = await setup({ pollingInterval: 1000 }, true);
+    const completed: number[] = [];
+    const collector = startImapCollector(account.id, r => completed.push(r.messagesAdded));
+    try {
+      await vi.waitFor(() => expect(completed.length).toBeGreaterThan(0), { timeout: 2000 });
+      server.append('INBOX', 'arrived without idle');
+      await vi.waitFor(() => expect(emails(account.id)).toHaveLength(1), { timeout: 2500 });
+      expect(server.commands.some(c => c.verb === 'IDLE')).toBe(false);
+    } finally { await collector.stop(); held.forEach(lease => releaseIdleLease(lease)); }
+  });
 
   it.each([true, false])('collects new mail within the polling interval and stops cleanly (IDLE=%s)', async idle => {
     // Leave room for instrumented TLS round trips on shared CI workers while

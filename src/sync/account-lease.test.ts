@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { fork, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -15,6 +15,8 @@ const { EmailProvider } = await import('../types/account.js');
 const { upsertFolder, commitFolderPage, getFolderCursor } = await import('../storage/services/folder-state.js');
 const { acquireSyncLease, releaseSyncLease, renewSyncLease, withSyncLease, runAccountSync, assertSyncLease } = await import('./account-lease.js');
 const { RetryDeferredError } = await import('../connectors/shared/retry.js');
+const { acquireIdleLease, releaseIdleLease, withIdleSlot } = await import('./idle-lease.js');
+const { issueAccessGrant, withAccessToken, withAccount, revokeAccessGrant } = await import('../security/access.js');
 const children = new Set<ChildProcess>();
 let sequence = 0;
 function account() {
@@ -22,8 +24,8 @@ function account() {
   upsertFolder({ accountId: id, folderId: 'INBOX', displayName: 'Inbox', selected: true });
   return id;
 }
-function worker(id: number, leaseMs = 30000) {
-  const child = fork('tests/helpers/sync-lease-worker.ts', [String(id), String(leaseMs)], {
+function worker(id: number, leaseMs = 30000, kind = 'lease') {
+  const child = fork(`tests/helpers/sync-${kind === 'idle' ? 'lease' : kind}-worker.ts`, [String(id), String(leaseMs), kind], {
     execArgv: ['--import', 'tsx'], stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
     env: { PATH: process.env.PATH, HOME: root, INTENTMAIL_DB_PATH: join(root, 'mail.db') },
   });
@@ -40,7 +42,7 @@ afterEach(async () => {
   for (const child of children) if (child.exitCode === null && child.signalCode === null) {
     const exited = once(child, 'exit'); child.kill('SIGKILL'); await exited;
   }
-  children.clear(); getDatabase().exec('DELETE FROM sync_schedule');
+  children.clear(); getDatabase().exec('DELETE FROM sync_waiters; DELETE FROM sync_schedule; DELETE FROM sync_idle_leases');
 });
 afterAll(() => { closeDatabase(); process.umask(mask); rmSync(root, { recursive: true, force: true }); });
 
@@ -144,5 +146,92 @@ describe('durable sync admission and fencing', () => {
       return 'late';
     }, { maxElapsedMs: 1 })).rejects.toMatchObject({ name: 'TimeoutError' });
     expect(await runAccountSync(id, async () => 'recovered')).toBe('recovered');
+  });
+  it('preserves FIFO admission across processes and prevents a hot account cutting ahead', async () => {
+    const ids = Array.from({ length: 5 }, () => account());
+    const held = ids.slice(0, 3).map(id => acquireSyncLease(id));
+    const queued = (id: number) => getDatabase().prepare('SELECT 1 FROM sync_waiters WHERE account_id=?').get(id);
+    const a = worker(ids[3], 30000, 'queue'); expect(await receive(a)).toEqual({ kind: 'ready' }); a.send('go');
+    await vi.waitFor(() => expect(queued(ids[3])).toBeDefined());
+    const b = worker(ids[4], 30000, 'queue'); expect(await receive(b)).toEqual({ kind: 'ready' }); b.send('go');
+    await vi.waitFor(() => expect(queued(ids[4])).toBeDefined());
+    const startedA = receive(a); releaseSyncLease(held[0]);
+    expect(() => acquireSyncLease(ids[0])).toThrow('cannot start');
+    expect(await startedA).toEqual({ kind: 'started' });
+    let hotRan = false;
+    const hot = runAccountSync(ids[0], async () => { hotRan = true; });
+    const startedB = receive(b); const completedA = receive(a); a.send('finish');
+    expect(await completedA).toEqual({ kind: 'completed' });
+    expect(await startedB).toEqual({ kind: 'started' }); expect(hotRan).toBe(false);
+    const completedB = receive(b); b.send('finish'); expect(await completedB).toEqual({ kind: 'completed' });
+    await hot; expect(hotRan).toBe(true);
+    held.slice(1).forEach(lease => releaseSyncLease(lease));
+  }, 20000);
+
+  it('removes cancelled or timed-out queue entries without consuming a worker', async () => {
+    const held = [account(), account(), account()].map(id => acquireSyncLease(id));
+    const id = account(); const controller = new AbortController(); let ran = false;
+    const pending = runAccountSync(id, async () => { ran = true; }, { signal: controller.signal });
+    expect(getDatabase().prepare('SELECT 1 FROM sync_waiters WHERE account_id=?').get(id)).toBeDefined();
+    controller.abort(); await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(getDatabase().prepare('SELECT 1 FROM sync_waiters WHERE account_id=?').get(id)).toBeUndefined();
+    await expect(runAccountSync(id, async () => { ran = true; }, { maxQueueWaitMs: 20 }))
+      .rejects.toMatchObject({ code: 'SYNC_QUEUE_TIMEOUT' });
+    expect(ran).toBe(false); expect(getDatabase().prepare('SELECT 1 FROM sync_waiters WHERE account_id=?').get(id)).toBeUndefined();
+    held.forEach(lease => releaseSyncLease(lease));
+  });
+
+  it('expires a killed process queue entry so it cannot reserve capacity forever', async () => {
+    const held = [account(), account(), account()].map(id => acquireSyncLease(id));
+    const id = account(); const child = worker(id, 30000, 'queue');
+    expect(await receive(child)).toEqual({ kind: 'ready' }); child.send('go');
+    await vi.waitFor(() => expect(getDatabase().prepare('SELECT 1 FROM sync_waiters WHERE account_id=?').get(id)).toBeDefined());
+    const exited = once(child, 'exit'); child.kill('SIGKILL'); await exited;
+    const row = getDatabase().prepare('SELECT expires_at FROM sync_waiters WHERE account_id=?').get(id) as { expires_at: number };
+    releaseSyncLease(held[0]); const healthy = account();
+    const ran = runAccountSync(healthy, async () => Date.now());
+    expect(await ran).toBeGreaterThanOrEqual(row.expires_at);
+    expect(getDatabase().prepare('SELECT 1 FROM sync_waiters WHERE account_id=?').get(id)).toBeUndefined();
+    held.slice(1).forEach(lease => releaseSyncLease(lease));
+  }, 20000);
+  it('shares the IDLE ceiling across processes and protects a successor from stale cleanup', async () => {
+    const ids = Array.from({ length: 4 }, () => account());
+    const held = ids.slice(0, 3).map(id => acquireIdleLease(id)!);
+    const denied = worker(ids[3], 30000, 'idle'); expect(await receive(denied)).toEqual({ kind: 'rejected', code: 'SYNC_IDLE_CAPACITY' });
+    let connected = false;
+    expect(await withIdleSlot(ids[3], new AbortController().signal, async () => { connected = true; })).toBe(false);
+    expect(connected).toBe(false);
+    releaseIdleLease(held[0]); const peer = worker(ids[3], 30000, 'idle');
+    expect(await receive(peer)).toMatchObject({ kind: 'acquired' }); expect(acquireIdleLease(ids[3])).toBeNull();
+    const completed = receive(peer); peer.send('commit'); expect(await completed).toEqual({ kind: 'completed' });
+    getDatabase().prepare('UPDATE sync_idle_leases SET expires_at=0 WHERE account_id=?').run(ids[1]);
+    const replacement = acquireIdleLease(ids[1])!; releaseIdleLease(held[1]);
+    expect(getDatabase().prepare('SELECT owner FROM sync_idle_leases WHERE account_id=?').get(ids[1])).toEqual({ owner: replacement.owner });
+    releaseIdleLease(replacement); releaseIdleLease(held[2]);
+  }, 15000);
+  it('revalidates account authorization while queued and removes a revoked caller', async () => {
+    const held = [account(), account(), account()].map(id => acquireSyncLease(id));
+    const id = account(); const grant = issueAccessGrant({ label: 'synthetic waiter', accountIds: [id], capabilities: ['read', 'sync'] });
+    let ran = false;
+    const waiting = withAccessToken(grant.token, () => withAccount(id, () => runAccountSync(id, async () => { ran = true; })));
+    expect(getDatabase().prepare('SELECT 1 FROM sync_waiters WHERE account_id=?').get(id)).toBeDefined();
+    revokeAccessGrant(grant.grant.id); await expect(waiting).rejects.toMatchObject({ code: 'ACCESS_DENIED' });
+    expect(ran).toBe(false); expect(getDatabase().prepare('SELECT 1 FROM sync_waiters WHERE account_id=?').get(id)).toBeUndefined();
+    held.forEach(lease => releaseSyncLease(lease));
+  });
+  it('aborts an IDLE session when its ownership expires and preserves the replacement slot', async () => {
+    const id = account(); vi.useFakeTimers();
+    try {
+      let cancelled = false;
+      const running = withIdleSlot(id, new AbortController().signal, signal => new Promise<void>(resolve => {
+        signal.addEventListener('abort', () => { cancelled = true; resolve(); }, { once: true });
+      }));
+      getDatabase().prepare('UPDATE sync_idle_leases SET expires_at=0 WHERE account_id=?').run(id);
+      const replacement = acquireIdleLease(id)!;
+      await vi.advanceTimersByTimeAsync(10000); await running;
+      expect(cancelled).toBe(true);
+      expect(getDatabase().prepare('SELECT owner FROM sync_idle_leases WHERE account_id=?').get(id)).toEqual({ owner: replacement.owner });
+      releaseIdleLease(replacement);
+    } finally { vi.useRealTimers(); }
   });
 });

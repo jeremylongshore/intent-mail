@@ -61,6 +61,10 @@ let pollingTimer: NodeJS.Timeout | null = null;
 // without this, setInterval would stack overlapping cycles and double-sync.
 let isPolling = false;
 const imapCollectors = new Map<number, ImapCollector>();
+let daemonController: AbortController | null = null;
+let pollingWork: Promise<void> | null = null;
+let renewalWork: Promise<void> | null = null;
+let shutdownWork: Promise<void> | null = null;
 
 /**
  * Process a push notification from Gmail
@@ -133,7 +137,7 @@ export async function processPushNotification(
 /**
  * Renew expiring watches
  */
-export async function renewExpiringWatches(pubsubTopic: string): Promise<{
+export async function renewExpiringWatches(pubsubTopic: string, signal?: AbortSignal): Promise<{
   renewed: number;
   failed: number;
   errors: string[];
@@ -148,8 +152,10 @@ export async function renewExpiringWatches(pubsubTopic: string): Promise<{
 
   for (const account of expiringAccounts) {
     try {
+      signal?.throwIfAborted();
       // Factory refreshes + persists tokens before we renew the watch.
       const client = await getProviderClientForAccount(account.id);
+      signal?.throwIfAborted();
       if (!client.gmail) {
         errors.push(`${account.email}: not a Gmail account`);
         failed++;
@@ -179,7 +185,7 @@ export async function renewExpiringWatches(pubsubTopic: string): Promise<{
 /**
  * Poll accounts without push notifications
  */
-export async function pollNonPushAccounts(): Promise<{
+export async function pollNonPushAccounts(signal?: AbortSignal): Promise<{
   polled: number;
   emailsSynced: number;
   errors: string[];
@@ -211,12 +217,14 @@ export async function pollNonPushAccounts(): Promise<{
   // Bounded concurrency so a large account set doesn't fan out unbounded API
   // calls; per-request 429/5xx backoff lives in the Gmail client itself.
   const results = await mapWithConcurrency(prioritized, async (account) => {
+    signal?.throwIfAborted();
     // Factory refreshes + persists tokens (fixes the prior token drift).
     const client = await getProviderClientForAccount(account.id);
+    signal?.throwIfAborted();
     if (!client.gmail) return 0;
 
     const sync = createGmailSync(client.gmail, account.id);
-    const result = await sync.run();
+    const result = await sync.run({ signal });
 
     return result.messagesAdded + result.labelsChanged;
   });
@@ -246,7 +254,7 @@ export async function pollNonPushAccounts(): Promise<{
  * with usable credentials resumes its durable discovery/folder work on the polling
  * interval. No legacy account-wide deltaToken is required.
  */
-export async function pollOutlookAccounts(): Promise<{
+export async function pollOutlookAccounts(signal?: AbortSignal): Promise<{
   polled: number;
   emailsSynced: number;
   errors: string[];
@@ -267,12 +275,14 @@ export async function pollOutlookAccounts(): Promise<{
   const errors: string[] = [];
 
   const results = await mapWithConcurrency(prioritized, async (account) => {
+    signal?.throwIfAborted();
     // Factory handles token refresh + persistence (incl. on-401).
     const client = await getProviderClientForAccount(account.id);
+    signal?.throwIfAborted();
     if (!client.outlook) return 0;
 
     const sync = createOutlookSync(client.outlook, account.id);
-    const result = await sync.run();
+    const result = await sync.run({ signal });
 
     return result.messagesAdded + result.labelsChanged;
   });
@@ -303,6 +313,9 @@ export function startDaemon(config: Partial<DaemonConfig> = {}): void {
   }
 
   const finalConfig = { ...DEFAULT_CONFIG, ...config };
+  for (const interval of [finalConfig.pollingInterval, finalConfig.renewalCheckInterval]) {
+    if (!Number.isSafeInteger(interval) || interval < 1 || interval > 2_147_483_647) throw new RangeError('Invalid daemon interval');
+  }
 
   log.info('Starting sync daemon', {
     renewalCheckInterval: finalConfig.renewalCheckInterval,
@@ -311,61 +324,55 @@ export function startDaemon(config: Partial<DaemonConfig> = {}): void {
   });
 
   isRunning = true;
+  daemonController = new AbortController();
+  const { signal } = daemonController;
 
-  // Registered IMAP accounts have their own read-only UID collector and INBOX IDLE wakeup.
-  for (const accountId of listImapProfileIds()) {
-    const collector = startImapCollector(accountId,
-      result => log.info('IMAP cycle completed', { accountId, messagesAdded: result.messagesAdded, caughtUp: result.caughtUp }),
-      code => log.warn('IMAP cycle will retry', { accountId, code }));
-    imapCollectors.set(accountId, collector);
-    void collector.done.finally(() => { if (imapCollectors.get(accountId) === collector) imapCollectors.delete(accountId); });
-  }
+  const refreshCollectors = () => {
+    const registered = new Set(listImapProfileIds());
+    for (const [id, collector] of imapCollectors) if (!registered.has(id)) {
+      void collector.stop().catch(error => log.warn('IMAP collector stop failed', { accountId: id, error: safeDiagnostic(error) }));
+    }
+    for (const accountId of registered) {
+      if (imapCollectors.has(accountId)) continue;
+      const collector = startImapCollector(accountId,
+        result => log.info('IMAP cycle completed', { accountId, messagesAdded: result.messagesAdded, caughtUp: result.caughtUp }),
+        code => log.warn('IMAP cycle will retry', { accountId, code }));
+      imapCollectors.set(accountId, collector);
+      const cleanup = () => { if (imapCollectors.get(accountId) === collector) imapCollectors.delete(accountId); };
+      void collector.done.then(cleanup, error => { cleanup(); log.warn('IMAP collector stopped', { accountId, error: safeDiagnostic(error) }); });
+    }
+  };
+  refreshCollectors();
 
   // Watch renewal timer
   if (finalConfig.autoRenewWatches && finalConfig.pubsubTopic) {
-    renewalTimer = setInterval(async () => {
-      try {
-        await renewExpiringWatches(finalConfig.pubsubTopic);
-      } catch (error) {
-        log.error('Watch renewal check failed', {
-          error: safeDiagnostic(error),
-        });
-      }
-    }, finalConfig.renewalCheckInterval);
-
-    // Initial check
-    renewExpiringWatches(finalConfig.pubsubTopic).catch((error) => {
-      log.error('Initial watch renewal check failed', {
-        error: safeDiagnostic(error),
-      });
-    });
+    const renew = () => {
+      if (signal.aborted || renewalWork) return;
+      renewalWork = renewExpiringWatches(finalConfig.pubsubTopic, signal).then(() => undefined,
+        error => { log.error('Watch renewal check failed', { error: safeDiagnostic(error) }); })
+        .finally(() => { renewalWork = null; });
+    };
+    renewalTimer = setInterval(renew, finalConfig.renewalCheckInterval);
+    renew();
   }
 
   // Polling timer for non-push accounts (Gmail without push + all Outlook).
   // Guarded against reentrancy: if a cycle is still running when the interval
   // fires, skip this tick rather than stacking overlapping syncs.
-  pollingTimer = setInterval(async () => {
+  pollingTimer = setInterval(() => {
+    if (signal.aborted) return;
+    try { refreshCollectors(); }
+    catch (error) { log.error('IMAP registration refresh failed', { error: safeDiagnostic(error) }); }
     if (isPolling) {
       log.warn('Skipping poll cycle — previous cycle still running');
       return;
     }
     isPolling = true;
-    try {
-      await pollNonPushAccounts();
-    } catch (error) {
-      log.error('Polling check failed', {
-        error: safeDiagnostic(error),
-      });
-    }
-    try {
-      await pollOutlookAccounts();
-    } catch (error) {
-      log.error('Outlook polling check failed', {
-        error: safeDiagnostic(error),
-      });
-    } finally {
-      isPolling = false;
-    }
+    // Both providers enter the same durable FIFO admission queue. A slow Gmail
+    // cycle must not keep healthy Outlook accounts from entering that queue.
+    pollingWork = Promise.allSettled([pollNonPushAccounts(signal), pollOutlookAccounts(signal)])
+      .then(results => { for (const r of results) if (r.status === 'rejected') log.error('Polling failed', { error: safeDiagnostic(r.reason) }); })
+      .finally(() => { isPolling = false; pollingWork = null; });
   }, finalConfig.pollingInterval);
 
   log.info('Sync daemon started');
@@ -375,6 +382,7 @@ export function startDaemon(config: Partial<DaemonConfig> = {}): void {
  * Stop the sync daemon
  */
 export async function stopDaemon(): Promise<void> {
+  if (shutdownWork) return shutdownWork;
   if (!isRunning) {
     log.warn('Daemon not running');
     return;
@@ -392,10 +400,14 @@ export async function stopDaemon(): Promise<void> {
     pollingTimer = null;
   }
 
-  isRunning = false;
-  await Promise.all([...imapCollectors.values()].map(collector => collector.stop()));
-  imapCollectors.clear();
-  log.info('Sync daemon stopped');
+  daemonController?.abort();
+  shutdownWork = Promise.allSettled([
+    ...[...imapCollectors.values()].map(collector => collector.stop()), pollingWork, renewalWork,
+  ]).then(() => {
+    imapCollectors.clear(); daemonController = null; isPolling = false; isRunning = false;
+    log.info('Sync daemon stopped');
+  }).finally(() => { shutdownWork = null; });
+  return shutdownWork;
 }
 
 /**
