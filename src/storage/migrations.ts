@@ -160,6 +160,17 @@ CREATE INDEX IF NOT EXISTS idx_digest_cache_email ON digest_cache(email_id);
     checksum: '',
     rebuildAccounts: true,
   },
+  {
+    version: 8,
+    name: 'imap_secret_reference_profiles',
+    up: `CREATE TABLE imap_profiles (
+      account_id INTEGER PRIMARY KEY REFERENCES accounts(id),
+      connection_json TEXT NOT NULL CHECK(json_valid(connection_json)),
+      options_json TEXT NOT NULL CHECK(json_valid(options_json)),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );`,
+    checksum: '',
+  },
 ];
 
 // Calculate checksums for all migrations

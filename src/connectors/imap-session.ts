@@ -1,0 +1,28 @@
+import { ImapFlow } from 'imapflow';
+import { resolveImapSecret, validateImapConfig, type ImapConfig } from './imap-config.js';
+
+/** Shared TLS connection boundary. Never return provider/secret subprocess error details. */
+export async function connectImapSession(input: ImapConfig): Promise<ImapFlow> {
+  let client: ImapFlow | undefined;
+  try {
+    const config = validateImapConfig(input);
+    const password = await resolveImapSecret(config.password);
+    client = new ImapFlow({
+      host: config.host, port: config.port, secure: config.tls === 'implicit',
+      doSTARTTLS: config.tls === 'starttls' ? true : undefined,
+      tls: { rejectUnauthorized: true, minVersion: 'TLSv1.2', ca: config.ca },
+      auth: { user: config.user, pass: password },
+      logger: false, logRaw: false, disableAutoIdle: true,
+      connectionTimeout: 15_000, greetingTimeout: 15_000, socketTimeout: 30_000,
+    });
+    client.on('error', () => { client?.close(); });
+    await client.connect();
+    if (!client.secureConnection) throw new Error('TLS required');
+    return client;
+  } catch {
+    client?.close();
+    throw new Error('IMAP connection failed; check configuration, credentials and TLS trust');
+  } finally {
+    if (client?.options.auth && 'pass' in client.options.auth) client.options.auth.pass = undefined;
+  }
+}

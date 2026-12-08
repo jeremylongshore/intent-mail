@@ -52,7 +52,7 @@ describe('v0.5.1 account migration', () => {
   it('preserves tokens, mail, references, custom objects, counters and historical checksums', () => {
     runMigrations();
     const db = getDatabase();
-    expect(getCurrentVersion()).toBe(7);
+    expect(getCurrentVersion()).toBe(8);
     expect(getMigrationHistory().slice(0, 6).map((m) => m.checksum)).toEqual(legacyChecksums);
     expect(getAccountById(1, true)).toMatchObject({ backend: AccountBackend.GMAIL_API, tokens: { accessToken: 'synthetic-access' }, syncState: { lastHistoryId: '123' } });
     expect(db.prepare('SELECT access_token FROM accounts WHERE id=1').get()).toEqual({ access_token: tokenCiphertext });

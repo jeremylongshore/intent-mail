@@ -11,8 +11,10 @@ in the separate secret-reference configuration, not fake access/refresh tokens.
 Capabilities describe adapter operations, **not permission to use them**. Scope,
 consent and per-client authorization remain separate. Unsupported API operations
 raise `CAPABILITY_UNAVAILABLE` before secret decryption, refresh or network setup.
-Generic IMAP registration does not itself enable an adapter: its capability list
-remains empty until the corresponding connector work is implemented.
+The OAuth provider-client factory still excludes generic IMAP: its factory
+capability list remains empty pending shared-surface integration. Generic IMAP
+has a separate [read-only UID collector](278-DR-GUID-incremental-imap-archive.md)
+used by the IMAP CLI and `mail_sync`; registration alone does not run it.
 
 ## Durable page boundary
 

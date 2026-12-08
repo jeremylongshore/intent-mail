@@ -5,7 +5,8 @@
  */
 
 import { z } from 'zod';
-import { EmailProvider } from '../../types/account.js';
+import { AccountBackend, EmailProvider } from '../../types/account.js';
+import { syncImapAccount } from '../../connectors/imap-sync.js';
 import {
   getAccountById,
   updateSyncState,
@@ -57,6 +58,7 @@ const MailSyncOutputSchema = z.object({
   newHistoryId: z.string(),
   syncedAt: z.string(),
   message: z.string(),
+  caughtUp: z.boolean().optional(),
 });
 
 /**
@@ -66,7 +68,7 @@ export const mailSyncTool = {
   definition: {
     name: 'mail_sync',
     description:
-      'Sync emails for a Gmail or Outlook account. Performs initial sync (up to maxMessages) if no history, or delta sync (only changes) if history/deltaLink exists.',
+      'Sync a registered Gmail, Outlook or IMAP account. IMAP resumes a bounded read-only INBOX/Sent backfill or fetches newer UIDs; caughtUp=false means more runs are required.',
     inputSchema: {
       type: 'object' as const,
       properties: {
@@ -98,7 +100,7 @@ export const mailSyncTool = {
     try {
       // Get account with tokens
       console.error(`Fetching account ${input.accountId}...`);
-      const account = await getAccountById(input.accountId, true); // includeTokens=true
+      let account = getAccountById(input.accountId);
 
       if (!account) {
         throw new Error(`Account with ID ${input.accountId} not found`);
@@ -107,6 +109,19 @@ export const mailSyncTool = {
       if (!account.isActive) {
         throw new Error(`Account ${account.email} is inactive`);
       }
+
+      if (account.backend === AccountBackend.IMAP) {
+        if (input.forceInitial) throw new Error('IMAP forceInitial is unavailable; existing folder cursors are preserved');
+        const result = await syncImapAccount(account.id, { maxMessages: input.maxMessages });
+        return { content: [{ type: 'text' as const, text: JSON.stringify(MailSyncOutputSchema.parse({
+          success: true, accountId: account.id, email: account.email, provider: account.provider,
+          syncType: account.syncState?.lastSyncAt ? 'delta' : 'initial',
+          messagesAdded: result.messagesAdded, messagesDeleted: 0, labelsChanged: 0, newHistoryId: '',
+          syncedAt: result.syncedAt, caughtUp: result.caughtUp,
+          message: result.caughtUp ? 'IMAP INBOX/Sent scan caught up to observed UIDs' : 'IMAP backfill made bounded progress; more runs required',
+        }), null, 2) }] };
+      }
+      account = getAccountById(input.accountId, true)!;
 
       if (!account.tokens) {
         throw new Error(
@@ -274,11 +289,12 @@ export const mailSyncTool = {
       }
 
       // Return error response
+      const failedAccount = getAccountById(input.accountId);
       const output = {
         success: false,
         accountId: input.accountId,
-        email: 'unknown',
-        provider: EmailProvider.GMAIL,
+        email: failedAccount?.email ?? 'unknown',
+        provider: failedAccount?.provider ?? EmailProvider.GMAIL,
         syncType: 'initial' as const,
         messagesAdded: 0,
         messagesDeleted: 0,

@@ -1,0 +1,120 @@
+# Incremental read-only IMAP archive
+
+**Existing:** the IMAP collector registers an account with secret references,
+backfills a configured history window in INBOX and Sent, and subsequently
+fetches newer UIDs. It stores parsed message text, HTML, headers, flags and
+attachment metadata in the private SQLite archive. Schema version 8 adds
+`imap_profiles`; the existing folder/source/cursor tables hold progress.
+
+**In development:** original MIME/attachment-byte preservation (`intent-mail-c0q`),
+all-folder coverage and expunge reconciliation (`intent-mail-fpj`), logical
+deduplication/thread grouping (`intent-mail-m2h`), and the supervised service,
+backup and recovery workstreams. This collector does not yet establish those
+capabilities or replace the provider's originals. It never deletes provider mail.
+
+## Register and run
+
+Create a private JSON profile outside every Git repository, with mode `0600`.
+Use a `0700` parent directory. The example uses synthetic identity and paths:
+
+```json
+{
+  "connection": {
+    "host": "imap.example.com",
+    "port": 993,
+    "tls": "implicit",
+    "user": "mailbox@example.com",
+    "readOnly": true,
+    "password": {
+      "kind": "sops",
+      "path": "/private/config/mail.sops.json",
+      "key": "IMAP_PASSWORD"
+    }
+  },
+  "sync": {
+    "backfillDays": 30,
+    "sentFolder": "Sent",
+    "pageSize": 50,
+    "uidWindow": 1000,
+    "maxPages": 20,
+    "maxMessageBytes": 16777216,
+    "pollingInterval": 60000
+  }
+}
+```
+
+```bash
+intentmail imap register /private/config/mail-profile.json
+intentmail imap sync 1
+intentmail imap sync 1 --watch
+```
+
+Use the account ID returned by registration. Re-registering the same account
+updates its secret reference and operational limits; no plaintext password is
+stored in the profile table. The account's email must match the IMAP username.
+Source identity and history-window changes are refused once cursors exist, to
+prevent accidentally applying one mailbox's cursor to another. An explicit
+rescan/reconfiguration workflow is not yet available.
+
+The archive follows `INTENTMAIL_DB_PATH`, or the documented XDG/home default.
+If an existing ancestor is group/world writable, startup refuses the path.
+Set an explicit database path under a dedicated private directory; do not
+weaken the check or silently change a shared directory's permissions. The same
+override must be present for registration, collection and local queries.
+
+`sync` performs one bounded run and prints aggregate progress. `caughtUp: false`
+means more work remains. `--watch` continues partial backfill immediately, then
+uses INBOX IDLE when available and a periodic scan of both folders. Servers
+without IDLE use polling. SIGINT/SIGTERM stop collection and close storage.
+`startDaemon()` also starts collectors for active profiles present at startup;
+restart it to include newly registered profiles. Await `stopDaemon()` before
+closing the database. Estate-wide scheduling/backpressure remains tracked by
+`intent-mail-32o`.
+
+MCP `mail_sync` uses the same IMAP collector without OAuth token loading.
+Its `maxMessages` limits a run; `caughtUp` distinguishes partial progress.
+`forceInitial` is rejected for IMAP and leaves its cursors intact.
+
+## Cursor and read-only guarantees
+
+The initial window uses IMAP INTERNALDATE, starting at UTC midnight on the
+cutoff date. The cutoff and initial UID ceiling persist with the cursor, so a
+restart does not shift a partially completed backfill window. After backfill,
+new UIDs are imported even when their internal dates are older than the window.
+
+Every search has explicit lower and upper UIDs. The collector avoids the IMAP
+`N:*` range trap that can return the last old message when N exceeds the current
+highest UID. Folder pages use read-only `EXAMINE` and source fetches use
+`BODY.PEEK`. See [ImapFlow mailbox access](https://imapflow.com/docs/guides/mailbox-management/)
+and [message fetching](https://imapflow.com/docs/guides/fetching-messages/).
+
+Each page commits its parsed messages, source membership and cursor revision
+atomically. A failure leaves that page's previous cursor intact. A disappearing
+message causes a retry; the next search reconciles the gap. A UIDVALIDITY change
+starts a bounded rescan and marks prior-generation membership absent while
+retaining archived rows. Different UID generations remain distinct source
+records; cross-generation logical deduplication is separate work.
+
+Message literals and accumulated page sources are bounded. An oversized,
+truncated or unparseable message stops progress with an error rather than being
+silently skipped. MIME parsing disables automatic HTML-to-text/link conversion;
+stored HTML still requires the separate safe-rendering controls before display.
+Attachment bytes are not yet retained by this collector. Existing-message flag
+changes and deletions are not reconciled by its newer-UID scan.
+
+Account freshness is updated only after both required folders reach their
+observed UID ceilings. Slow backfill, provider failures or oversized messages
+can exceed the polling interval; partial progress is never reported as complete.
+
+## Evidence
+
+The local TLS protocol fixture verifies bounded backfill, independent folder
+and account identities, restart, UID resets, atomic failure/retry, expunge races,
+MIME decoding, limits and absence of mailbox mutations. Collector tests measure
+new-message ingestion within the configured interval for IDLE and polling,
+then verify shutdown. CLI and MCP tests use the same SQLite archive and verify
+registration, partial progress, forced-reset refusal and signal handling.
+
+Live account evidence stays in a private receipt outside Git. A successful
+bounded run proves only its reported folders/window/progress, not complete
+coverage of every account or an independently recoverable backup.

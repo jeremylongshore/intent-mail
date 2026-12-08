@@ -1,0 +1,102 @@
+import tls from 'node:tls';
+import type { AddressInfo } from 'node:net';
+import { execFileSync } from 'node:child_process';
+import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+
+export interface TestMessage { uid: number; raw: Buffer; date: Date; flags: string[] }
+export interface TestMailbox { epoch: number; next: number; messages: TestMessage[] }
+export function rawMessage(subject: string, body = 'Synthetic body', date = new Date()): Buffer {
+  return Buffer.from(`From: Synthetic <sender@example.test>\r\nTo: owner@example.test\r\nSubject: ${subject}\r\nDate: ${date.toUTCString()}\r\nMessage-ID: <${subject.replace(/\W/g, '')}@example.test>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${body}\r\n`);
+}
+export function testTls() {
+  const directory = mkdtempSync(join(tmpdir(), 'imap-sync-cert-'));
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=localhost',
+    '-addext', 'subjectAltName=DNS:localhost,IP:127.0.0.1', '-keyout', join(directory, 'key'), '-out', join(directory, 'cert')], { stdio: 'ignore' });
+  return { key: readFileSync(join(directory, 'key')), cert: readFileSync(join(directory, 'cert')),
+    cleanup: () => rmSync(directory, { recursive: true, force: true }) };
+}
+
+export async function imapServer(credentials: { key: Buffer; cert: Buffer }, supportsIdle = true) {
+  const boxes = new Map<string, TestMailbox>([['INBOX', { epoch: 1, next: 1, messages: [] }], ['Sent', { epoch: 2, next: 1, messages: [] }]]);
+  const commands: Array<{ verb: string; folder?: string; args: string }> = [];
+  const peers = new Set<{ socket: tls.TLSSocket; folder?: string; idleTag?: string }>();
+  let failUid: number | undefined;
+  let removeUid: number | undefined;
+  const server = tls.createServer(credentials, socket => {
+    const peer = { socket } as { socket: tls.TLSSocket; folder?: string; idleTag?: string };
+    peers.add(peer);
+    socket.on('error', () => socket.destroy()); socket.on('close', () => peers.delete(peer));
+    socket.write('* OK synthetic IMAP server\r\n');
+    let buffer = '';
+    socket.on('data', chunk => {
+      buffer += chunk.toString();
+      while (buffer.includes('\r\n')) {
+        const offset = buffer.indexOf('\r\n'); const line = buffer.slice(0, offset); buffer = buffer.slice(offset + 2);
+        if (line === 'DONE' && peer.idleTag) {
+          socket.write(`${peer.idleTag} OK idle done\r\n`); peer.idleTag = undefined; continue;
+        }
+        const [tag, command, ...rest] = line.split(' ');
+        const verb = command === 'UID' ? `UID ${rest.shift()}` : command;
+        const args = rest.join(' ');
+        commands.push({ verb, folder: peer.folder, args: verb === 'LOGIN' ? '[redacted]' : args });
+        const ok = () => socket.write(`${tag} OK done\r\n`);
+        switch (verb) {
+          case 'CAPABILITY': socket.write(`* CAPABILITY IMAP4rev1 NAMESPACE${supportsIdle ? ' IDLE' : ''}\r\n`); ok(); break;
+          case 'LOGIN': ok(); break;
+          case 'NAMESPACE': socket.write('* NAMESPACE (("" "/")) NIL NIL\r\n'); ok(); break;
+          case 'LIST':
+            for (const path of boxes.keys()) socket.write(`* LIST (\\HasNoChildren${path === 'Sent' ? ' \\Sent' : ''}) "/" "${path}"\r\n`);
+            ok(); break;
+          case 'LSUB': ok(); break;
+          case 'EXAMINE': {
+            peer.folder = args.replace(/^"|"$/g, ''); const box = boxes.get(peer.folder);
+            if (!box) { socket.write(`${tag} NO missing\r\n`); break; }
+            socket.write(`* FLAGS (\\Seen \\Flagged)\r\n* ${box.messages.length} EXISTS\r\n* 0 RECENT\r\n* OK [UIDVALIDITY ${box.epoch}] valid\r\n* OK [UIDNEXT ${box.next}] next\r\n${tag} OK [READ-ONLY] examined\r\n`); break;
+          }
+          case 'UID SEARCH': {
+            const box = boxes.get(peer.folder!)!;
+            const range = args.match(/UID\s+(\d+):(\d+)/);
+            const sinceMatch = args.match(/SINCE\s+(?:"([^"]+)"|([^ ]+))/);
+            const since = sinceMatch ? new Date(sinceMatch[1] ?? sinceMatch[2]).getTime() : -Infinity;
+            const ids = box.messages.filter(m => (!range || (m.uid >= Number(range[1]) && m.uid <= Number(range[2]))) && m.date.getTime() >= since).map(m => m.uid);
+            socket.write(`* SEARCH${ids.length ? ' ' + ids.join(' ') : ''}\r\n`); ok(); break;
+          }
+          case 'UID FETCH': {
+            const uid = Number(args.split(' ')[0]); const box = boxes.get(peer.folder!)!;
+            if (uid === failUid) { failUid = undefined; socket.write(`${tag} NO temporary fixture failure\r\n`); break; }
+            if (uid === removeUid) { removeUid = undefined; box.messages = box.messages.filter(m => m.uid !== uid); }
+            const message = box.messages.find(m => m.uid === uid);
+            if (message) {
+              const max = Number(args.match(/<0\.(\d+)>/)?.[1] ?? message.raw.length);
+              const source = message.raw.subarray(0, max);
+              const d = message.date;
+              const internalDate = `${String(d.getUTCDate()).padStart(2, '0')}-${['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.getUTCMonth()]}-${d.getUTCFullYear()} 12:00:00 +0000`;
+              socket.write(`* ${box.messages.indexOf(message) + 1} FETCH (UID ${uid} FLAGS (${message.flags.join(' ')}) INTERNALDATE "${internalDate}" RFC822.SIZE ${message.raw.length} BODY[]<0> {${source.length}}\r\n`);
+              socket.write(source); socket.write(')\r\n');
+            }
+            ok(); break;
+          }
+          case 'IDLE': peer.idleTag = tag; socket.write('+ idling\r\n'); break;
+          case 'NOOP': ok(); break;
+          case 'LOGOUT': socket.write(`* BYE goodbye\r\n${tag} OK done\r\n`); socket.end(); break;
+          default: socket.write(`${tag} BAD forbidden or unsupported fixture command\r\n`);
+        }
+      }
+    });
+  });
+  server.on('tlsClientError', () => undefined);
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  return {
+    port: (server.address() as AddressInfo).port, boxes, commands, connections: () => peers.size,
+    failNextFetch: (uid: number) => { failUid = uid; }, removeBeforeFetch: (uid: number) => { removeUid = uid; },
+    append: (folder: string, subject: string, date = new Date(), raw?: Buffer) => {
+      const box = boxes.get(folder)!; const message = { uid: box.next++, raw: raw ?? rawMessage(subject), date, flags: [] };
+      box.messages.push(message);
+      for (const peer of peers) if (peer.folder === folder && peer.idleTag) peer.socket.write(`* ${box.messages.length} EXISTS\r\n`);
+      return message;
+    },
+    close: async () => { for (const p of peers) p.socket.destroy(); await new Promise<void>(resolve => server.close(() => resolve())); },
+  };
+}

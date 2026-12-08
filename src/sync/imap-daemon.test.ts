@@ -1,0 +1,90 @@
+import { beforeAll, afterAll, beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { AccountBackend, EmailProvider } from '../types/account.js';
+
+const mocks = vi.hoisted(() => ({ client: vi.fn(), gmailDelta: vi.fn(), graphDelta: vi.fn(),
+  expiring: vi.fn(), push: vi.fn(), watch: vi.fn(), received: vi.fn(), processed: vi.fn(), collector: vi.fn() }));
+vi.mock('../connectors/provider-client.js', () => ({ getProviderClientForAccount: mocks.client }));
+vi.mock('../connectors/gmail/index.js', () => ({ createGmailSync: () => ({ deltaSync: mocks.gmailDelta }) }));
+vi.mock('../connectors/outlook/sync.js', () => ({ createOutlookSync: () => ({ deltaSync: mocks.graphDelta }) }));
+vi.mock('./watch-manager.js', () => ({ getAccountsWithExpiringWatches: mocks.expiring, getAccountsWithPushEnabled: mocks.push,
+  startWatch: mocks.watch, logPushNotification: mocks.received, markPushNotificationProcessed: mocks.processed }));
+vi.mock('./imap-collector.js', () => ({ startImapCollector: mocks.collector }));
+
+const directory = mkdtempSync(join(tmpdir(), 'imap-daemon-'));
+const mask = process.umask();
+process.env.INTENTMAIL_DB_PATH = join(directory, 'mail.db'); process.env.INTENTMAIL_MASTER_KEY = 'a'.repeat(64);
+const { initDatabase, closeDatabase, getDatabase } = await import('../storage/database.js');
+const { runMigrations } = await import('../storage/migrations.js');
+const { createAccount, updateSyncState } = await import('../storage/services/account-storage.js');
+const { saveImapProfile } = await import('../storage/services/imap-profile.js');
+const daemon = await import('./sync-daemon.js');
+let gmail: number; let graph: number; let imap: number; let disguised: number;
+beforeAll(async () => {
+  await initDatabase(); runMigrations();
+  const tokens = { accessToken: 'synthetic-access', refreshToken: 'synthetic-refresh', expiresAt: '2099-01-01T00:00:00Z' };
+  gmail = createAccount({ provider: EmailProvider.GMAIL, email: 'api@example.test', tokens }).id;
+  graph = createAccount({ provider: EmailProvider.OUTLOOK, email: 'graph@example.test', tokens }).id;
+  imap = createAccount({ provider: EmailProvider.IMAP, email: 'imap@example.test' }).id;
+  disguised = createAccount({ provider: EmailProvider.GMAIL, backend: AccountBackend.IMAP, email: 'imap-gmail@example.test' }).id;
+  saveImapProfile(imap, { host: 'imap.example.test', port: 993, tls: 'implicit', user: 'imap@example.test', password: { kind: 'env', name: 'TEST_PASSWORD' } });
+  // Stale legacy fields must not route an IMAP backend through an OAuth poller.
+  getDatabase().prepare("UPDATE accounts SET access_token='legacy',refresh_token='legacy',last_history_id='old' WHERE id=?").run(disguised);
+});
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.push.mockReturnValue([]); mocks.expiring.mockReturnValue([]); mocks.received.mockReturnValue(7);
+  mocks.client.mockImplementation(async (id: number) => id === gmail ? { gmail: {} } : { outlook: {} });
+  mocks.gmailDelta.mockResolvedValue({ messagesAdded: 2, labelsChanged: 1, newHistoryId: '20', syncedAt: '2026-12-08T00:00:00Z' });
+  mocks.graphDelta.mockResolvedValue({ messagesAdded: 3, labelsChanged: 0, deltaLink: 'https://graph.example.test/delta', syncedAt: '2026-12-08T00:00:00Z' });
+  updateSyncState({ accountId: gmail, syncState: { lastHistoryId: '10' } });
+  updateSyncState({ accountId: graph, syncState: { deltaToken: 'https://graph.example.test/old' } });
+});
+afterEach(async () => { await daemon.stopDaemon(); vi.useRealTimers(); });
+afterAll(() => { closeDatabase(); process.umask(mask); rmSync(directory, { recursive: true, force: true }); });
+
+describe('IMAP integration with the shared daemon', () => {
+  it('starts each registered profile once and awaits stop before reporting shutdown', async () => {
+    vi.useFakeTimers();
+    let finish: () => void = () => undefined;
+    const done = new Promise<void>(resolve => { finish = resolve; });
+    const stop = vi.fn(async () => { finish(); });
+    mocks.collector.mockReturnValue({ done, stop });
+    daemon.startDaemon({ autoRenewWatches: false, pollingInterval: 1000 });
+    daemon.startDaemon({ autoRenewWatches: false });
+    expect(mocks.collector).toHaveBeenCalledTimes(1);
+    expect(mocks.collector.mock.calls[0][0]).toBe(imap); expect(daemon.isDaemonRunning()).toBe(true);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(mocks.client.mock.calls.map(c => c[0])).not.toContain(imap);
+    expect(mocks.client.mock.calls.map(c => c[0])).not.toContain(disguised);
+    await daemon.stopDaemon(); expect(stop).toHaveBeenCalledOnce(); expect(daemon.isDaemonRunning()).toBe(false);
+    const count = mocks.client.mock.calls.length; await vi.advanceTimersByTimeAsync(5000);
+    expect(mocks.client.mock.calls).toHaveLength(count);
+  });
+  it('keeps OAuth polling restricted to its backend and records progress independently', async () => {
+    expect(await daemon.pollNonPushAccounts()).toMatchObject({ polled: 1, emailsSynced: 3, errors: [] });
+    expect(await daemon.pollOutlookAccounts()).toMatchObject({ polled: 1, emailsSynced: 3, errors: [] });
+    expect(mocks.client.mock.calls.map(c => c[0])).toEqual([gmail, graph]);
+    expect(getDatabase().prepare('SELECT last_history_id FROM accounts WHERE id=?').get(gmail)).toEqual({ last_history_id: '20' });
+    mocks.gmailDelta.mockRejectedValueOnce(new Error('synthetic transient'));
+    expect(await daemon.pollNonPushAccounts()).toMatchObject({ polled: 0, errors: [expect.stringContaining('synthetic transient')] });
+    mocks.graphDelta.mockRejectedValueOnce(new Error('synthetic graph failure'));
+    expect(await daemon.pollOutlookAccounts()).toMatchObject({ polled: 0, errors: [expect.stringContaining('synthetic graph failure')] });
+  });
+  it('preserves push notification success/failure receipts while adding IMAP workers', async () => {
+    expect(await daemon.processPushNotification('missing@example.test', '12')).toMatchObject({ success: false });
+    expect(await daemon.processPushNotification('api@example.test', '12')).toMatchObject({ success: true, emailsSynced: 3 });
+    expect(mocks.gmailDelta).toHaveBeenCalledWith('10'); expect(mocks.processed).toHaveBeenCalledWith(7, true);
+    mocks.gmailDelta.mockRejectedValueOnce(new Error('synthetic failure'));
+    expect(await daemon.processPushNotification('api@example.test', '21')).toMatchObject({ success: false, error: 'synthetic failure' });
+    expect(mocks.processed).toHaveBeenCalledWith(7, false, 'synthetic failure');
+  });
+  it('renews only supported watch clients and isolates a failed renewal', async () => {
+    mocks.expiring.mockReturnValue([{ id: gmail, email: 'api@example.test' }, { id: graph, email: 'graph@example.test' }]);
+    expect(await daemon.renewExpiringWatches('synthetic-topic')).toMatchObject({ renewed: 1, failed: 1 });
+    mocks.watch.mockRejectedValueOnce(new Error('synthetic watch failure'));
+    expect(await daemon.renewExpiringWatches('synthetic-topic')).toMatchObject({ renewed: 0, failed: 2 });
+  });
+});

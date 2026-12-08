@@ -31,6 +31,7 @@ export default defineConfig({
       // files imported by tests). Test/type/entrypoint files are excluded.
       exclude: [
         'node_modules/',
+        'tests/**', // Synthetic protocol fixtures are test support, not production coverage.
         'dist/',
         'src/**/*.test.ts',
         'src/**/*.d.ts',

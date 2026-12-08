@@ -15,6 +15,8 @@ import { getProviderClientForAccount } from '../connectors/provider-client.js';
 import { createOutlookSync } from '../connectors/outlook/sync.js';
 import { updateSyncState } from '../storage/services/account-storage.js';
 import { mapWithConcurrency, prioritizeAccounts } from './sync-orchestrator.js';
+import { listImapProfileIds } from '../storage/services/imap-profile.js';
+import { startImapCollector, type ImapCollector } from './imap-collector.js';
 import {
   startWatch,
   getAccountsWithExpiringWatches,
@@ -58,6 +60,7 @@ let pollingTimer: NodeJS.Timeout | null = null;
 // Reentrancy guard: a poll cycle over many accounts can outlast the interval;
 // without this, setInterval would stack overlapping cycles and double-sync.
 let isPolling = false;
+const imapCollectors = new Map<number, ImapCollector>();
 
 /**
  * Process a push notification from Gmail
@@ -199,7 +202,7 @@ export async function pollNonPushAccounts(): Promise<{
   // first — there's nothing to delta against yet).
   const accounts = (db.prepare(`
     SELECT * FROM accounts
-    WHERE is_active = 1 AND provider = ?
+    WHERE is_active = 1 AND provider = ? AND backend = 'gmail-api'
   `).all(EmailProvider.GMAIL) as AccountRow[])
     .filter(
       (a) =>
@@ -273,7 +276,7 @@ export async function pollOutlookAccounts(): Promise<{
   // Active Outlook accounts that already have a deltaToken (without one there is
   // nothing to delta against — a fresh account needs an initial mail_sync).
   const accounts = (db
-    .prepare(`SELECT * FROM accounts WHERE is_active = 1 AND provider = ?`)
+    .prepare(`SELECT * FROM accounts WHERE is_active = 1 AND provider = ? AND backend = 'microsoft-graph'`)
     .all(EmailProvider.OUTLOOK) as AccountRow[]).filter((a) => a.delta_token);
 
   const prioritized = prioritizeAccounts(accounts);
@@ -335,6 +338,15 @@ export function startDaemon(config: Partial<DaemonConfig> = {}): void {
 
   isRunning = true;
 
+  // Registered IMAP accounts have their own read-only UID collector and INBOX IDLE wakeup.
+  for (const accountId of listImapProfileIds()) {
+    const collector = startImapCollector(accountId,
+      result => log.info('IMAP cycle completed', { accountId, messagesAdded: result.messagesAdded, caughtUp: result.caughtUp }),
+      code => log.warn('IMAP cycle will retry', { accountId, code }));
+    imapCollectors.set(accountId, collector);
+    void collector.done.finally(() => { if (imapCollectors.get(accountId) === collector) imapCollectors.delete(accountId); });
+  }
+
   // Watch renewal timer
   if (finalConfig.autoRenewWatches && finalConfig.pubsubTopic) {
     renewalTimer = setInterval(async () => {
@@ -388,7 +400,7 @@ export function startDaemon(config: Partial<DaemonConfig> = {}): void {
 /**
  * Stop the sync daemon
  */
-export function stopDaemon(): void {
+export async function stopDaemon(): Promise<void> {
   if (!isRunning) {
     log.warn('Daemon not running');
     return;
@@ -407,6 +419,8 @@ export function stopDaemon(): void {
   }
 
   isRunning = false;
+  await Promise.all([...imapCollectors.values()].map(collector => collector.stop()));
+  imapCollectors.clear();
   log.info('Sync daemon stopped');
 }
 

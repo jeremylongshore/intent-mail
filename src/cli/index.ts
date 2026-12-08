@@ -28,6 +28,18 @@ const program = new Command()
   .description(pkg.description)
   .version(pkg.version);
 
+const imap = program.command('imap').description('Register and synchronize a private read-only IMAP archive');
+imap.command('register <profile>').description('Register a private JSON profile containing secret references')
+  .action(async (profile: string) => {
+    const { registerImapAccount } = await import('./commands/imap.js');
+    console.log(JSON.stringify({ accountId: await registerImapAccount(profile) }));
+  });
+imap.command('sync <accountId>').option('--watch', 'Continue collecting with IDLE and periodic polling')
+  .action(async (accountId: string, options: { watch?: boolean }) => {
+    const { runImapSync } = await import('./commands/imap.js');
+    await runImapSync(Number(accountId), !!options.watch);
+  });
+
 program
   .command('inbox', { isDefault: true })
   .description('Open inbox TUI (default command)')

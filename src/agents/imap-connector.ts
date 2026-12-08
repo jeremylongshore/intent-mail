@@ -5,7 +5,8 @@
  */
 
 import 'dotenv/config';
-import { ImapFlow } from 'imapflow';
+import type { ImapFlow } from 'imapflow';
+import { connectImapSession } from '../connectors/imap-session.js';
 import { createTransport, Transporter } from 'nodemailer';
 import { imapConfigFromEnv, resolveImapSecret, validateImapConfig, type ImapConfig } from '../connectors/imap-config.js';
 import type {
@@ -42,23 +43,12 @@ export class ImapEmailConnector implements EmailConnector {
     let client: ImapFlow | null = null;
     try {
       const config = this.configured ? validateImapConfig(this.configured) : imapConfigFromEnv();
-      const password = await resolveImapSecret(config.password);
       this.config = config;
       this.userEmail = config.user;
-      client = new ImapFlow({
-        host: config.host, port: config.port, secure: config.tls === 'implicit',
-        doSTARTTLS: config.tls === 'starttls' ? true : undefined,
-        tls: { rejectUnauthorized: true, minVersion: 'TLSv1.2', ca: config.ca },
-        auth: { user: config.user, pass: password },
-        logger: false, logRaw: false, disableAutoIdle: true,
-        connectionTimeout: 15_000, greetingTimeout: 15_000, socketTimeout: 30_000,
-      });
-      // An unhandled EventEmitter error can expose the server's response and crash the process.
-      client.on('error', () => { console.error('[imap] Connection error'); client?.close(); });
-      await client.connect();
-      if (!client.secureConnection) throw new Error('IMAP TLS was not established');
+      client = await connectImapSession(config);
       this.client = client;
       if (config.preset === 'gmail' && !config.readOnly) {
+        const password = await resolveImapSecret(config.password);
         this.smtp = createTransport({ host: 'smtp.gmail.com', port: 587, secure: false,
           requireTLS: true, auth: { user: config.user, pass: password } });
       }

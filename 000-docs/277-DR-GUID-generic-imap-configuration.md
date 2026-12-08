@@ -1,9 +1,9 @@
 # Generic IMAP configuration
 
 **Existing:** `ImapEmailConnector` accepts a generic server and secret reference.
-This establishes a connection and reads folders/messages. Durable incremental
-archive synchronization is separate work (`intent-mail-e23.7`); a successful
-login does not mean the mailbox has been archived.
+This establishes a connection and reads folders/messages. The [incremental
+archive guide](278-DR-GUID-incremental-imap-archive.md) describes the separate
+collection commands; a successful login alone does not mean the mailbox has been archived.
 
 Set these non-secret values in the service environment:
 

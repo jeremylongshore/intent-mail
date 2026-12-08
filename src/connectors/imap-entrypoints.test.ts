@@ -1,0 +1,74 @@
+import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { imapServer, testTls } from '../../tests/helpers/imap-server.js';
+
+const directory = mkdtempSync(join(tmpdir(), 'intentmail-imap-entry-'));
+const oldMask = process.umask();
+process.env.INTENTMAIL_DB_PATH = join(directory, 'state', 'mail.db');
+process.env.TEST_SYNC_PASSWORD = 'synthetic-password';
+const { initDatabase, closeDatabase, getDatabase } = await import('../storage/database.js');
+const { registerImapAccount, runImapSync } = await import('../cli/commands/imap.js');
+const { mailSyncTool } = await import('../mcp/tools/mail-sync.js');
+const { getFolderCursor } = await import('../storage/services/folder-state.js');
+let cert: ReturnType<typeof testTls>;
+let server: Awaited<ReturnType<typeof imapServer>>;
+let id: number;
+beforeAll(async () => {
+  cert = testTls(); server = await imapServer(cert);
+  const profile = { connection: { host: '127.0.0.1', port: server.port, tls: 'implicit', user: 'entry@example.test',
+    password: { kind: 'env', name: 'TEST_SYNC_PASSWORD' }, ca: cert.cert.toString() }, sync: { pageSize: 1, maxPages: 1 } };
+  const path = join(directory, 'profile.json'); writeFileSync(path, JSON.stringify(profile), { mode: 0o600 });
+  id = await registerImapAccount(path);
+  expect(await registerImapAccount(path)).toBe(id);
+  await initDatabase();
+});
+afterAll(async () => { closeDatabase(); await server.close(); cert.cleanup(); process.umask(oldMask); rmSync(directory, { recursive: true, force: true }); });
+
+describe('IMAP CLI and MCP', () => {
+  it('registers only secret references and reports partial MCP progress without OAuth', async () => {
+    server.append('INBOX', 'first'); server.append('INBOX', 'second'); server.append('Sent', 'sent');
+    // Even malformed OAuth token fields must not be decrypted for an IMAP account.
+    getDatabase().prepare("UPDATE accounts SET access_token='enc:v1:bad',refresh_token='enc:v1:bad',token_enc_version=1 WHERE id=?").run(id);
+    const profile = getDatabase().prepare('SELECT connection_json FROM imap_profiles WHERE account_id=?').get(id) as { connection_json: string };
+    expect(profile.connection_json).not.toContain('synthetic-password');
+    const first = JSON.parse((await mailSyncTool.handler({ accountId: id, maxMessages: 2 })).content[0].text);
+    expect(first).toMatchObject({ success: true, provider: 'imap', caughtUp: false, messagesAdded: 2 });
+    const second = JSON.parse((await mailSyncTool.handler({ accountId: id })).content[0].text);
+    expect(second).toMatchObject({ success: true, provider: 'imap', caughtUp: true, messagesAdded: 1 });
+    const cursor = getFolderCursor(id, 'INBOX');
+    const forced = JSON.parse((await mailSyncTool.handler({ accountId: id, forceInitial: true })).content[0].text);
+    expect(forced).toMatchObject({ success: false, provider: 'imap' });
+    expect(getFolderCursor(id, 'INBOX')).toEqual(cursor);
+  });
+  it('runs the CLI sync against the same store and reports only aggregate progress', async () => {
+    server.append('Sent', 'via CLI');
+    const out = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    try {
+      await runImapSync(id);
+      expect(JSON.parse(out.mock.calls[0][0])).toMatchObject({ accountId: id, messagesAdded: 1, caughtUp: true });
+      expect(JSON.stringify(out.mock.calls)).not.toContain('via CLI');
+    } finally { out.mockRestore(); await initDatabase(); }
+  });
+  it('rejects unsafe profile files and invalid limits without connecting', async () => {
+    const unsafe = join(directory, 'unsafe.json'); writeFileSync(unsafe, '{}', { mode: 0o644 });
+    // The process umask is private, so deliberately make this fixture world-readable.
+    const { chmodSync } = await import('node:fs'); chmodSync(unsafe, 0o644);
+    await expect(registerImapAccount(unsafe)).rejects.toThrow('IMAP registration failed');
+    await expect(runImapSync(NaN)).rejects.toThrow('positive account ID');
+    await initDatabase();
+  });
+  it('CLI watch exits on SIGTERM and removes its signal handlers before closing storage', async () => {
+    const initialTermListeners = process.listenerCount('SIGTERM');
+    const output = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const watching = runImapSync(id, true);
+    try {
+      await vi.waitFor(() => expect(output).toHaveBeenCalled(), { timeout: 2000, interval: 10 });
+    } finally {
+      process.emit('SIGTERM'); await watching; output.mockRestore(); await initDatabase();
+    }
+    expect(process.listenerCount('SIGTERM')).toBe(initialTermListeners);
+    await vi.waitFor(() => expect(server.connections()).toBe(0), { timeout: 500, interval: 10 });
+  });
+});

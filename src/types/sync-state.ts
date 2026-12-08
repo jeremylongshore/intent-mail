@@ -16,6 +16,7 @@ export const FolderCursorSchema = z.discriminatedUnion('kind', [
     uidValidity: z.string().regex(/^[1-9]\d{0,9}$/).refine((value) => Number(value) <= 0xffffffff),
     lastUid: z.number().int().min(0).max(0xffffffff),
     highestModSeq: z.string().regex(/^\d+$/).optional(),
+    backfill: z.object({ since: z.string().datetime(), untilUid: z.number().int().min(0).max(0xffffffff) }).optional(),
   }),
   z.object({ kind: z.literal('gmail'), historyId: z.string().regex(/^\d+$/) }),
   z.object({

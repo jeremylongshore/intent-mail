@@ -136,7 +136,7 @@ export function upsertEmail(input: EmailUpsertInput): Email {
   `);
 
   try {
-    const result = stmt.run(
+    stmt.run(
       input.accountId,
       input.providerMessageId,
       input.threadId || null,
@@ -161,10 +161,10 @@ export function upsertEmail(input: EmailUpsertInput): Email {
     );
 
     // Get the inserted/updated email
-    const emailId = result.lastInsertRowid as number;
+    // lastInsertRowid is stale after ON CONFLICT UPDATE and can identify a different message.
     const row = db
-      .prepare('SELECT * FROM emails WHERE id = ?')
-      .get(emailId) as EmailRow;
+      .prepare('SELECT * FROM emails WHERE account_id = ? AND provider_message_id = ?')
+      .get(input.accountId, input.providerMessageId) as EmailRow;
 
     return rowToEmail(row);
   } catch (error) {
