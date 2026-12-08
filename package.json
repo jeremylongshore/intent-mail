@@ -70,6 +70,7 @@
   "homepage": "https://github.com/jeremylongshore/intent-mail#readme",
   "dependencies": {
     "@anthropic-ai/sdk": "^0.127.0",
+    "@duckdb/node-api": "1.4.4-r.4",
     "@google-cloud/vertexai": "^1.9.0",
     "@inquirer/prompts": "^8.7.2",
     "@modelcontextprotocol/sdk": "^1.32.2",
@@ -89,11 +90,11 @@
     "mailparser": "^3.9.28",
     "nodemailer": "^10.0.1",
     "openai": "^7.23.0",
-    "react": "^19.3.0",
-    "react-dom": "^19.3.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "sanitize-html": "2.18.2",
     "zod": "^4.6.7",
-    "zustand": "^5.0.15",
-    "@duckdb/node-api": "1.4.4-r.4"
+    "zustand": "^5.0.15"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -105,6 +106,7 @@
     "@types/nodemailer": "^8.0.2",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "@types/sanitize-html": "2.16.2",
     "@vitejs/plugin-react": "^5.2.0",
     "@vitest/coverage-v8": "^5.0.1",
     "esbuild": "^0.28.2",

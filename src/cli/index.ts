@@ -74,6 +74,10 @@ program.command('doctor <accountId>').alias('status')
     await showHealth(Number(accountId));
   });
 const archive = program.command('archive').description('Inspect and read preserved originals from private local storage');
+archive.command('preview <emailId>').description('Read sanitized, untrusted local mail as JSON without fetching remote resources or attachments')
+  .action(async (emailId: string) => {
+    const { previewMessage } = await import('./commands/preview.js'); await previewMessage(Number(emailId));
+  });
 archive.command('graph-recovery-log <accountId> <planHash>').description('Read a preserved Graph identity-recovery event')
   .action(async (accountId: string, planHash: string) => {
     const { graphRecoveryLog } = await import('./commands/graph-recovery.js');

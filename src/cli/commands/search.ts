@@ -1,4 +1,5 @@
 import { searchArchivePage } from '../../search/archive-search.js';
+import { labelMailJson } from '../../security/untrusted-content.js';
 import { createElement } from 'react';
 import { initEmailConnector } from '../../agents/email-connector.js';
 import { withConnectorAccess } from '../../security/connector-session.js';
@@ -12,7 +13,7 @@ export async function runSearchCommand(query: string, options: ArchiveConnectorO
     await withConnectorAccess(connector, ['read'], () => {
       const page = searchArchivePage(options.cursor ? { cursor: options.cursor, limit: options.limit }
         : { query, limit: options.limit });
-      console.log(JSON.stringify(page));
+      console.log(labelMailJson(JSON.stringify(page)));
     });
     return;
   }

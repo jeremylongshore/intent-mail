@@ -126,7 +126,7 @@ export const mailGetAttachmentTool = secureTool({
       if (preserved !== null) {
         attachmentData = { data: preserved.toString('base64'), size: preserved.length, name: attachment.filename, contentType: attachment.mimeType };
       } else if (isCached) {
-        console.error(`Loading attachment ${input.attachmentId} from cache...`);
+        console.error('Loading cached attachment');
         const cachedData = await readCachedAttachment(attachment.id);
 
         attachmentData = {
@@ -136,9 +136,7 @@ export const mailGetAttachmentTool = secureTool({
           contentType: attachment.mimeType,
         };
       } else {
-        console.error(
-          `Downloading attachment ${input.attachmentId} from ${account.email}...`
-        );
+        console.error('Downloading explicitly requested attachment');
 
         // Download from provider
         if (account.provider === EmailProvider.GMAIL) {
@@ -174,7 +172,7 @@ export const mailGetAttachmentTool = secureTool({
         const buffer = Buffer.from(attachmentData.data, 'base64');
         writePrivateFile(input.saveToFile, buffer);
         savedToFile = input.saveToFile;
-        console.error(`Saved to file: ${savedToFile}`);
+        console.error('Attachment export completed');
       }
 
       const output = {

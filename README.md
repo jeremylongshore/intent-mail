@@ -13,7 +13,7 @@ Multi-surface email platform with MCP server, Discord bot, and web dashboard. AI
 ## What This Is
 
 A complete email management platform:
-- **MCP Server**: 56 tools for account-scoped mail access across IMAP, Gmail and Outlook
+- **MCP Server**: 57 tools for account-scoped mail access across IMAP, Gmail and Outlook
 - **Claude Code plugin**: install once for the `email-checkin`,
   `email-triage-actions`, and `email-project-context` skills (see below)
 - **Discord Bot**: Slash commands for inbox management
@@ -31,7 +31,7 @@ A complete email management platform:
 - Gmail connector (OAuth, History API delta sync)
 - Outlook connector (OAuth PKCE, Microsoft Graph delta sync, flag/move/folders,
   attachment extraction, delta-poll "watch")
-- 56 MCP tools with a local-cache rules engine and rule-execution rollback
+- 57 MCP tools with a local-cache rules engine and rule-execution rollback
 - AI daily-digest + live-artifact daily-review surface
 - OAuth tokens encrypted at rest (AES-256-GCM)
 - Discord bot with slash commands
@@ -102,6 +102,8 @@ Sync uses [bounded Gmail throttle handling](000-docs/295-DR-GUID-gmail-throttle-
 Native IMAP, Gmail and Graph sync preserve [original MIME and attachment bytes](000-docs/297-DR-GUID-preserved-mail-originals.md), with verified hashes, explicit availability and scoped CLI/MCP retrieval. Production soak, portable export and disaster-recovery qualification remain in development.
 
 Use `intentmail doctor <accountId>` (alias `status`) or `mail_health` for [account coverage, durable sync freshness, capacity and recovery evidence](000-docs/299-DR-GUID-archive-health.md). Reports are read-only JSON with fixed diagnostic codes and no mail content. Missing backup or restore evidence remains unverified.
+
+Use `intentmail archive preview <emailId>`, `mail_preview`, or the web archive's preview for [sanitized mail presentation](000-docs/300-DR-GUID-hostile-mail-boundaries.md). External resources stay blocked, attachment previews show metadata only, and external links require an explicit open.
 
 [Duplicate and thread grouping](000-docs/298-DR-GUID-message-grouping.md) explains source-preserving display relationships, account-scoped membership and reversible preferences. The grouping workstream remains in development while legacy Graph identity-collision recovery is completed.
 
@@ -231,7 +233,8 @@ capability selection, revocation and the private web workflow.
 ### Email Operations
 - `mail_sync` / `mail_sync_stats` - Delta sync + statistics
 - `mail_search` / `mail_semantic_search` / `mail_parse_query` - Search
-- `mail_get_thread` - Thread with all messages
+- `mail_get_thread` - Thread with all messages and sanitized, bounded HTML
+- `mail_preview` - Local plain-text/sanitized preview with blocked resources and attachment metadata only
 - `mail_send` - Send mail; `mail_draft` / `mail_compose_suggest` generate text
 
 ### Daily Review & AI

@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { DailyReview } from './components/daily-review/DailyReview.js';
 import { api, setAccessToken } from './api/client.js';
+import { MailPreview } from './components/MailPreview.js';
 
 function ArchiveList({ accountId }: { accountId: number }) {
+  const [selectedId, setSelectedId] = useState<number | null>(null);
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');
   const [searchVersion, setSearchVersion] = useState(0);
@@ -42,8 +44,10 @@ function ArchiveList({ accountId }: { accountId: number }) {
       <h2>{email.available ? email.subject || '(no subject)' : 'Removed from the archive'}</h2>
       <p>{email.from?.address} {email.date ? `· ${new Date(email.date).toLocaleString()}` : ''}</p>
       <p>{email.snippet}</p>
+      {email.available && <button type="button" onClick={() => setSelectedId(email.id)}>Preview message</button>}
     </article>)}
     {result?.nextCursor && <button type="button" disabled={loadingMore} onClick={() => { void loadMore(); }}>{loadingMore ? 'Loading…' : 'Load more'}</button>}
+    {selectedId !== null && <MailPreview key={`${accountId}:${selectedId}`} accountId={accountId} emailId={selectedId} onClose={() => setSelectedId(null)} />}
   </section>;
 }
 

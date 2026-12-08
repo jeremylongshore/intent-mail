@@ -1,4 +1,5 @@
 import { searchArchivePage } from '../../search/archive-search.js';
+import { labelMailJson } from '../../security/untrusted-content.js';
 import { initEmailConnector } from '../../agents/email-connector.js';
 import { withConnectorAccess } from '../../security/connector-session.js';
 import type { ArchiveConnectorOptions } from '../../agents/archive-connector.js';
@@ -10,7 +11,7 @@ export async function runInboxCommand(options: ArchiveConnectorOptions & { json?
     await withConnectorAccess(connector, ['read'], () => {
       const page = searchArchivePage(options.cursor ? { cursor: options.cursor, limit: options.limit }
         : { folder: 'INBOX', limit: options.limit });
-      console.log(JSON.stringify(page));
+      console.log(labelMailJson(JSON.stringify(page)));
     });
     return;
   }

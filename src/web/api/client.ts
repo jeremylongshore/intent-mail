@@ -8,6 +8,7 @@
 
 import type { Digest, ActionResult, DigestAction } from '../types.js';
 import type { ArchiveSearchPage } from '../../search/archive-search.js';
+import type { mailPreview } from '../../security/mail-preview.js';
 
 const API_BASE =
   (typeof import.meta !== 'undefined' && (import.meta as { env?: Record<string, string> }).env?.VITE_API_BASE) ||
@@ -45,6 +46,9 @@ export interface DigestParams {
 }
 
 export const api = {
+  preview(accountId: number, emailId: number): Promise<ReturnType<typeof mailPreview>> {
+    return request(`/preview?${new URLSearchParams({ accountId: String(accountId), emailId: String(emailId) })}`);
+  },
   health(): Promise<{ ok: boolean; capabilities: string[] }> {
     return request('/health');
   },

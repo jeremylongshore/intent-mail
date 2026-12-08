@@ -1,3 +1,4 @@
+import { MAIL_DATA_POLICY } from '../security/untrusted-content.js';
 import { requireModelPolicy, rethrowDisclosure } from '../security/content-policy.js';
 import { modelFetch } from '../security/model-transport.js';
 import { safeDiagnostic } from '../security/diagnostics.js';
@@ -64,7 +65,7 @@ export class CerebrasProvider implements AIProvider {
       requireModelPolicy(this.name);
       const response = await this.client.chat.completions.create({
         model: this.model,
-        messages: [{ role: 'user', content: prompt }],
+        messages: [{ role: 'system', content: MAIL_DATA_POLICY }, { role: 'user', content: prompt }],
         max_tokens: 1000,
         temperature: 0.7,
       });
@@ -89,7 +90,7 @@ export class CerebrasProvider implements AIProvider {
       requireModelPolicy(this.name);
       const response = await this.client.chat.completions.create({
         model: this.model,
-        messages: [{ role: 'user', content: prompt }],
+        messages: [{ role: 'system', content: MAIL_DATA_POLICY }, { role: 'user', content: prompt }],
         max_tokens: 1000,
         temperature: 0.3,
       });
@@ -114,7 +115,7 @@ export class CerebrasProvider implements AIProvider {
       requireModelPolicy(this.name);
       const response = await this.client.chat.completions.create({
         model: this.model,
-        messages: [{ role: 'user', content: prompt }],
+        messages: [{ role: 'system', content: MAIL_DATA_POLICY }, { role: 'user', content: prompt }],
         max_tokens: 1000,
         temperature: 0.1, // Low temp for consistent ranking
       });
@@ -151,7 +152,7 @@ export class CerebrasProvider implements AIProvider {
       requireModelPolicy(this.name);
       const response = await this.client.chat.completions.create({
         model: this.model,
-        messages: [{ role: 'user', content: prompt }],
+        messages: [{ role: 'system', content: MAIL_DATA_POLICY }, { role: 'user', content: prompt }],
         max_tokens: 1000,
         temperature: 0.7,
       });

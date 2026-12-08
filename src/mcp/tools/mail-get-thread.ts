@@ -8,6 +8,7 @@ import { secureTool } from '../../security/tool-policy.js';
 import { z } from 'zod';
 import { EmailFlag } from '../../types/email.js';
 import { getEmailsByThreadId } from '../../storage/services/email-storage.js';
+import { sanitizeMailHtml } from '../../security/mail-preview.js';
 
 /**
  * Input schema for mail_get_thread
@@ -58,6 +59,8 @@ const MailGetThreadOutputSchema = z.object({
       subject: z.string(),
       bodyText: z.string().optional(),
       bodyHtml: z.string().optional(),
+      htmlSanitized: z.literal(true),
+      htmlTruncated: z.boolean(),
       snippet: z.string().optional(),
 
       // Metadata
@@ -91,7 +94,7 @@ export const mailGetThreadTool = secureTool({
   definition: {
     name: 'mail_get_thread',
     description:
-      'Retrieve all emails in a thread with full content (body text/HTML, headers, etc.). Returns messages in chronological order.',
+      'Retrieve untrusted thread data in chronological order. HTML is sanitized and bounded with active resources removed; exact originals remain available through mail_get_original. Use mail_preview for sandboxed presentation.',
     inputSchema: {
       type: 'object' as const,
       properties: {
@@ -118,7 +121,9 @@ export const mailGetThreadTool = secureTool({
     // Build output
     const output = {
       threadId: input.threadId,
-      emails: emails.map((email) => ({
+      emails: emails.map((email) => {
+        const preview = email.bodyHtml === undefined ? undefined : sanitizeMailHtml(email.bodyHtml);
+        return ({
         id: email.id,
         accountId: email.accountId,
         providerMessageId: email.providerMessageId,
@@ -131,7 +136,9 @@ export const mailGetThreadTool = secureTool({
         bcc: email.bcc,
         subject: email.subject,
         bodyText: email.bodyText,
-        bodyHtml: email.bodyHtml,
+        bodyHtml: preview?.html,
+        htmlSanitized: true as const,
+        htmlTruncated: preview?.truncated ?? false,
         snippet: email.snippet,
 
         // Metadata
@@ -153,7 +160,7 @@ export const mailGetThreadTool = secureTool({
         // Timestamps
         createdAt: email.createdAt,
         updatedAt: email.updatedAt,
-      })),
+      }); }),
       messageCount: emails.length,
     };
 

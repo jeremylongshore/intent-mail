@@ -1,5 +1,7 @@
 import { safeDiagnostic } from '../../security/diagnostics.js';
-import { Box, Text, useInput } from 'ink';
+import { Box, useInput } from 'ink';
+import { SafeText as Text } from './SafeText.js';
+import { terminalText } from '../../security/untrusted-content.js';
 import TextInput from 'ink-text-input';
 import Spinner from 'ink-spinner';
 import { useState, useCallback, type ReactElement } from 'react';
@@ -22,7 +24,7 @@ function getSenderName(email: Email): string {
 }
 
 export function SearchView({ initialQuery, connector, onSelectEmail, onBack }: SearchViewProps): ReactElement {
-  const [query, setQuery] = useState(initialQuery);
+  const [query, setQuery] = useState(terminalText(initialQuery));
   const [results, setResults] = useState<EmailSearchResult[]>([]);
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
@@ -113,7 +115,7 @@ export function SearchView({ initialQuery, connector, onSelectEmail, onBack }: S
         <Text color={inputFocused ? 'cyan' : undefined}>Search: </Text>
         <TextInput
           value={query}
-          onChange={setQuery}
+          onChange={value => setQuery(terminalText(value))}
           focus={inputFocused}
           placeholder="Enter search query..."
         />

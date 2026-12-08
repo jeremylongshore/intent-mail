@@ -611,3 +611,15 @@ body {
     grid-column: 1;
   }
 }
+
+.im-mail-preview iframe {
+  width: 100%;
+  min-height: 24rem;
+  border: 1px solid var(--im-border);
+  background: #fff;
+}
+.im-mail-preview pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.im-mail-preview button { overflow-wrap: anywhere; }

@@ -13,6 +13,7 @@
 
 import { z } from 'zod';
 import { requireAccess } from '../../security/access.js';
+import { MAIL_CONTENT_TRUST } from '../../security/untrusted-content.js';
 import { authorizeToolCall } from '../../security/tool-policy.js';
 import { buildDailyDigest } from '../../ai/daily-digest.js';
 import { mailActionTool } from '../../mcp/tools/mail-action.js';
@@ -20,6 +21,7 @@ import { mailDraftTool } from '../../mcp/tools/mail-draft.js';
 import { mailSendTool } from '../../mcp/tools/mail-send.js';
 import { mailListContextsTool } from '../../mcp/tools/mail-list-contexts.js';
 import { mailSearchTool } from '../../mcp/tools/mail-search.js';
+import { mailPreviewTool } from '../../mcp/tools/mail-preview.js';
 import { listAccounts } from '../../storage/services/account-storage.js';
 
 export interface ApiRequest {
@@ -63,6 +65,11 @@ export async function route(req: ApiRequest): Promise<ApiResponse> {
   }
 
   // Daily digest — the read surface for the daily-review.
+  if (method === 'GET' && path === '/api/preview') {
+    return authorizeToolCall('mail_preview', { emailId: num(req.query.emailId), accountId: num(req.query.accountId) },
+      async args => ({ status: 200, body: unwrapTool(await mailPreviewTool.handler(args)) }));
+  }
+
   if (method === 'GET' && path === '/api/messages') {
     const { query, cursor, from, to, cc, bcc, folder, subject, dateFrom, dateTo, threadId } = req.query;
     const list = (key: string): string[] | undefined => req.query[key] === undefined ? undefined : req.query[key].split(',');
@@ -83,7 +90,7 @@ export async function route(req: ApiRequest): Promise<ApiResponse> {
         sinceHours: num(req.query.sinceHours, 8760),
         useCache: req.query.useCache !== 'false',
       });
-      return { status: 200, body: digest };
+      return { status: 200, body: { ...digest, contentTrust: MAIL_CONTENT_TRUST } };
     });
   }
 

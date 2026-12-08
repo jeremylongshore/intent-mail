@@ -47,12 +47,10 @@ function getCachePath(attachmentId: number, filename: string): string {
   const hash = crypto
     .createHash('sha256')
     .update(`${attachmentId}-${filename}`)
-    .digest('hex')
-    .substring(0, 16);
+    .digest('hex');
 
-  // Preserve file extension
-  const ext = path.extname(filename);
-  const cacheFilename = `${hash}${ext}`;
+  // Untrusted filename extensions never determine cache paths or executable associations.
+  const cacheFilename = `${hash}.bin`;
 
   return path.join(CACHE_DIR, cacheFilename);
 }
@@ -96,7 +94,7 @@ export async function cacheAttachment(
     try {
       assertPrivateStatePath(existingPath);
       await fs.access(existingPath);
-      console.error(`Attachment ${attachmentId} already cached at ${existingPath}`);
+      console.error('Attachment already cached');
       return existingPath;
     } catch {
       // File missing - will re-cache
@@ -117,7 +115,7 @@ export async function cacheAttachment(
   updateAttachmentLocalPath(attachmentId, cachePath);
 
   console.error(
-    `Cached attachment ${attachmentId} (${attachment.filename}, ${buffer.length} bytes) at ${cachePath}`
+    `Cached attachment (${buffer.length} bytes)`
   );
 
   // Check cache size and evict if needed

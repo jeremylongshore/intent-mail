@@ -1,3 +1,4 @@
+import { MAIL_DATA_POLICY } from '../security/untrusted-content.js';
 import { safeDiagnostic } from '../security/diagnostics.js';
 import { google } from 'googleapis';
 import { requireModelPolicy, rethrowDisclosure } from '../security/content-policy.js';
@@ -44,7 +45,7 @@ export class VertexAIProvider implements AIProvider {
     requireModelPolicy(this.name);
     const response = await modelFetch('vertex')(this.endpoint, { method: 'POST',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ generationConfig: { maxOutputTokens: 1000 }, contents: [{ role: 'user', parts: [{ text: prompt }] }] }) });
+      body: JSON.stringify({ systemInstruction: { parts: [{ text: MAIL_DATA_POLICY }] }, generationConfig: { maxOutputTokens: 1000 }, contents: [{ role: 'user', parts: [{ text: prompt }] }] }) });
     if (!response.ok) throw new Error('Vertex request failed');
     const result = await response.json() as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
     requireModelPolicy(this.name);

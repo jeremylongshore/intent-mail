@@ -1,4 +1,5 @@
 import { safePublicError } from './diagnostics.js';
+import { labelMailResult } from './untrusted-content.js';
 /** Explicit policy for every public tool; unknown operations are denied. */
 import { AccessDeniedError, requireAccess, requireAccount, withAccount, type Capability } from './access.js';
 import { resourceAccount, type ResourceKind } from './storage-scope.js';
@@ -12,7 +13,7 @@ export const TOOL_POLICIES: Readonly<Record<string, Policy>> = Object.freeze({
   mail_list_accounts: { capabilities: ['read'], account: false },
   mail_list_contexts: { capabilities: ['contexts'], account: false },
   mail_parse_query: { capabilities: ['read'], account: false },
-  mail_search: read(), mail_get_thread: read(), mail_list_labels: read(),
+  mail_search: read(), mail_get_thread: read(), mail_preview: read(), mail_list_labels: read(),
   mail_list_attachments: read(), mail_get_attachment: read(),
   mail_list_originals: read(), mail_get_original: read(),
   mail_message_group: { capabilities: ['read'], account: false },
@@ -103,6 +104,7 @@ export function secureTool<T extends PublicTool>(tool: T): T {
         },
       },
     },
-    handler: (args: unknown) => authorizeToolCall(tool.definition.name, args, tool.handler).catch((error: unknown) => { throw safePublicError(error); }),
+    handler: (args: unknown) => authorizeToolCall(tool.definition.name, args, tool.handler)
+      .then(result => labelMailResult(tool.definition.name, result)).catch((error: unknown) => { throw safePublicError(error); }),
   } as T;
 }

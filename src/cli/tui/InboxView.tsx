@@ -1,5 +1,6 @@
 import { safeDiagnostic } from '../../security/diagnostics.js';
-import { Box, Text, useInput } from 'ink';
+import { Box, useInput } from 'ink';
+import { SafeText as Text } from './SafeText.js';
 import Spinner from 'ink-spinner';
 import { useState, useEffect, type ReactElement } from 'react';
 import type { Email, EmailConnector } from '../../agents/email-connector.js';

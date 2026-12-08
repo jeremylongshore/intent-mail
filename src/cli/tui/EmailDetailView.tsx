@@ -1,5 +1,6 @@
 import { safeDiagnostic } from '../../security/diagnostics.js';
-import { Box, Text, useInput } from 'ink';
+import { Box, useInput } from 'ink';
+import { SafeText as Text } from './SafeText.js';
 import { useEffect, useState, type ReactElement } from 'react';
 import Spinner from 'ink-spinner';
 import type { Email, EmailConnector } from '../../agents/email-connector.js';
@@ -181,6 +182,7 @@ export function EmailDetailView({ email: initialEmail, connector, onBack, onRepl
 
       {/* Email body */}
       <Box flexDirection="column" marginBottom={1}>
+        <Text dimColor>Untrusted message content. Attachments are listed only.</Text>
         {visibleLines.map((line, i) => (
           <Text key={i}>{line}</Text>
         ))}

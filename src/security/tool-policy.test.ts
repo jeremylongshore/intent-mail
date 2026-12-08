@@ -37,7 +37,7 @@ async function call(name: string, args: unknown, token = readToken) { return wit
 function body(result: { content: { text: string }[] }) { return JSON.parse(result.content[0].text); }
 
 const readOnlyNames = ['health_check', 'mail_list_accounts', 'mail_parse_query', 'mail_search', 'mail_get_thread',
-  'mail_message_group', 'mail_health',
+  'mail_message_group', 'mail_health', 'mail_preview',
   'mail_list_originals', 'mail_get_original', 'mail_list_labels', 'mail_list_attachments', 'mail_get_attachment', 'mail_list_rules', 'mail_get_audit_log',
   'mail_attachment_stats', 'mail_find_duplicates', 'mail_list_staged', 'mail_deletion_log', 'mail_analytics_summary',
   'mail_analytics_query', 'mail_watch_status', 'mail_list_folders', 'mail_sync_stats', 'mail_sync_failures', 'mail_sync_schedule'];

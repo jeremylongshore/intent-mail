@@ -1,3 +1,4 @@
+import { MAIL_DATA_POLICY } from '../security/untrusted-content.js';
 import { safeDiagnostic } from '../security/diagnostics.js';
 import { currentLocalModel, DisclosureDeniedError, rethrowDisclosure } from '../security/content-policy.js';
 import { modelFetch } from '../security/model-transport.js';
@@ -61,6 +62,7 @@ export class OllamaProvider implements AIProvider {
       body: JSON.stringify({
         model: this.model,
         prompt,
+        system: MAIL_DATA_POLICY,
         stream: false,
       }),
     });

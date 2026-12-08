@@ -1,5 +1,7 @@
 import { safeDiagnostic } from '../../security/diagnostics.js';
-import { Box, Text, useApp, useInput } from 'ink';
+import { Box, useApp, useInput } from 'ink';
+import { SafeText as Text } from './SafeText.js';
+import { terminalText } from '../../security/untrusted-content.js';
 import TextInput from 'ink-text-input';
 import Spinner from 'ink-spinner';
 import { useState, type ReactElement } from 'react';
@@ -27,8 +29,8 @@ export function ComposeView({ useAI, replyTo, connector, onBack }: ComposeViewPr
     ? `Re: ${replyTo.subject}`
     : '';
 
-  const [to, setTo] = useState(replyToAddress);
-  const [subject, setSubject] = useState(replySubject);
+  const [to, setTo] = useState(terminalText(replyToAddress));
+  const [subject, setSubject] = useState(terminalText(replySubject));
   const [body, setBody] = useState('');
   const [activeField, setActiveField] = useState<ComposeField>('to');
   const [sending, setSending] = useState(false);
@@ -109,8 +111,8 @@ export function ComposeView({ useAI, replyTo, connector, onBack }: ComposeViewPr
         if (!result.success) throw new Error('Unable to generate a draft');
         return result.draft as { body: string; suggestedSubject?: string };
       });
-      setBody(draft.body);
-      if (!subject && draft.suggestedSubject) setSubject(draft.suggestedSubject);
+      setBody(terminalText(draft.body));
+      if (!subject && draft.suggestedSubject) setSubject(terminalText(draft.suggestedSubject));
     } catch (err) {
       setError(safeDiagnostic(err));
     } finally {
@@ -164,7 +166,7 @@ export function ComposeView({ useAI, replyTo, connector, onBack }: ComposeViewPr
         <Box flexGrow={1}>
           <TextInput
             value={to}
-            onChange={setTo}
+            onChange={value => setTo(terminalText(value))}
             focus={activeField === 'to'}
             placeholder="recipient@example.com"
           />
@@ -178,7 +180,7 @@ export function ComposeView({ useAI, replyTo, connector, onBack }: ComposeViewPr
         <Box flexGrow={1}>
           <TextInput
             value={subject}
-            onChange={setSubject}
+            onChange={value => setSubject(terminalText(value))}
             focus={activeField === 'subject'}
             placeholder="Email subject"
           />
@@ -201,7 +203,7 @@ export function ComposeView({ useAI, replyTo, connector, onBack }: ComposeViewPr
             <Box flexDirection="column">
               <TextInput
                 value={body}
-                onChange={setBody}
+                onChange={value => setBody(terminalText(value))}
                 focus={activeField === 'body'}
                 placeholder="Write your message... (multi-line support coming soon)"
               />

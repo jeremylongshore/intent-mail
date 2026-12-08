@@ -7,6 +7,7 @@ import { InboxView } from '../cli/tui/InboxView.js';
 import { EmailDetailView } from '../cli/tui/EmailDetailView.js';
 import { ComposeView } from '../cli/tui/ComposeView.js';
 import { MockEmailConnector, type Email } from '../agents/email-connector.js';
+import { HOSTILE_TERMINAL } from '../../tests/fixtures/hostile-mail.js';
 
 const email: Email = { id: '11', threadId: 't', from: { email: 'sender@example.invalid' }, to: [{ email: 'recipient@example.invalid' }],
   subject: 'synthetic subject', body: 'synthetic body', snippet: 'synthetic preview', date: new Date('2026-01-01'),
@@ -21,6 +22,17 @@ function screen(element: Parameters<typeof render>[0]) {
   return { input, last: () => frames.at(-1) ?? '', close: () => { app.unmount(); app.cleanup(); input.destroy(); output.destroy(); } };
 }
 describe('actual Ink keyboard actions', () => {
+  it('renders hostile message controls as visible text without passing terminal commands to Ink', async () => {
+    const hostile = { ...email, subject: 'hostile subject', body: 'mail control ' + HOSTILE_TERMINAL };
+    const view = screen(createElement(EmailDetailView, { email: hostile, connector: new MockEmailConnector(), onBack: vi.fn(), onReply: vi.fn() }));
+    try {
+      await vi.waitFor(() => expect(view.last()).toContain('\\u001b'));
+      expect(view.last()).not.toContain('\u001b]52;');
+      expect(view.last()).not.toContain('\u001b[2J');
+      expect(view.last()).not.toContain('\u009b');
+      expect(view.last()).not.toContain('\u202e');
+    } finally { view.close(); }
+  });
   it('keeps the inbox row visible and reports a rejected archive instead of pretending success', async () => {
     const connector = new MockEmailConnector();
     vi.spyOn(connector, 'getEmails').mockResolvedValue([structuredClone(email)]);

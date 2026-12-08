@@ -1,3 +1,4 @@
+import { MAIL_DATA_POLICY } from '../security/untrusted-content.js';
 import { requireModelPolicy, rethrowDisclosure } from '../security/content-policy.js';
 import { modelFetch } from '../security/model-transport.js';
 import { safeDiagnostic } from '../security/diagnostics.js';
@@ -53,6 +54,7 @@ export class AnthropicProvider implements AIProvider {
       requireModelPolicy(this.name);
       const response = await this.client.messages.create({
         model: this.model,
+        system: MAIL_DATA_POLICY,
         max_tokens: 1000,
         messages: [{ role: 'user', content: prompt }],
       });
@@ -77,6 +79,7 @@ export class AnthropicProvider implements AIProvider {
       requireModelPolicy(this.name);
       const response = await this.client.messages.create({
         model: this.model,
+        system: MAIL_DATA_POLICY,
         max_tokens: 1000,
         messages: [{ role: 'user', content: prompt }],
       });
@@ -101,6 +104,7 @@ export class AnthropicProvider implements AIProvider {
       requireModelPolicy(this.name);
       const response = await this.client.messages.create({
         model: this.model,
+        system: MAIL_DATA_POLICY,
         max_tokens: 1000,
         messages: [{ role: 'user', content: prompt }],
       });
@@ -137,6 +141,7 @@ export class AnthropicProvider implements AIProvider {
       requireModelPolicy(this.name);
       const response = await this.client.messages.create({
         model: this.model,
+        system: MAIL_DATA_POLICY,
         max_tokens: 1000,
         messages: [{ role: 'user', content: prompt }],
       });
@@ -154,6 +159,7 @@ export class AnthropicProvider implements AIProvider {
       requireModelPolicy(this.name);
       const response = await this.client.messages.create({
         model: this.model,
+        system: MAIL_DATA_POLICY,
         max_tokens: 10,
         messages: [{ role: 'user', content: 'Say "ok"' }],
       });

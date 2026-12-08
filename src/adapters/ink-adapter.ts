@@ -20,6 +20,7 @@ declare const console: {
 };
 
 import { render } from 'ink';
+import { terminalText } from '../security/untrusted-content.js';
 import React from 'react';
 import type { EmailConnector } from '../agents/email-connector.js';
 import type {
@@ -85,8 +86,8 @@ export class InkAdapter implements PlatformAdapter {
   notify(props: NotificationProps): void {
     // Terminal notifications via console
     // In a full implementation, could use node-notifier
-    console.log(`\n[New Email] ${props.email.subject}`);
-    console.log(`From: ${props.email.from.email}`);
+    console.log(`\n[New Email] ${terminalText(props.email.subject)}`);
+    console.log(`From: ${terminalText(props.email.from.email)}`);
   }
 }
 

@@ -92,7 +92,7 @@ export const mailListAttachmentsTool = secureTool({
         throw new Error(`Account ${account.email} is inactive`);
       }
 
-      console.error(`Listing attachments for email from ${account.email}...`);
+      console.error('Listing explicitly requested attachment metadata');
 
       let attachments: Array<{
         id: string;

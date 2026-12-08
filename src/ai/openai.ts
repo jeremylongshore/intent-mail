@@ -1,3 +1,4 @@
+import { MAIL_DATA_POLICY } from '../security/untrusted-content.js';
 import { requireModelPolicy, rethrowDisclosure } from '../security/content-policy.js';
 import { modelFetch } from '../security/model-transport.js';
 import { safeDiagnostic } from '../security/diagnostics.js';
@@ -48,7 +49,7 @@ export class OpenAIProvider implements AIProvider {
       requireModelPolicy(this.name);
       const response = await this.client.chat.completions.create({
         model: this.model,
-        messages: [{ role: 'user', content: prompt }],
+        messages: [{ role: 'system', content: MAIL_DATA_POLICY }, { role: 'user', content: prompt }],
         max_tokens: 1000,
       });
       requireModelPolicy(this.name);
@@ -72,7 +73,7 @@ export class OpenAIProvider implements AIProvider {
       requireModelPolicy(this.name);
       const response = await this.client.chat.completions.create({
         model: this.model,
-        messages: [{ role: 'user', content: prompt }],
+        messages: [{ role: 'system', content: MAIL_DATA_POLICY }, { role: 'user', content: prompt }],
         max_tokens: 1000,
       });
       requireModelPolicy(this.name);
@@ -96,7 +97,7 @@ export class OpenAIProvider implements AIProvider {
       requireModelPolicy(this.name);
       const response = await this.client.chat.completions.create({
         model: this.model,
-        messages: [{ role: 'user', content: prompt }],
+        messages: [{ role: 'system', content: MAIL_DATA_POLICY }, { role: 'user', content: prompt }],
         max_tokens: 1000,
       });
       const text = response.choices[0]?.message?.content ?? '[]';
@@ -132,7 +133,7 @@ export class OpenAIProvider implements AIProvider {
       requireModelPolicy(this.name);
       const response = await this.client.chat.completions.create({
         model: this.model,
-        messages: [{ role: 'user', content: prompt }],
+        messages: [{ role: 'system', content: MAIL_DATA_POLICY }, { role: 'user', content: prompt }],
         max_tokens: 1000,
       });
       requireModelPolicy(this.name);
