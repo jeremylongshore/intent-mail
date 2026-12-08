@@ -1,3 +1,4 @@
+import { safeDiagnostic } from '../security/diagnostics.js';
 import { Command } from 'commander';
 import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
@@ -16,7 +17,7 @@ function getPackageInfo(): PackageJson {
     const content = readFileSync(packageJsonPath, 'utf8');
     return JSON.parse(content) as PackageJson;
   } catch (error) {
-    console.error(`Warning: Could not read package.json at ${packageJsonPath}:`, error);
+    console.error(`Warning: Could not read package.json at ${packageJsonPath}:`, safeDiagnostic(error));
     return { version: '0.0.0', description: 'IntentMail CLI' };
   }
 }
@@ -46,6 +47,40 @@ access.command('revoke <id>').description('Revoke a credential immediately').act
 });
 
 const imap = program.command('imap').description('Register and synchronize a private read-only IMAP archive');
+const keys = program.command('keys').description('Provision and rotate archive encryption keys as the local OS owner');
+program.command('runtime-check <accountId>').description('Validate unattended collector credentials without reading provider mail')
+  .action(async (accountId: string) => {
+    const { initDatabase, closeDatabase } = await import('../storage/database.js');
+    const { runMigrations } = await import('../storage/migrations.js');
+    const { checkCollectorRuntime } = await import('../security/runtime-check.js');
+    await initDatabase();
+    try { runMigrations(); console.log(JSON.stringify(await checkCollectorRuntime(Number(accountId)))); }
+    finally { closeDatabase(); }
+  });
+program.command('diagnostics').description('Print an owner-only support receipt with no mail, identities, secrets or paths')
+  .action(async () => {
+    const { initDatabase, closeDatabase } = await import('../storage/database.js');
+    const { runMigrations } = await import('../storage/migrations.js');
+    const { runtimeDiagnostics } = await import('../security/runtime-check.js');
+    await initDatabase();
+    try { runMigrations(); console.log(JSON.stringify(runtimeDiagnostics())); }
+    finally { closeDatabase(); }
+  });
+keys.command('create').requiredOption('--file <path>', 'New private key file; existing files are never overwritten')
+  .action(async (options: { file: string }) => {
+    const { createArchiveKeyFile } = await import('../storage/key-rotation.js');
+    createArchiveKeyFile(options.file); console.log(JSON.stringify({ created: true }));
+  });
+keys.command('rotate').requiredOption('--next-reference <path>', 'Private JSON reference for the replacement key')
+  .description('Atomically re-encrypt OAuth tokens; then switch runtime key configuration and restart')
+  .action(async (options: { nextReference: string }) => {
+    const { rotateArchiveKey } = await import('../storage/key-rotation.js');
+    const { initDatabase, closeDatabase } = await import('../storage/database.js');
+    const { runMigrations } = await import('../storage/migrations.js');
+    await initDatabase();
+    try { runMigrations(); console.log(JSON.stringify(rotateArchiveKey(options.nextReference))); }
+    finally { closeDatabase(); }
+  });
 imap.command('register <profile>').description('Register a private JSON profile containing secret references')
   .action(async (profile: string) => {
     const { registerImapAccount } = await import('./commands/imap.js');

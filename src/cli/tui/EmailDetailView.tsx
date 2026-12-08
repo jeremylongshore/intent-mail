@@ -1,3 +1,4 @@
+import { safeDiagnostic } from '../../security/diagnostics.js';
 import { Box, Text, useInput } from 'ink';
 import { useEffect, useState, type ReactElement } from 'react';
 import Spinner from 'ink-spinner';
@@ -72,7 +73,7 @@ export function EmailDetailView({ email: initialEmail, connector, onBack, onRepl
         const updated = await connector.getEmail(email.id);
         if (updated) setEmail(updated);
       }
-    } catch (err) { setError(err instanceof Error ? err.message : 'Action failed'); }
+    } catch (err) { setError(safeDiagnostic(err)); }
     finally { setMarking(false); }
   }
 

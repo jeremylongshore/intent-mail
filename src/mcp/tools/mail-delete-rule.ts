@@ -1,3 +1,4 @@
+import { safeDiagnostic } from '../../security/diagnostics.js';
 import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail Delete Rule Tool
@@ -88,7 +89,7 @@ export const mailDeleteRuleTool = secureTool({
       };
     } catch (error) {
       const errorMessage =
-        error instanceof Error ? error.message : String(error);
+        safeDiagnostic(error);
 
       console.error(`Delete rule failed: ${errorMessage}`);
 

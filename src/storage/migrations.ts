@@ -242,6 +242,14 @@ CREATE INDEX IF NOT EXISTS idx_digest_cache_email ON digest_cache(email_id);
   },
 ];
 
+migrations.push({ version: 11, name: 'archive_credential_key_binding', checksum: '', up: `
+  CREATE TABLE credential_key_state (
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+    key_check TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+` });
+
 // Calculate checksums for all migrations
 migrations.forEach((migration) => {
   migration.checksum = calculateChecksum(migration.up);

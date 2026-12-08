@@ -1,3 +1,4 @@
+import { AccessDeniedError } from './access.js';
 import { describe, expect, it, vi } from 'vitest';
 import { PassThrough, Writable } from 'node:stream';
 import { createElement } from 'react';
@@ -23,7 +24,7 @@ describe('actual Ink keyboard actions', () => {
   it('keeps the inbox row visible and reports a rejected archive instead of pretending success', async () => {
     const connector = new MockEmailConnector();
     vi.spyOn(connector, 'getEmails').mockResolvedValue([structuredClone(email)]);
-    const archive = vi.spyOn(connector, 'archive').mockRejectedValue(new Error('Access denied'));
+    const archive = vi.spyOn(connector, 'archive').mockRejectedValue(new AccessDeniedError());
     const view = screen(createElement(InboxView, { connector, onSelectEmail: vi.fn(), onCompose: vi.fn(), onSearch: vi.fn() }));
     try {
       await vi.waitFor(() => expect(view.last()).toContain('synthetic subject'));
@@ -34,12 +35,12 @@ describe('actual Ink keyboard actions', () => {
   });
   it('opening a message does not mark it read and failed detail actions do not navigate away', async () => {
     const connector = new MockEmailConnector(); const read = vi.spyOn(connector, 'markAsRead');
-    vi.spyOn(connector, 'archive').mockRejectedValue(new Error('Provider unavailable'));
+    vi.spyOn(connector, 'archive').mockRejectedValue(new Error('PROVIDER_CREDENTIAL_CANARY'));
     const back = vi.fn(); const view = screen(createElement(EmailDetailView, { email: structuredClone(email), connector, onBack: back, onReply: vi.fn() }));
     try {
       await vi.waitFor(() => expect(view.last()).toContain('synthetic body')); expect(read).not.toHaveBeenCalled();
-      view.input.write('e'); await vi.waitFor(() => expect(view.last()).toContain('Provider unavailable'));
-      expect(back).not.toHaveBeenCalled(); expect(view.last()).toContain('synthetic body');
+      view.input.write('e'); await vi.waitFor(() => expect(view.last()).toContain('Operation failed'));
+      expect(back).not.toHaveBeenCalled(); expect(view.last()).toContain('synthetic body'); expect(view.last()).not.toContain('PROVIDER_CREDENTIAL_CANARY');
     } finally { view.close(); }
   });
   it('never simulates a successful send when compose lacks an authorized connector', async () => {

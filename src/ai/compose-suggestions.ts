@@ -1,3 +1,4 @@
+import { safeDiagnostic } from '../security/diagnostics.js';
 /**
  * Smart Compose Suggestions Module
  *
@@ -301,7 +302,7 @@ Respond with JSON:
       confidence: c.confidence,
     }));
   } catch (error) {
-    console.error('[compose-suggestions] Completion failed:', error instanceof Error ? error.message : String(error));
+    console.error('[compose-suggestions] Completion failed:', safeDiagnostic(error));
     return [];
   }
 }
@@ -359,7 +360,7 @@ If no errors found, return: { "corrections": [] }`;
       confidence: c.confidence,
     }));
   } catch (error) {
-    console.error('[compose-suggestions] Grammar check failed:', error instanceof Error ? error.message : String(error));
+    console.error('[compose-suggestions] Grammar check failed:', safeDiagnostic(error));
     return [];
   }
 }
@@ -424,7 +425,7 @@ Respond with JSON:
         confidence: s.confidence,
       }));
   } catch (error) {
-    console.error('[compose-suggestions] Subject suggestion failed:', error instanceof Error ? error.message : String(error));
+    console.error('[compose-suggestions] Subject suggestion failed:', safeDiagnostic(error));
     return [];
   }
 }
@@ -481,7 +482,7 @@ Respond with JSON:
         confidence: s.confidence,
       }));
   } catch (error) {
-    console.error('[compose-suggestions] Greeting suggestion failed:', error instanceof Error ? error.message : String(error));
+    console.error('[compose-suggestions] Greeting suggestion failed:', safeDiagnostic(error));
     // Return some defaults
     return [
       { type: 'greeting', text: 'Hi,', confidence: 0.7 },
@@ -539,7 +540,7 @@ Respond with JSON:
         confidence: s.confidence,
       }));
   } catch (error) {
-    console.error('[compose-suggestions] Closing suggestion failed:', error instanceof Error ? error.message : String(error));
+    console.error('[compose-suggestions] Closing suggestion failed:', safeDiagnostic(error));
     // Return some defaults
     return [
       { type: 'closing', text: `Best regards,\n${senderName}`, confidence: 0.7 },
@@ -605,7 +606,7 @@ If the draft already matches the target tone well, return: { "suggestions": [] }
         confidence: s.confidence,
       }));
   } catch (error) {
-    console.error('[compose-suggestions] Tone suggestion failed:', error instanceof Error ? error.message : String(error));
+    console.error('[compose-suggestions] Tone suggestion failed:', safeDiagnostic(error));
     return [];
   }
 }

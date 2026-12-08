@@ -1,3 +1,4 @@
+import { safeDiagnostic } from '../../security/diagnostics.js';
 import { Box, Text, useApp, useInput } from 'ink';
 import TextInput from 'ink-text-input';
 import Spinner from 'ink-spinner';
@@ -91,7 +92,7 @@ export function ComposeView({ useAI, replyTo, connector, onBack }: ComposeViewPr
         handleBack();
       }, 1500);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to send email');
+      setError(safeDiagnostic(err));
       setSending(false);
     }
   };
@@ -111,7 +112,7 @@ export function ComposeView({ useAI, replyTo, connector, onBack }: ComposeViewPr
       setBody(draft.body);
       if (!subject && draft.suggestedSubject) setSubject(draft.suggestedSubject);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to generate AI draft');
+      setError(safeDiagnostic(err));
     } finally {
       setAiGenerating(false);
     }

@@ -1,3 +1,4 @@
+import { diagnosticError } from '../../security/diagnostics.js';
 import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail Action Tool
@@ -85,7 +86,7 @@ export const mailActionTool = secureTool({
         break;
       case 'move':
         if (!input.destination) {
-          throw new Error('move requires a destination');
+          throw diagnosticError('MOVE_DESTINATION_REQUIRED');
         }
         newState = await moveAction(input.emailId, input.destination);
         break;

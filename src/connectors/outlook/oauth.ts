@@ -1,3 +1,4 @@
+import { guardArchiveKeyAvailable } from '../../security/provider-policy.js';
 /**
  * Outlook OAuth 2.0 Client
  *
@@ -94,6 +95,7 @@ export class OutlookOAuth {
    * Exchange authorization code for tokens
    */
   async getTokensFromCode(code: string, codeVerifier: string): Promise<OAuthTokens> {
+    guardArchiveKeyAvailable();
     const params = new URLSearchParams({
       client_id: this.config.clientId,
       client_secret: this.config.clientSecret,
@@ -137,6 +139,7 @@ export class OutlookOAuth {
    * Refresh access token using refresh token
    */
   async refreshAccessToken(refreshToken: string): Promise<OAuthTokens> {
+    guardArchiveKeyAvailable();
     const params = new URLSearchParams({
       client_id: this.config.clientId,
       client_secret: this.config.clientSecret,

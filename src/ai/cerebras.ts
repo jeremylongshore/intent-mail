@@ -1,3 +1,4 @@
+import { safeDiagnostic } from '../security/diagnostics.js';
 import OpenAI from 'openai';
 import type {
   AIProvider,
@@ -64,7 +65,7 @@ export class CerebrasProvider implements AIProvider {
       });
       return response.choices[0]?.message?.content ?? '';
     } catch (error) {
-      console.error(`[${this.name}] Error in generateDraft:`, error);
+      console.error(`[${this.name}] Error in generateDraft:`, safeDiagnostic(error));
       throw error; // Propagate for fallback handling
     }
   }
@@ -85,7 +86,7 @@ export class CerebrasProvider implements AIProvider {
       });
       return response.choices[0]?.message?.content ?? '';
     } catch (error) {
-      console.error(`[${this.name}] Error in summarize:`, error);
+      console.error(`[${this.name}] Error in summarize:`, safeDiagnostic(error));
       throw error;
     }
   }
@@ -117,7 +118,7 @@ export class CerebrasProvider implements AIProvider {
           snippet: r.reason,
         }));
     } catch (error) {
-      console.error(`[${this.name}] Error in search, falling back to keyword search:`, error);
+      console.error(`[${this.name}] Error in search, falling back to keyword search:`, safeDiagnostic(error));
       return keywordSearch(query, emails);
     }
   }
@@ -138,7 +139,7 @@ export class CerebrasProvider implements AIProvider {
       });
       return response.choices[0]?.message?.content ?? '';
     } catch (error) {
-      console.error(`[${this.name}] Error in suggestReply:`, error);
+      console.error(`[${this.name}] Error in suggestReply:`, safeDiagnostic(error));
       throw error;
     }
   }

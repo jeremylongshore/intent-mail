@@ -1,3 +1,4 @@
+import { safeDiagnostic } from '../security/diagnostics.js';
 import { guardStorageCapability, storageAccountId } from '../security/storage-scope.js';
 /**
  * Parquet Export Service
@@ -127,7 +128,7 @@ export async function exportEmailsToParquet(
       rowCount: 0,
       sizeBytes: 0,
       duration: Date.now() - startTime,
-      error: error instanceof Error ? error.message : String(error),
+      error: safeDiagnostic(error),
     };
   }
 }
@@ -219,7 +220,7 @@ export async function exportAttachmentsToParquet(
       rowCount: 0,
       sizeBytes: 0,
       duration: Date.now() - startTime,
-      error: error instanceof Error ? error.message : String(error),
+      error: safeDiagnostic(error),
     };
   }
 }

@@ -1,3 +1,4 @@
+import { safePublicError } from './diagnostics.js';
 /** Explicit policy for every public tool; unknown operations are denied. */
 import { AccessDeniedError, requireAccess, requireAccount, withAccount, type Capability } from './access.js';
 import { resourceAccount, type ResourceKind } from './storage-scope.js';
@@ -97,6 +98,6 @@ export function secureTool<T extends PublicTool>(tool: T): T {
         },
       },
     },
-    handler: (args: unknown) => authorizeToolCall(tool.definition.name, args, tool.handler),
+    handler: (args: unknown) => authorizeToolCall(tool.definition.name, args, tool.handler).catch((error: unknown) => { throw safePublicError(error); }),
   } as T;
 }

@@ -1,0 +1,45 @@
+[Unit]
+Description=IntentMail private read-only IMAP collector for account %i
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=3
+
+[Service]
+Type=simple
+User=intentmail
+Group=intentmail
+UMask=0077
+StateDirectory=intentmail
+StateDirectoryMode=0700
+WorkingDirectory=/opt/intentmail
+Environment=HOME=/var/lib/intentmail
+Environment=INTENTMAIL_DB_PATH=/var/lib/intentmail/intentmail.db
+Environment=INTENTMAIL_ACCESS_TOKEN_FILE=%d/access-token
+Environment=INTENTMAIL_MASTER_KEY_FILE=%d/master-key
+LoadCredential=access-token:/etc/intentmail/credentials/account-%i.token
+LoadCredential=master-key:/etc/intentmail/credentials/master.key
+LoadCredential=imap-password:/etc/intentmail/credentials/account-%i.password
+ExecStartPre=/usr/bin/node /opt/intentmail/dist/cli/index.js runtime-check %i
+ExecStart=/usr/bin/node /opt/intentmail/dist/cli/index.js imap sync %i --watch
+Restart=on-failure
+RestartSec=15
+TimeoutStopSec=45
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

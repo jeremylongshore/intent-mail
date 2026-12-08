@@ -1,3 +1,4 @@
+import { safeDiagnostic, diagnosticError } from '../../security/diagnostics.js';
 /**
  * Rollback Service
  *
@@ -136,7 +137,7 @@ export async function executeRollback(
     const entry = getAuditLogEntryById(auditLogId);
 
     if (!entry) {
-      throw new Error(`Audit log entry ${auditLogId} not found`);
+      throw diagnosticError('AUDIT_ENTRY_NOT_FOUND');
     }
 
     if (entry.rolledBack) {
@@ -211,7 +212,7 @@ export async function executeRollback(
       message: `Successfully rolled back rule execution. Restored ${changes.labelsToAdd.length + changes.labelsToRemove.length} label changes and reset flags.`,
     };
   } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : String(error);
+    const errorMessage = safeDiagnostic(error);
 
     return {
       success: false,

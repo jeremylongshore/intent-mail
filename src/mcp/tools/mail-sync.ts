@@ -1,3 +1,4 @@
+import { safeDiagnostic } from '../../security/diagnostics.js';
 import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail Sync Tool
@@ -265,7 +266,7 @@ export const mailSyncTool = secureTool({
       };
     } catch (error) {
       const errorMessage =
-        error instanceof Error ? error.message : String(error);
+        safeDiagnostic(error);
 
       // Try to record failure metrics if we have account info
       try {

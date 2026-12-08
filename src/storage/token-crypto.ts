@@ -1,183 +1,86 @@
-/**
- * Token encryption at rest.
- *
- * OAuth access/refresh tokens are the crown jewels of a self-hosted mail MCP:
- * anyone with the SQLite file should NOT get a usable mailbox token. This
- * module encrypts them with AES-256-GCM (authenticated encryption) using
- * Node's built-in crypto — zero native dependencies, works headless.
- *
- * We deliberately do NOT use keytar in the key-resolution chain: it is async
- * (token storage is synchronous) and fails on headless boxes where libsecret
- * is absent (the same problem already hit in src/ai/router.ts). The master key
- * comes from an env var or a 0600 file instead.
- *
- * Master key resolution (first hit wins, cached for the process):
- *   1. INTENTMAIL_MASTER_KEY env — raw 32-byte key (hex/base64) or any
- *      passphrase (scrypt-derived).
- *   2. ~/.config/intentmail/master.key — 32 random bytes (hex), mode 0600,
- *      auto-created on first use.
- *
- * Wire format (per token): `enc:v1:<ivB64url>:<tagB64url>:<ciphertextB64url>`.
- * Values without the `enc:v1:` prefix are treated as plaintext and passed
- * through unchanged, so legacy rows decrypt transparently and can be lazily
- * re-encrypted on next write.
- */
-
-import {
-  createCipheriv,
-  createDecipheriv,
-  randomBytes,
-  scryptSync,
-} from 'node:crypto';
+/** AES-GCM OAuth token encryption. Keys are resolved fresh; missing keys never regenerate. */
+import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import {
-  existsSync,
-  readFileSync,
-  writeFileSync,
-  mkdirSync,
-  chmodSync,
-} from 'node:fs';
+import { getDatabase, isDatabaseOpen } from './database.js';
+import { readSecretReference, resolveSecretSync, type SecretReference } from '../security/secret-source.js';
 
 const ENC_PREFIX = 'enc:v1:';
-const ALGO = 'aes-256-gcm';
-const KEY_LEN = 32; // 256-bit
-const IV_LEN = 12; // 96-bit nonce, recommended for GCM
-const SCRYPT_SALT = 'intentmail.token-crypto.v1';
-
-let cachedKey: Buffer | null = null;
-
-/**
- * Derive a 32-byte key from an arbitrary env-provided string: use it directly
- * if it decodes to exactly 32 bytes (hex or base64), otherwise scrypt-derive.
- */
-function deriveKeyFromString(raw: string): Buffer {
-  if (/^[0-9a-fA-F]{64}$/.test(raw)) {
-    return Buffer.from(raw, 'hex');
-  }
+const CHECK_TEXT = 'intentmail:archive-key-check:v1';
+export class ArchiveKeyError extends Error {
+  readonly code = 'ARCHIVE_KEY_UNAVAILABLE';
+  constructor() { super('Archive key is missing, unsafe or incorrect; restore the configured key or finish key rotation'); }
+}
+export function configuredKeyReference(): SecretReference {
+  const refs = [process.env.INTENTMAIL_MASTER_KEY_REFERENCE_FILE, process.env.INTENTMAIL_MASTER_KEY_FILE, process.env.INTENTMAIL_MASTER_KEY]
+    .filter(value => value !== undefined);
+  if (refs.length > 1 || refs.some(value => !value?.trim())) throw new ArchiveKeyError();
+  if (process.env.INTENTMAIL_MASTER_KEY_REFERENCE_FILE) return readSecretReference(process.env.INTENTMAIL_MASTER_KEY_REFERENCE_FILE);
+  if (process.env.INTENTMAIL_MASTER_KEY_FILE) return { kind: 'file', path: process.env.INTENTMAIL_MASTER_KEY_FILE };
+  if (process.env.INTENTMAIL_MASTER_KEY !== undefined) return { kind: 'env', name: 'INTENTMAIL_MASTER_KEY' };
+  return { kind: 'file', path: join(process.env.INTENTMAIL_CONFIG_DIR || join(homedir(), '.config', 'intentmail'), 'master.key') };
+}
+export function resolveArchiveKey(reference: SecretReference): Buffer {
   try {
-    const b64 = Buffer.from(raw, 'base64');
-    if (b64.length === KEY_LEN) return b64;
-  } catch {
-    // fall through to scrypt
-  }
-  return scryptSync(raw, SCRYPT_SALT, KEY_LEN);
+    const raw = resolveSecretSync(reference).trim();
+    if (/^[a-fA-F0-9]{64}$/.test(raw)) return Buffer.from(raw, 'hex');
+    if (/^[A-Za-z0-9+/]{43}=$/.test(raw) && Buffer.from(raw, 'base64').length === 32) return Buffer.from(raw, 'base64');
+    // Keep the historical environment passphrase derivation for existing archives only.
+    if (reference.kind === 'env' && raw) return scryptSync(raw, 'intentmail.token-crypto.v1', 32);
+    throw new ArchiveKeyError();
+  } catch { throw new ArchiveKeyError(); }
 }
-
-/** Path to the on-disk master key file. */
-function keyFilePath(): string {
-  const dir =
-    process.env.INTENTMAIL_CONFIG_DIR || join(homedir(), '.config', 'intentmail');
-  return join(dir, 'master.key');
-}
-
-/** Read the key file, or create it (0600) with fresh random bytes. */
-function loadOrCreateFileKey(): Buffer {
-  const path = keyFilePath();
-
-  if (existsSync(path)) {
-    const hex = readFileSync(path, 'utf8').trim();
-    const buf = Buffer.from(hex, 'hex');
-    if (buf.length === KEY_LEN) {
-      return buf;
-    }
-    // Corrupt/short key file: fail loudly rather than silently rotating and
-    // orphaning existing ciphertext.
-    throw new Error(
-      `Master key file ${path} is malformed (expected ${KEY_LEN} bytes hex). Refusing to overwrite.`
-    );
-  }
-
-  const dir = join(path, '..');
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const key = randomBytes(KEY_LEN);
-  writeFileSync(path, key.toString('hex'), { mode: 0o600 });
-  try {
-    chmodSync(path, 0o600);
-  } catch {
-    // best-effort on platforms without chmod semantics
-  }
-  return key;
-}
-
-/**
- * Resolve (and cache) the process master key.
- */
-export function getMasterKey(): Buffer {
-  if (cachedKey) return cachedKey;
-
-  const env = process.env.INTENTMAIL_MASTER_KEY;
-  if (env && env.trim()) {
-    cachedKey = deriveKeyFromString(env.trim());
-    return cachedKey;
-  }
-
-  cachedKey = loadOrCreateFileKey();
-  return cachedKey;
-}
-
-/** Reset the cached key (tests only). */
-export function _resetMasterKeyCache(): void {
-  cachedKey = null;
-}
-
-/** True if the value is an intentmail-encrypted token. */
-export function isEncrypted(value: string): boolean {
-  return value.startsWith(ENC_PREFIX);
-}
-
-/**
- * Encrypt a token string. Idempotent-safe: already-encrypted values are
- * returned unchanged so double-encryption cannot happen.
- */
-export function encryptToken(plaintext: string): string {
-  if (isEncrypted(plaintext)) return plaintext;
-
-  const key = getMasterKey();
-  const iv = randomBytes(IV_LEN);
-  const cipher = createCipheriv(ALGO, key, iv);
+export function encryptWithKey(plaintext: string, key: Buffer): string {
+  const iv = randomBytes(12); const cipher = createCipheriv('aes-256-gcm', key, iv);
   const ct = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
-  const tag = cipher.getAuthTag();
-
-  return [
-    ENC_PREFIX + iv.toString('base64url'),
-    tag.toString('base64url'),
-    ct.toString('base64url'),
-  ].join(':');
+  return `${ENC_PREFIX}${iv.toString('base64url')}:${cipher.getAuthTag().toString('base64url')}:${ct.toString('base64url')}`;
 }
-
-/**
- * Decrypt a token string. Plaintext (no `enc:v1:` prefix) passes through
- * unchanged, enabling transparent reads of legacy rows.
- */
-export function decryptToken(value: string): string {
-  if (!isEncrypted(value)) return value;
-
-  const rest = value.slice(ENC_PREFIX.length);
-  const parts = rest.split(':');
-  if (parts.length !== 3) {
-    throw new Error('Malformed encrypted token (expected iv:tag:ciphertext)');
-  }
-  const [ivB64, tagB64, ctB64] = parts;
-
+export function decryptWithKey(value: string, key: Buffer): string {
+  if (!value.startsWith('enc:')) return value; // Explicit legacy plaintext migration.
+  try {
+    if (!isEncrypted(value)) throw new ArchiveKeyError();
+    const parts = value.slice(ENC_PREFIX.length).split(':');
+    if (parts.length !== 3 || !parts.every(part => /^[A-Za-z0-9_-]*$/.test(part))) throw new ArchiveKeyError();
+    const [iv, tag, ct] = parts.map(part => Buffer.from(part, 'base64url'));
+    if (iv.length !== 12 || tag.length !== 16 || parts.some((part, index) => [iv, tag, ct][index].toString('base64url') !== part)) throw new ArchiveKeyError();
+    const decipher = createDecipheriv('aes-256-gcm', key, iv); decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(ct), decipher.final()]).toString('utf8');
+  } catch { throw new ArchiveKeyError(); }
+}
+/** Database binding prevents a stale process from writing old-key ciphertext after rotation. */
+export function assertArchiveKey(key: Buffer): void {
+  if (!isDatabaseOpen()) return;
+  const db = getDatabase();
+  if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='credential_key_state'").get()) return;
+  const validate = () => {
+    const row = db.prepare('SELECT key_check FROM credential_key_state WHERE singleton=1').get() as { key_check: string } | undefined;
+    if (row) {
+      if (decryptWithKey(row.key_check, key) !== CHECK_TEXT) throw new ArchiveKeyError();
+      return;
+    }
+    // Before adopting a legacy archive, prove all existing ciphertext uses this key.
+    const rows = db.prepare('SELECT access_token,refresh_token FROM accounts').iterate() as Iterable<{ access_token: string | null; refresh_token: string | null }>;
+    for (const row of rows) for (const token of [row.access_token, row.refresh_token]) if (token) decryptWithKey(token, key);
+    db.prepare('INSERT INTO credential_key_state(singleton,key_check) VALUES(1,?)').run(encryptWithKey(CHECK_TEXT, key));
+  };
+  if (db.inTransaction) validate(); else db.transaction(validate).immediate();
+}
+export function keyCheck(key: Buffer): string { return encryptWithKey(CHECK_TEXT, key); }
+export function getMasterKey(): Buffer {
+  try { const key = resolveArchiveKey(configuredKeyReference()); assertArchiveKey(key); return key; }
+  catch { throw new ArchiveKeyError(); }
+}
+/** Compatibility for callers/tests from v0.5.1. There is deliberately no key cache. */
+export function _resetMasterKeyCache(): void { /* no cached secret */ }
+export function isEncrypted(value: string): boolean { return value.startsWith(ENC_PREFIX); }
+export function encryptToken(plaintext: string): string {
   const key = getMasterKey();
-  const decipher = createDecipheriv(ALGO, key, Buffer.from(ivB64, 'base64url'));
-  decipher.setAuthTag(Buffer.from(tagB64, 'base64url'));
-  const pt = Buffer.concat([
-    decipher.update(Buffer.from(ctB64, 'base64url')),
-    decipher.final(),
-  ]);
-  return pt.toString('utf8');
+  if (plaintext.startsWith('enc:')) { decryptWithKey(plaintext, key); return plaintext; }
+  return encryptWithKey(plaintext, key);
 }
-
-/** Encrypt a possibly-null DB value (null/empty normalize to null). */
-export function encryptNullable(value: string | null | undefined): string | null {
-  if (value == null || value === '') return null;
-  return encryptToken(value);
+export function decryptToken(value: string): string {
+  if (!value.startsWith('enc:')) return value;
+  return decryptWithKey(value, getMasterKey());
 }
-
-/** Decrypt a possibly-null DB value (null/empty normalize to null). */
-export function decryptNullable(value: string | null | undefined): string | null {
-  if (value == null || value === '') return null;
-  return decryptToken(value);
-}
+export function encryptNullable(value: string | null | undefined): string | null { return value == null || value === '' ? null : encryptToken(value); }
+export function decryptNullable(value: string | null | undefined): string | null { return value == null || value === '' ? null : decryptToken(value); }

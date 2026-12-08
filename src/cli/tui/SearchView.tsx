@@ -1,3 +1,4 @@
+import { safeDiagnostic } from '../../security/diagnostics.js';
 import { Box, Text, useInput } from 'ink';
 import TextInput from 'ink-text-input';
 import Spinner from 'ink-spinner';
@@ -49,7 +50,7 @@ export function SearchView({ initialQuery, connector, onSelectEmail, onBack }: S
       setResults(searchResults);
       setSelectedIndex(0);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Search failed');
+      setError(safeDiagnostic(err));
       setResults([]);
     } finally {
       setLoading(false);

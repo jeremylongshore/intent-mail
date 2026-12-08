@@ -1,13 +1,8 @@
-import { execFile } from 'node:child_process';
-import { isAbsolute } from 'node:path';
+import { SecretReferenceSchema, resolveSecret, type SecretReference } from '../security/secret-source.js';
 import { z } from 'zod';
 
-const envName = z.string().regex(/^[A-Za-z_][A-Za-z_0-9]*$/);
-export const ImapSecretSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('env'), name: envName }).strict(),
-  z.object({ kind: z.literal('sops'), path: z.string().refine(isAbsolute), key: envName }).strict(),
-]);
-export type ImapSecret = z.infer<typeof ImapSecretSchema>;
+export const ImapSecretSchema = SecretReferenceSchema;
+export type ImapSecret = SecretReference;
 export const ImapConfigSchema = z.object({
   host: z.string().min(1).max(253).regex(/^[a-zA-Z0-9.:-]+$/),
   port: z.number().int().min(1).max(65535),
@@ -58,22 +53,9 @@ export function imapConfigFromEnv(env: NodeJS.ProcessEnv = process.env): ImapCon
   });
 }
 
-/** No shell, no plaintext file, bounded output/time, no child-process error propagation. */
+/** Resolve again for each connection; revocation must not be hidden by a cache. */
 export async function resolveImapSecret(reference: ImapSecret, env: NodeJS.ProcessEnv = process.env): Promise<string> {
   const parsed = ImapSecretSchema.safeParse(reference);
   if (!parsed.success) throw new ImapConfigurationError();
-  let secret: string | undefined;
-  if (reference.kind === 'env') secret = env[reference.name];
-  else {
-    secret = await new Promise<string>((resolve, reject) => {
-      const format = reference.path.endsWith('.env') ? 'dotenv' : reference.path.endsWith('.json') ? 'json' : 'yaml';
-      execFile('sops', ['--decrypt', '--input-type', format, '--extract', JSON.stringify([reference.key]), reference.path],
-        { encoding: 'utf8', timeout: 15_000, maxBuffer: 64 * 1024, env }, (error, stdout) => {
-          if (error) reject(new Error('IMAP secret could not be decrypted'));
-          else resolve(stdout.replace(/\r?\n$/, ''));
-        });
-    });
-  }
-  if (!secret || secret.length > 16384 || /[\r\n\0]/.test(secret)) throw new Error('IMAP secret is missing or invalid');
-  return secret;
+  return resolveSecret(parsed.data, env);
 }

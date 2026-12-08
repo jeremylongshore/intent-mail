@@ -1,3 +1,4 @@
+import { safeDiagnostic, diagnosticError } from '../security/diagnostics.js';
 /**
  * Rule Execution Engine
  *
@@ -161,7 +162,7 @@ async function applyAction(
   switch (action.type) {
     case RuleActionType.ADD_LABEL:
       if (!action.value) {
-        throw new Error('ADD_LABEL action requires a label name');
+        throw diagnosticError('ADD_LABEL_REQUIRED');
       }
       await addLabels(email.id!, [action.value]);
       break;
@@ -285,7 +286,7 @@ export async function executeRule(
       createAuditLogEntry(rule.id, email.id, result, stateBefore, stateAfter);
     }
   } catch (error) {
-    result.error = error instanceof Error ? error.message : String(error);
+    result.error = safeDiagnostic(error);
 
     // Still create audit log entry for failed executions
     if (stateBefore) {

@@ -69,17 +69,17 @@ describe('IMAP integration with the shared daemon', () => {
     expect(mocks.client.mock.calls.map(c => c[0])).toEqual([gmail, graph]);
     expect(getDatabase().prepare('SELECT last_history_id FROM accounts WHERE id=?').get(gmail)).toEqual({ last_history_id: '20' });
     mocks.gmailDelta.mockRejectedValueOnce(new Error('synthetic transient'));
-    expect(await daemon.pollNonPushAccounts()).toMatchObject({ polled: 0, errors: [expect.stringContaining('synthetic transient')] });
+    expect(await daemon.pollNonPushAccounts()).toMatchObject({ polled: 0, errors: [expect.stringContaining('Operation failed')] });
     mocks.graphDelta.mockRejectedValueOnce(new Error('synthetic graph failure'));
-    expect(await daemon.pollOutlookAccounts()).toMatchObject({ polled: 0, errors: [expect.stringContaining('synthetic graph failure')] });
+    expect(await daemon.pollOutlookAccounts()).toMatchObject({ polled: 0, errors: [expect.stringContaining('Operation failed')] });
   });
   it('preserves push notification success/failure receipts while adding IMAP workers', async () => {
     expect(await daemon.processPushNotification('missing@example.test', '12')).toMatchObject({ success: false });
     expect(await daemon.processPushNotification('api@example.test', '12')).toMatchObject({ success: true, emailsSynced: 3 });
     expect(mocks.gmailDelta).toHaveBeenCalledWith('10'); expect(mocks.processed).toHaveBeenCalledWith(7, true);
     mocks.gmailDelta.mockRejectedValueOnce(new Error('synthetic failure'));
-    expect(await daemon.processPushNotification('api@example.test', '21')).toMatchObject({ success: false, error: 'synthetic failure' });
-    expect(mocks.processed).toHaveBeenCalledWith(7, false, 'synthetic failure');
+    expect(await daemon.processPushNotification('api@example.test', '21')).toMatchObject({ success: false, error: 'Operation failed' });
+    expect(mocks.processed).toHaveBeenCalledWith(7, false, 'Operation failed');
   });
   it('renews only supported watch clients and isolates a failed renewal', async () => {
     mocks.expiring.mockReturnValue([{ id: gmail, email: 'api@example.test' }, { id: graph, email: 'graph@example.test' }]);

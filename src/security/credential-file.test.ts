@@ -16,18 +16,18 @@ describe('private credential files', () => {
     expect(statSync(join(root, 'private')).mode & 0o777).toBe(0o700);
     expect(readAccessTokenFile(path)).toBe(token);
     expect(() => writeAccessTokenFile(path, `im1_${'b'.repeat(43)}`)).toThrow();
-    expect(readAccessTokenFile(path)).toBe(token);
+    chmodSync(path, 0o400); expect(readAccessTokenFile(path)).toBe(token);
   });
   it('rejects Git paths, symlinks, hardlinks and public permissions without changing them', () => {
     const git = join(root, 'repo'); mkdirSync(git, { mode: 0o700 }); mkdirSync(join(git, '.git'));
     expect(() => writeAccessTokenFile(join(git, 'credential'), token)).toThrow('outside Git');
     const path = join(root, 'owned'); writeAccessTokenFile(path, token);
     const alias = join(root, 'alias'); symlinkSync(path, alias);
-    expect(() => readAccessTokenFile(alias)).toThrow('symlink');
+    expect(() => readAccessTokenFile(alias)).toThrow('Invalid credential file');
     const hard = join(root, 'hard'); linkSync(path, hard);
-    expect(() => readAccessTokenFile(hard)).toThrow('one link');
+    expect(() => readAccessTokenFile(hard)).toThrow('Invalid credential file');
     const publicPath = join(root, 'public'); writeFileSync(publicPath, token, { mode: 0o600 }); chmodSync(publicPath, 0o644);
-    expect(() => readAccessTokenFile(publicPath)).toThrow('0600');
+    expect(() => readAccessTokenFile(publicPath)).toThrow('Invalid credential file');
     expect(statSync(publicPath).mode & 0o777).toBe(0o644);
     expect(readFileSync(publicPath, 'utf8')).toBe(token);
   });

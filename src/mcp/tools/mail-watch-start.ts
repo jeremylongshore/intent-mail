@@ -1,3 +1,4 @@
+import { safeDiagnostic } from '../../security/diagnostics.js';
 import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail Watch Start Tool
@@ -210,7 +211,7 @@ Use mail_watch_status to check expiration and mail_watch_stop to disable.`,
             success: false,
             accountId: input.accountId,
             email: account.email,
-            error: error instanceof Error ? error.message : String(error),
+            error: safeDiagnostic(error),
           }, null, 2),
         }],
       };

@@ -1,3 +1,4 @@
+import { safeDiagnostic } from '../../security/diagnostics.js';
 import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail Sync Statistics Tool
@@ -176,7 +177,7 @@ export const mailSyncStatsTool = secureTool({
         ],
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = safeDiagnostic(error);
 
       console.error(`Get sync stats failed: ${errorMessage}`);
 

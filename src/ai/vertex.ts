@@ -1,3 +1,4 @@
+import { safeDiagnostic } from '../security/diagnostics.js';
 import { VertexAI } from '@google-cloud/vertexai';
 import type {
   AIProvider,
@@ -49,7 +50,7 @@ export class VertexAIProvider implements AIProvider {
       const response = result.response;
       return response.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
     } catch (error) {
-      console.error(`[${this.name}] Error in generateDraft:`, error);
+      console.error(`[${this.name}] Error in generateDraft:`, safeDiagnostic(error));
       return 'Error: AI provider failed to generate content.';
     }
   }
@@ -66,7 +67,7 @@ export class VertexAIProvider implements AIProvider {
       const response = result.response;
       return response.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
     } catch (error) {
-      console.error(`[${this.name}] Error in summarize:`, error);
+      console.error(`[${this.name}] Error in summarize:`, safeDiagnostic(error));
       return 'Error: AI provider failed to summarize emails.';
     }
   }
@@ -94,7 +95,7 @@ export class VertexAIProvider implements AIProvider {
           snippet: r.reason,
         }));
     } catch (error) {
-      console.error(`[${this.name}] Error in search, falling back to keyword search:`, error);
+      console.error(`[${this.name}] Error in search, falling back to keyword search:`, safeDiagnostic(error));
       return keywordSearch(query, emails);
     }
   }
@@ -111,7 +112,7 @@ export class VertexAIProvider implements AIProvider {
       const response = result.response;
       return response.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
     } catch (error) {
-      console.error(`[${this.name}] Error in suggestReply:`, error);
+      console.error(`[${this.name}] Error in suggestReply:`, safeDiagnostic(error));
       return 'Error: AI provider failed to generate reply.';
     }
   }

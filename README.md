@@ -68,8 +68,10 @@ tools resolve as `mcp__intentmail__mail_*`. It bundles three skills:
 | `email-triage-actions` | Plans and confirms immediate provider archive/flag/move actions, generates draft text without sending, and stages local-cache deletions without claiming provider deletion. |
 | `email-project-context` | Reads `context/projects.md` and turns schema-supported intent into previewed local-cache rules; unsupported priority/provider automation remains explicit. |
 
-Set `INTENTMAIL_MASTER_KEY` (see `.env.example`) so token encryption is keyed
-explicitly in production. MCP and mailbox CLI commands require a private credential file configured
+Provision a private key with `intentmail keys create --file /private/intentmail/master.key`
+and configure `INTENTMAIL_MASTER_KEY_FILE` (see `.env.example`). Missing keys never
+regenerate automatically. The [credential lifecycle guide](000-docs/283-DR-GUID-credential-lifecycle-runtime.md)
+covers rotation, key escrow and unattended service ownership. MCP and mailbox CLI commands require a private credential file configured
 with `INTENTMAIL_ACCESS_TOKEN_FILE`. Follow the
 [account access guide](000-docs/281-DR-GUID-account-access-credentials.md) to issue
 an account-scoped credential; AI, sync and mailbox writes require separate
@@ -348,8 +350,10 @@ indexes are private mail data too. Local filesystem permissions do not isolate
 other processes running as the same Unix user; use a dedicated service identity
 for that boundary.
 
-OAuth tokens use AES-256-GCM with `INTENTMAIL_MASTER_KEY` or the private
-`~/.config/intentmail/master.key` file. Mail bodies, attachments and indexes are
+OAuth tokens use AES-256-GCM with an explicit private file, SOPS/helper reference,
+or the existing `~/.config/intentmail/master.key` file. Legacy `INTENTMAIL_MASTER_KEY`
+environment configuration remains supported. Keys are resolved fresh and checked
+against the database; rotation updates all account tokens atomically. Mail bodies, attachments and indexes are
 **not encrypted at rest by this change**. Choose encrypted storage/backups when
 required, and preserve the token key separately from the mail snapshot.
 

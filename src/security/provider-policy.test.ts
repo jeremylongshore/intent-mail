@@ -7,7 +7,7 @@ import { GmailClient } from '../connectors/gmail/client.js';
 import { OutlookOAuth } from '../connectors/outlook/oauth.js';
 import { OutlookClient } from '../connectors/outlook/client.js';
 let db: ReturnType<typeof accessFixture>;
-vi.mock('../storage/database.js', () => ({ getDatabase: () => db }));
+vi.mock('../storage/database.js', () => ({ getDatabase: () => db, isDatabaseOpen: () => !!db }));
 beforeAll(() => { db = accessFixture(); });
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 afterAll(() => db.close());

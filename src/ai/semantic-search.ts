@@ -1,3 +1,4 @@
+import { safeDiagnostic } from '../security/diagnostics.js';
 /**
  * Semantic Search Module
  *
@@ -354,7 +355,7 @@ export async function parseQuery(query: string): Promise<ParsedQuery> {
       };
     }
   } catch (error) {
-    console.error('[semantic-search] Query parsing failed:', error);
+    console.error('[semantic-search] Query parsing failed:', safeDiagnostic(error));
   }
 
   // Fallback: basic keyword extraction
@@ -477,7 +478,7 @@ export async function semanticSearch(
         .slice(0, limit);
     }
   } catch (error) {
-    console.error('[semantic-search] Ranking failed, using fallback:', error);
+    console.error('[semantic-search] Ranking failed, using fallback:', safeDiagnostic(error));
   }
 
   // Fallback: if AI ranking failed, use basic scoring

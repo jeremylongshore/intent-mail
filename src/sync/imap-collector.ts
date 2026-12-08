@@ -4,6 +4,7 @@ import { syncImapAccount, type ImapSyncResult } from '../connectors/imap-sync.js
 import { getImapProfile } from '../storage/services/imap-profile.js';
 import { getAccountById } from '../storage/services/account-storage.js';
 import { AccessDeniedError, hasAccessContext, requireAccess } from '../security/access.js';
+import { SecretUnavailableError } from '../security/secret-source.js';
 
 function delay(ms: number, signal: AbortSignal): Promise<void> {
   if (signal.aborted) return Promise.resolve();
@@ -70,6 +71,7 @@ export function startImapCollector(accountId: number, onResult: (result: ImapSyn
         await waitForImapChange(client, Math.max(0, started + interval - Date.now()), signal);
       } catch (error) {
         if (error instanceof AccessDeniedError) { onError('IMAP_COLLECTOR_ACCESS_DENIED'); return; }
+        if (error instanceof SecretUnavailableError) { onError('IMAP_COLLECTOR_SECRET_UNAVAILABLE'); return; }
         if (!signal.aborted) { onError('IMAP_COLLECTOR_RETRY'); await delay(interval, signal); }
       } finally {
         try { if (client?.usable) await client.logout(); } catch { /* Always close. */ }

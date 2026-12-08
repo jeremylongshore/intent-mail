@@ -1,0 +1,32 @@
+/** Diagnostics are an allowlist, never a regex scrub of arbitrary provider data. */
+import { ZodError } from 'zod';
+import { AccessDeniedError } from './access.js';
+const messages: Readonly<Record<string, string>> = Object.freeze({
+  ACCESS_DENIED: 'Access denied',
+  ARCHIVE_KEY_UNAVAILABLE: 'Archive key is missing, unsafe or incorrect',
+  SECRET_UNAVAILABLE: 'Secret source is missing, unsafe, revoked or invalid',
+  INVALID_QUERY: 'Invalid search query', INVALID_CURSOR: 'Invalid or expired search cursor',
+  SEARCH_BUDGET_EXCEEDED: 'Search capacity exceeded',
+  CAPABILITY_UNAVAILABLE: 'Provider capability is unavailable',
+  IMAP_CONFIGURATION_INVALID: 'Invalid IMAP configuration',
+  UNSAFE_STATE_PATH: 'Private storage path, ownership, permissions or symlink is unsafe',
+  MOVE_DESTINATION_REQUIRED: 'move requires a destination',
+  INVALID_EXPORT_PATH: 'Invalid output directory',
+  ADD_LABEL_REQUIRED: 'ADD_LABEL action requires a label name',
+  AUDIT_ENTRY_NOT_FOUND: 'Audit log entry not found',
+});
+export function diagnosticError(code: string): Error {
+  return Object.assign(new Error(Object.hasOwn(messages, code) ? messages[code] : 'Operation failed'),
+    { code: Object.hasOwn(messages, code) ? code : 'OPERATION_FAILED' });
+}
+export function safeDiagnostic(error: unknown): string {
+  if (error instanceof ZodError) return 'Invalid request';
+  const code = error instanceof Error && 'code' in error && typeof error.code === 'string' ? error.code : '';
+  return Object.hasOwn(messages, code) ? messages[code] : 'Operation failed';
+}
+export function safePublicError(error: unknown): Error {
+  if (error instanceof AccessDeniedError) return error;
+  if (error instanceof ZodError) return new ZodError([{ code: 'custom', path: [], message: 'Invalid request' }]);
+  const code = error instanceof Error && 'code' in error && typeof error.code === 'string' ? error.code : '';
+  return Object.assign(new Error(safeDiagnostic(error)), { code: Object.hasOwn(messages, code) ? code : 'OPERATION_FAILED' });
+}

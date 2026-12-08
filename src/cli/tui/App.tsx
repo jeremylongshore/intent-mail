@@ -1,3 +1,4 @@
+import { safeDiagnostic } from '../../security/diagnostics.js';
 import { Box, Text, useApp, useInput } from 'ink';
 import { useState, useEffect, type ReactElement } from 'react';
 import Spinner from 'ink-spinner';
@@ -46,7 +47,7 @@ export function App({ connector: injectedConnector }: AppProps): ReactElement {
         const conn = await initEmailConnector();
         setConnector(conn);
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to connect');
+        setError(safeDiagnostic(err));
       } finally {
         setLoading(false);
       }

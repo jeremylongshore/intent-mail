@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { safeDiagnostic } from './security/diagnostics.js';
 
 /**
  * IntentMail MCP Server
@@ -62,7 +63,7 @@ export async function startServer(): Promise<void> {
       return await withAccessToken(readAccessTokenFile(), () => tool.handler(args));
     }
 
-    throw new Error(`Unknown tool: ${name}`);
+    throw new Error('Unknown tool');
   });
 
   // Start server with stdio transport
@@ -96,7 +97,7 @@ export function runServer(): void {
 
   // Run server
   startServer().catch((error) => {
-    console.error('Server error:', error);
+    console.error('Server error:', safeDiagnostic(error));
     closeDatabase();
     process.exit(1);
   });

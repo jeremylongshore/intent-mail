@@ -1,3 +1,4 @@
+import { safeDiagnostic } from '../security/diagnostics.js';
 /**
  * Inbox Triage Module
  *
@@ -288,7 +289,7 @@ function parseTriageResponse(text: string, email: StorageEmail): TriageResult {
     };
   } catch (error) {
     // Return a fallback result if parsing fails
-    console.error('[inbox-triage] Failed to parse LLM response:', error instanceof Error ? error.message : String(error));
+    console.error('[inbox-triage] Failed to parse LLM response:', safeDiagnostic(error));
     return {
       emailId: email.id as number,
       providerMessageId: email.providerMessageId,
@@ -369,7 +370,7 @@ export async function batchTriage(emails: StorageEmail[]): Promise<BatchTriageRe
         const result = await triageEmail(email);
         results.push(result);
       } catch (error) {
-        console.error(`[inbox-triage] Failed to triage email ${email.id}:`, error instanceof Error ? error.message : String(error));
+        console.error(`[inbox-triage] Failed to triage email ${email.id}:`, safeDiagnostic(error));
         results.push({
           emailId: email.id as number,
           providerMessageId: email.providerMessageId,
@@ -400,7 +401,7 @@ export async function batchTriage(emails: StorageEmail[]): Promise<BatchTriageRe
         try {
           return await triageEmail(email);
         } catch (error) {
-          console.error(`[inbox-triage] Failed to triage email ${email.id}:`, error instanceof Error ? error.message : String(error));
+          console.error(`[inbox-triage] Failed to triage email ${email.id}:`, safeDiagnostic(error));
           return {
             emailId: email.id as number,
             providerMessageId: email.providerMessageId,

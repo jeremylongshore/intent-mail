@@ -1,3 +1,4 @@
+import { safeDiagnostic } from '../../security/diagnostics.js';
 import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail Watch Stop Tool
@@ -149,7 +150,7 @@ This disables real-time updates. The account will fall back to polling-based syn
             accountId: input.accountId,
             email: account.email,
             wasPushEnabled,
-            error: error instanceof Error ? error.message : String(error),
+            error: safeDiagnostic(error),
           }, null, 2),
         }],
       };

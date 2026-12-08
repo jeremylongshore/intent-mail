@@ -1,3 +1,4 @@
+import { safeDiagnostic } from '../security/diagnostics.js';
 import { AccessDeniedError, hasAccessContext, requireAccess } from '../security/access.js';
 import type {
   AIProvider,
@@ -133,7 +134,7 @@ export class MultiProviderRouter implements AIProvider {
         this.addProvider(provider);
         console.error(`[router] Vertex AI enabled for project: ${gcpProject}`);
       } catch (error) {
-        console.error('[router] Vertex AI not available:', (error as Error).message);
+        console.error('[router] Vertex AI not available:', safeDiagnostic(error));
       }
     }
 
@@ -208,11 +209,11 @@ export class MultiProviderRouter implements AIProvider {
 
     health.failureCount++;
     health.lastCheck = Date.now();
-    health.lastError = error.message;
+    health.lastError = safeDiagnostic(error);
 
     if (health.failureCount >= this.config.maxFailures) {
       health.healthy = false;
-      console.error(`[router] ${providerName} marked unhealthy after ${health.failureCount} failures: ${error.message}`);
+      console.error(`[router] ${providerName} marked unhealthy after ${health.failureCount} failures: ${safeDiagnostic(error)}`);
     }
   }
 
@@ -262,7 +263,7 @@ export class MultiProviderRouter implements AIProvider {
       } catch (error) {
         if (error instanceof AccessDeniedError) throw error;
         const err = error instanceof Error ? error : new Error(String(error));
-        console.error(`[router] ${provider.name}.${operationName} failed:`, err.message);
+        console.error(`[router] ${provider.name}.${operationName} failed:`, safeDiagnostic(err));
         this.markProviderFailed(provider.name, err);
         // Continue to next provider
       }

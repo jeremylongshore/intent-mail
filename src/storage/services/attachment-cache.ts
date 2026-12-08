@@ -1,3 +1,4 @@
+import { safeDiagnostic } from '../../security/diagnostics.js';
 /**
  * Attachment Cache Service
  *
@@ -270,7 +271,7 @@ async function evictCacheIfNeeded(): Promise<void> {
       freedSpace += stats.size;
       console.error(`Evicted attachment ${row.id} (freed ${stats.size} bytes)`);
     } catch (error) {
-      console.error(`Failed to evict ${row.local_path}:`, error);
+      console.error(`Failed to evict ${row.local_path}:`, safeDiagnostic(error));
     }
   }
 

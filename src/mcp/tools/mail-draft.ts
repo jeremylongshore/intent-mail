@@ -1,3 +1,4 @@
+import { safeDiagnostic } from '../../security/diagnostics.js';
 import { secureTool } from '../../security/tool-policy.js';
 /**
  * MCP Tool: mail_draft
@@ -461,7 +462,7 @@ Intents: reply, forward, followup, introduction, request, confirm, decline, info
             type: 'text',
             text: JSON.stringify({
               success: false,
-              error: error instanceof Error ? error.message : 'Draft generation failed',
+              error: safeDiagnostic(error),
             }),
           },
         ],

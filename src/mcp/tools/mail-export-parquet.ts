@@ -1,3 +1,4 @@
+import { diagnosticError } from '../../security/diagnostics.js';
 import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail Export Parquet Tool
@@ -35,12 +36,12 @@ function validateOutputDir(outputDir: string | undefined): string {
 
   const relative = path.relative(SAFE_EXPORT_BASE, resolved);
   if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
-    throw new Error('Invalid output directory: must be within the private exports directory');
+    throw diagnosticError('INVALID_EXPORT_PATH');
   }
 
   // Additional check: no path traversal sequences in original input
   if (outputDir.includes('..')) {
-    throw new Error(`Invalid output directory: path traversal not allowed`);
+    throw diagnosticError('INVALID_EXPORT_PATH');
   }
 
   return assertPrivateStatePath(resolved, true);

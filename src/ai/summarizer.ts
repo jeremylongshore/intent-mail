@@ -1,3 +1,4 @@
+import { safeDiagnostic } from '../security/diagnostics.js';
 /**
  * Email Summarization Module
  *
@@ -189,7 +190,7 @@ function parseSummaryResponse(text: string): EmailSummary {
     return EmailSummarySchema.parse(parsed);
   } catch (error) {
     // Return a fallback summary if parsing fails
-    console.error('[summarizer] Failed to parse LLM response:', error);
+    console.error('[summarizer] Failed to parse LLM response:', safeDiagnostic(error));
     return {
       oneLiner: 'Unable to generate summary',
       keyPoints: ['Email content could not be analyzed'],
@@ -289,7 +290,7 @@ export async function batchSummarize(
           const summary = await summarizeEmail(email);
           return { id: String(email.id), summary };
         } catch (error) {
-          console.error(`[summarizer] Failed to summarize email ${email.id}:`, error);
+          console.error(`[summarizer] Failed to summarize email ${email.id}:`, safeDiagnostic(error));
           return {
             id: String(email.id),
             summary: {

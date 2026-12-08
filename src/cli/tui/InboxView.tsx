@@ -1,3 +1,4 @@
+import { safeDiagnostic } from '../../security/diagnostics.js';
 import { Box, Text, useInput } from 'ink';
 import Spinner from 'ink-spinner';
 import { useState, useEffect, type ReactElement } from 'react';
@@ -62,7 +63,7 @@ export function InboxView({ connector, onSelectEmail, onCompose, onSearch }: Inb
         setEmails(result);
         setSelectedIndex(0);
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to load emails');
+        setError(safeDiagnostic(err));
       } finally {
         setLoading(false);
       }
@@ -76,7 +77,7 @@ export function InboxView({ connector, onSelectEmail, onCompose, onSearch }: Inb
       await operation();
       const refreshed = await connector.getEmails(folder, 50);
       setEmails(refreshed); setSelectedIndex(i => Math.min(i, Math.max(0, refreshed.length - 1)));
-    } catch (err) { setActionError(err instanceof Error ? err.message : 'Action failed'); }
+    } catch (err) { setActionError(safeDiagnostic(err)); }
     finally { setActing(false); }
   }
 
@@ -133,7 +134,7 @@ export function InboxView({ connector, onSelectEmail, onCompose, onSearch }: Inb
         setEmails(result);
         setLoading(false);
       }).catch((err) => {
-        setError(err instanceof Error ? err.message : 'Failed to refresh');
+        setError(safeDiagnostic(err));
         setLoading(false);
       });
     }

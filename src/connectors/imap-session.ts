@@ -1,6 +1,7 @@
 import { ImapFlow } from 'imapflow';
 import { resolveImapSecret, validateImapConfig, type ImapConfig } from './imap-config.js';
 import { AccessDeniedError, hasAccessContext, requireAccess, requireAccount } from '../security/access.js';
+import { SecretUnavailableError } from '../security/secret-source.js';
 
 /** Shared TLS connection boundary. Never return provider/secret subprocess error details. */
 export async function connectImapSession(input: ImapConfig): Promise<ImapFlow> {
@@ -23,7 +24,7 @@ export async function connectImapSession(input: ImapConfig): Promise<ImapFlow> {
     return client;
   } catch (error) {
     client?.close();
-    if (error instanceof AccessDeniedError) throw error;
+    if (error instanceof AccessDeniedError || error instanceof SecretUnavailableError) throw error;
     // eslint-disable-next-line preserve-caught-error -- provider causes can contain credentials; expose only a redacted diagnostic
     throw new Error('IMAP connection failed; check configuration, credentials and TLS trust');
   } finally {

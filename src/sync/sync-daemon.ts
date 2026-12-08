@@ -1,3 +1,4 @@
+import { safeDiagnostic } from '../security/diagnostics.js';
 /**
  * Sync Daemon
  *
@@ -122,7 +123,7 @@ export async function processPushNotification(
       emailsSynced,
     };
   } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : String(error);
+    const errorMessage = safeDiagnostic(error);
     markPushNotificationProcessed(logId, false, errorMessage);
 
     log.error('Failed to process push notification', {
@@ -170,7 +171,7 @@ export async function renewExpiringWatches(pubsubTopic: string): Promise<{
       log.info('Watch renewed', { email: account.email });
       renewed++;
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = safeDiagnostic(error);
       errors.push(`${account.email}: ${errorMessage}`);
       failed++;
 
@@ -245,10 +246,10 @@ export async function pollNonPushAccounts(): Promise<{
       polled++;
       emailsSynced += r.value;
     } else {
-      errors.push(`${prioritized[i].email}: ${r.error.message}`);
+      errors.push(`${prioritized[i].email}: ${safeDiagnostic(r.error)}`);
       log.error('Polling failed', {
         email: prioritized[i].email,
-        error: r.error.message,
+        error: safeDiagnostic(r.error),
       });
     }
   });
@@ -308,10 +309,10 @@ export async function pollOutlookAccounts(): Promise<{
       polled++;
       emailsSynced += r.value;
     } else {
-      errors.push(`${prioritized[i].email}: ${r.error.message}`);
+      errors.push(`${prioritized[i].email}: ${safeDiagnostic(r.error)}`);
       log.error('Outlook poll failed', {
         email: prioritized[i].email,
-        error: r.error.message,
+        error: safeDiagnostic(r.error),
       });
     }
   });
@@ -354,7 +355,7 @@ export function startDaemon(config: Partial<DaemonConfig> = {}): void {
         await renewExpiringWatches(finalConfig.pubsubTopic);
       } catch (error) {
         log.error('Watch renewal check failed', {
-          error: error instanceof Error ? error.message : String(error),
+          error: safeDiagnostic(error),
         });
       }
     }, finalConfig.renewalCheckInterval);
@@ -362,7 +363,7 @@ export function startDaemon(config: Partial<DaemonConfig> = {}): void {
     // Initial check
     renewExpiringWatches(finalConfig.pubsubTopic).catch((error) => {
       log.error('Initial watch renewal check failed', {
-        error: error instanceof Error ? error.message : String(error),
+        error: safeDiagnostic(error),
       });
     });
   }
@@ -380,14 +381,14 @@ export function startDaemon(config: Partial<DaemonConfig> = {}): void {
       await pollNonPushAccounts();
     } catch (error) {
       log.error('Polling check failed', {
-        error: error instanceof Error ? error.message : String(error),
+        error: safeDiagnostic(error),
       });
     }
     try {
       await pollOutlookAccounts();
     } catch (error) {
       log.error('Outlook polling check failed', {
-        error: error instanceof Error ? error.message : String(error),
+        error: safeDiagnostic(error),
       });
     } finally {
       isPolling = false;

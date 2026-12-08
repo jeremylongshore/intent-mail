@@ -1,3 +1,4 @@
+import { safeDiagnostic } from '../../security/diagnostics.js';
 import { guardStorageCapability, accountScopeSql, guardAccount, guardResource, storageAccountId } from '../../security/storage-scope.js';
 /**
  * Deletion Staging Service
@@ -144,7 +145,7 @@ export function stageForDeletion(
     } catch (error) {
       errors.push({
         emailId,
-        error: error instanceof Error ? error.message : String(error),
+        error: safeDiagnostic(error),
       });
     }
   }
@@ -370,7 +371,7 @@ export function unstageEmails(
     } catch (error) {
       errors.push({
         emailId,
-        error: error instanceof Error ? error.message : String(error),
+        error: safeDiagnostic(error),
       });
     }
   }
@@ -425,7 +426,7 @@ export function commitDeletions(
     } catch (error) {
       errors.push({
         emailId,
-        error: error instanceof Error ? error.message : String(error),
+        error: safeDiagnostic(error),
       });
     }
   }

@@ -66,6 +66,12 @@ describe('mail_action routing', () => {
     expect(out.newState).toMatchObject({ emailId: 7 });
     expect(out.success).toBe(true);
   });
+  it('does not disclose provider credentials in thrown messages or nested causes', async () => {
+    svc.archiveAction.mockRejectedValueOnce(Object.assign(new Error('ACCESS_TOKEN_CANARY'), {
+      cause: new Error('REFRESH_TOKEN_CANARY'), response: { headers: { Authorization: 'PASSWORD_CANARY' } },
+    }));
+    await expect(mailActionToolAuthorized({ emailId: 7, op: 'archive' })).rejects.toMatchObject({ message: 'Operation failed', code: 'OPERATION_FAILED' });
+  });
 
   it('flag -> flagAction(emailId, true by default)', async () => {
     await mailActionToolAuthorized({ emailId: 7, op: 'flag' });

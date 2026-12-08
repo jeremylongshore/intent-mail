@@ -1,3 +1,4 @@
+import { safeDiagnostic } from '../../security/diagnostics.js';
 import { secureTool } from '../../security/tool-policy.js';
 /**
  * MCP Tool: mail_compose_suggest
@@ -534,7 +535,7 @@ Tones: formal, professional, casual, friendly, brief, apologetic, grateful, asse
             type: 'text',
             text: JSON.stringify({
               success: false,
-              error: error instanceof Error ? error.message : 'Suggestion generation failed',
+              error: safeDiagnostic(error),
             }),
           },
         ],

@@ -1,3 +1,4 @@
+import { safeDiagnostic } from '../../security/diagnostics.js';
 import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail Create Rule Tool
@@ -178,7 +179,7 @@ export const mailCreateRuleTool = secureTool({
       };
     } catch (error) {
       const errorMessage =
-        error instanceof Error ? error.message : String(error);
+        safeDiagnostic(error);
 
       console.error(`Create rule failed: ${errorMessage}`);
 

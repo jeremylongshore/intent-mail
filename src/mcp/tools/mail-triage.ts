@@ -1,3 +1,4 @@
+import { safeDiagnostic } from '../../security/diagnostics.js';
 import { secureTool } from '../../security/tool-policy.js';
 /**
  * MCP Tool: mail_triage
@@ -344,7 +345,7 @@ Modes:
             type: 'text',
             text: JSON.stringify({
               success: false,
-              error: error instanceof Error ? error.message : 'Triage failed',
+              error: safeDiagnostic(error),
             }),
           },
         ],

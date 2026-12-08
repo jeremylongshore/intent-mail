@@ -1,3 +1,4 @@
+import { safeDiagnostic } from '../../security/diagnostics.js';
 import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail Get Audit Log Tool
@@ -204,7 +205,7 @@ export const mailGetAuditLogTool = secureTool({
         ],
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = safeDiagnostic(error);
 
       console.error(`Get audit log failed: ${errorMessage}`);
 

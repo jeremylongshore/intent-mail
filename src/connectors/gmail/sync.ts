@@ -1,3 +1,4 @@
+import { safeDiagnostic } from '../../security/diagnostics.js';
 /**
  * Gmail Delta Sync
  *
@@ -239,7 +240,7 @@ export class GmailSync {
         } catch (error) {
           console.error(
             `Failed to parse message ${gmailMessage.id}:`,
-            error instanceof Error ? error.message : String(error)
+            safeDiagnostic(error)
           );
         }
       }
@@ -324,7 +325,7 @@ export class GmailSync {
             } catch (error) {
               console.error(
                 `Failed to sync added message ${added.message.id}:`,
-                error instanceof Error ? error.message : String(error)
+                safeDiagnostic(error)
               );
             }
           }
@@ -345,7 +346,7 @@ export class GmailSync {
             } catch (error) {
               console.error(
                 `Failed to delete message ${deleted.message.id}:`,
-                error instanceof Error ? error.message : String(error)
+                safeDiagnostic(error)
               );
             }
           }
@@ -381,7 +382,7 @@ export class GmailSync {
             } catch (error) {
               console.error(
                 `Failed to update labels for message ${messageId}:`,
-                error instanceof Error ? error.message : String(error)
+                safeDiagnostic(error)
               );
             }
           }

@@ -1,3 +1,4 @@
+import { safeDiagnostic } from '../../security/diagnostics.js';
 import { secureTool } from '../../security/tool-policy.js';
 /**
  * Mail Extract Attachments Tool
@@ -247,7 +248,7 @@ The extracted files are stored in:
       } catch (error) {
         result.errors.push({
           attachmentId: attachment.id,
-          error: error instanceof Error ? error.message : String(error),
+          error: safeDiagnostic(error),
         });
       }
     }

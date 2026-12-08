@@ -1,7 +1,9 @@
 /** Revalidation at the actual provider request, including refresh/retry paths. */
 import { AccessDeniedError, hasAccessContext, requireAccess, requireAccount } from './access.js';
+import { getDatabase, isDatabaseOpen } from '../storage/database.js';
+import { getMasterKey } from '../storage/token-crypto.js';
 
-export function guardProviderRequest(provider: 'gmail' | 'outlook', target: string, method = 'GET'): void {
+function authorizeProviderRequest(provider: 'gmail' | 'outlook', target: string, method = 'GET'): void {
   if (!hasAccessContext()) return; // Trusted internal/owner operations; public handlers require a context.
   const grant = requireAccess();
   const url = new URL(target);
@@ -30,4 +32,17 @@ export function guardProviderRequest(provider: 'gmail' | 'outlook', target: stri
         (verb === 'POST' && /^\/v1\.0\/me\/messages\/[^/]+\/move$/.test(path))) { requireAccess('write'); return; }
   }
   throw new AccessDeniedError();
+}
+
+export function guardProviderRequest(provider: 'gmail' | 'outlook', target: string, method = 'GET'): void {
+  authorizeProviderRequest(provider, target, method);
+  guardArchiveKeyAvailable();
+}
+export function guardArchiveKeyAvailable(): void {
+  // Retained SDK clients must not outlive the archive's key source or rotation.
+  if (isDatabaseOpen()) {
+    const db = getDatabase();
+    if (db.prepare("SELECT 1 FROM sqlite_schema WHERE name='credential_key_state'").get() &&
+        db.prepare('SELECT 1 FROM credential_key_state WHERE singleton=1').get()) getMasterKey();
+  }
 }

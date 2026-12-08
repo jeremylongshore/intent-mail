@@ -7,6 +7,7 @@
 import { randomBytes, createHash } from 'crypto';
 import { google } from 'googleapis';
 import { GmailOAuthConfig, GmailTokens } from './types.js';
+import { guardArchiveKeyAvailable } from '../../security/provider-policy.js';
 
 // Use OAuth2Client type from googleapis to avoid version conflicts
 type OAuth2Client = InstanceType<typeof google.auth.OAuth2>;
@@ -51,6 +52,17 @@ export class GmailOAuth {
       config.clientSecret,
       config.redirectUri
     );
+    const transport = this.oauth2Client.transporter;
+    const request = transport.request.bind(transport);
+    transport.request = <T>(options: Parameters<typeof transport.request>[0] = {}) => {
+      guardArchiveKeyAvailable();
+      const adapter = options.adapter;
+      return request<T>({ ...options, adapter: (attempt, defaultAdapter) => {
+        try { guardArchiveKeyAvailable(); }
+        catch (error) { attempt.retry = false; throw error; }
+        return adapter ? adapter(attempt, defaultAdapter) : defaultAdapter(attempt);
+      } });
+    };
   }
 
   /**

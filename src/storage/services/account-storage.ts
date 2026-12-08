@@ -71,17 +71,18 @@ function rowToAccount(row: AccountRow, includeTokens = false): Account {
 function lazyReencryptRow(row: AccountRow): void {
   if (!row.access_token || !row.refresh_token) return;
   if (isEncrypted(row.access_token) && isEncrypted(row.refresh_token)) return;
+  const accessToken = row.access_token; const refreshToken = row.refresh_token;
 
   const db = getDatabase();
-  db.prepare(
+  db.transaction(() => db.prepare(
     `UPDATE accounts
        SET access_token = ?, refresh_token = ?, token_enc_version = 1
-     WHERE id = ?`
+     WHERE id = ? AND access_token IS ? AND refresh_token IS ?`
   ).run(
-    encryptNullable(decryptToken(row.access_token)),
-    encryptNullable(decryptToken(row.refresh_token)),
-    row.id
-  );
+    encryptNullable(decryptToken(accessToken)),
+    encryptNullable(decryptToken(refreshToken)),
+    row.id, row.access_token, row.refresh_token
+  )).immediate();
 }
 
 /**
@@ -101,7 +102,7 @@ export function createAccount(input: CreateAccountInput): Account {
   `);
 
   try {
-    const result = stmt.run(
+    const result = db.transaction(() => stmt.run(
       input.provider,
       input.backend ?? defaultBackend(input.provider),
       input.email,
@@ -109,7 +110,7 @@ export function createAccount(input: CreateAccountInput): Account {
       encryptNullable(input.tokens?.accessToken),
       encryptNullable(input.tokens?.refreshToken),
       input.tokens?.expiresAt ?? null
-    );
+    )).immediate();
 
     const accountId = result.lastInsertRowid as number;
     const row = db.prepare('SELECT * FROM accounts WHERE id = ?').get(accountId) as AccountRow;
@@ -245,12 +246,12 @@ export function updateTokens(input: UpdateTokensInput): void {
     WHERE id = ?
   `);
 
-  const result = stmt.run(
+  const result = db.transaction(() => stmt.run(
     encryptNullable(input.tokens.accessToken),
     encryptNullable(input.tokens.refreshToken),
     input.tokens.expiresAt,
     input.accountId
-  );
+  )).immediate();
 
   if (result.changes === 0) {
     throw new StorageError(

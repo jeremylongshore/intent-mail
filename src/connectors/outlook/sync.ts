@@ -1,3 +1,4 @@
+import { safeDiagnostic } from '../../security/diagnostics.js';
 /**
  * Outlook Delta Sync
  *
@@ -27,7 +28,7 @@ async function fetchAttachmentMetadata(
       providerAttachmentId: att.id,
     }));
   } catch (error) {
-    console.error(`Failed to fetch attachments for message ${messageId}:`, error);
+    console.error(`Failed to fetch attachments for message ${messageId}:`, safeDiagnostic(error));
     return [];
   }
 }

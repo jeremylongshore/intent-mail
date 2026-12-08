@@ -1,3 +1,4 @@
+import { safeDiagnostic } from '../security/diagnostics.js';
 /**
  * Discord Bot Foundation
  *
@@ -69,7 +70,7 @@ export async function initializeBot(config: BotConfig): Promise<DiscordBot> {
 
   // Error handling
   client.on(Events.Error, (error) => {
-    console.error('[Discord] Client error:', error);
+    console.error('[Discord] Client error:', safeDiagnostic(error));
   });
 
   // Login
@@ -104,7 +105,7 @@ export async function registerCommands(
       console.log('[Discord] Registered global commands');
     }
   } catch (error) {
-    console.error('[Discord] Failed to register commands:', error);
+    console.error('[Discord] Failed to register commands:', safeDiagnostic(error));
     throw error;
   }
 }

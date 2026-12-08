@@ -180,8 +180,10 @@ describe('isolated analytics SQL', () => {
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
     try {
       const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mail.csv`;
-      await expect(queryAccountAnalytics(`SELECT * FROM read_csv('${url}')`)).rejects.toThrow();
-      expect(requests).toBe(0);
+      for (let attempt = 0; attempt < 20; attempt++) {
+        await expect(queryAccountAnalytics(`SELECT * FROM read_csv('${url}')`)).rejects.toThrow();
+        expect(requests).toBe(0);
+      }
       const file = join(root, 'real-blocked-file'); writeFileSync(file, 'synthetic private contents', { mode: 0o600 });
       await expect(queryAccountAnalytics(`SELECT * FROM read_text('${file}')`)).rejects.toThrow(/disabled|permission|not allowed/i);
     } finally { await new Promise<void>(resolve => server.close(() => resolve())); }

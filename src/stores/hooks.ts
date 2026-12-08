@@ -1,3 +1,4 @@
+import { safeDiagnostic } from '../security/diagnostics.js';
 /**
  * Store Hooks
  *
@@ -235,7 +236,7 @@ export function useCompose() {
     } catch (error) {
       useEmailStore.getState().setActionLoading('error');
       useUIStore.getState().addNotification({
-        message: error instanceof Error ? error.message : 'Failed to send email',
+        message: safeDiagnostic(error),
         severity: 'error',
       });
       return false;
@@ -304,7 +305,7 @@ export function useSearch() {
         setResults(results.map((r) => r.email as unknown as Email));
       } catch (error) {
         useUIStore.getState().addNotification({
-          message: error instanceof Error ? error.message : 'Search failed',
+          message: safeDiagnostic(error),
           severity: 'error',
         });
         setLoading('error');
@@ -395,10 +396,10 @@ export function useSyncStatus() {
         duration: 3000,
       });
     } catch (error) {
-      failSync(error instanceof Error ? error.message : 'Sync failed');
+      failSync(safeDiagnostic(error));
 
       useUIStore.getState().addNotification({
-        message: error instanceof Error ? error.message : 'Sync failed',
+        message: safeDiagnostic(error),
         severity: 'error',
       });
     }

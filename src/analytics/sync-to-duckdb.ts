@@ -1,3 +1,4 @@
+import { safeDiagnostic } from '../security/diagnostics.js';
 import { accountScopeSql, storageAccountId } from '../security/storage-scope.js';
 /**
  * SQLite to DuckDB Sync Service
@@ -182,7 +183,7 @@ export async function syncAllEmails(accountId?: number): Promise<SyncResult> {
 
             emailsSynced++;
           } catch (rowError) {
-            errors.push(`Email ${email.id}: ${rowError instanceof Error ? rowError.message : String(rowError)}`);
+            errors.push(`Email ${email.id}: ${safeDiagnostic(rowError)}`);
           }
         }
       }
@@ -255,14 +256,14 @@ export async function syncAllEmails(accountId?: number): Promise<SyncResult> {
 
             attachmentsSynced++;
           } catch (rowError) {
-            errors.push(`Attachment ${attachment.id}: ${rowError instanceof Error ? rowError.message : String(rowError)}`);
+            errors.push(`Attachment ${attachment.id}: ${safeDiagnostic(rowError)}`);
           }
         }
       }
     }
 
   } catch (error) {
-    errors.push(`Sync failed: ${error instanceof Error ? error.message : String(error)}`);
+    errors.push(`Sync failed: ${safeDiagnostic(error)}`);
   }
 
   return {

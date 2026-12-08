@@ -1,5 +1,12 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { execFile } from 'node:child_process';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+const root = mkdtempSync(join(tmpdir(), 'intentmail-secret-ref-'));
+const sopsPath = join(root, 'mail.sops.env');
+writeFileSync(sopsPath, 'encrypted fixture', { mode: 0o600 });
+afterAll(() => rmSync(root, { recursive: true, force: true }));
 import { hasImapConfiguration, imapConfigFromEnv, resolveImapSecret, validateImapConfig } from './imap-config.js';
 
 vi.mock('node:child_process', () => ({ execFile: vi.fn() }));
@@ -36,8 +43,8 @@ describe('IMAP configuration and secret references', () => {
   });
   it('resolves an explicit environment reference without trimming meaningful spaces', async () => {
     await expect(resolveImapSecret({ kind: 'env', name: 'OTHER' }, { OTHER: ' synthetic ' })).resolves.toBe(' synthetic ');
-    await expect(resolveImapSecret({ kind: 'env', name: 'OTHER' }, {})).rejects.toThrow('missing or invalid');
-    await expect(resolveImapSecret({ kind: 'env', name: 'OTHER' }, { OTHER: 'bad\nvalue' })).rejects.toThrow('missing or invalid');
+    await expect(resolveImapSecret({ kind: 'env', name: 'OTHER' }, {})).rejects.toThrow('missing, unsafe, revoked or invalid');
+    await expect(resolveImapSecret({ kind: 'env', name: 'OTHER' }, { OTHER: 'bad\nvalue' })).rejects.toThrow('missing, unsafe, revoked or invalid');
   });
   it('decrypts only the selected SOPS key with bounded execFile and no shell', async () => {
     vi.mocked(execFile).mockImplementation((...args: unknown[]) => {
@@ -46,10 +53,10 @@ describe('IMAP configuration and secret references', () => {
       return {} as ReturnType<typeof execFile>;
     });
     const config = imapConfigFromEnv({ IMAP_HOST: env.IMAP_HOST, IMAP_USER: env.IMAP_USER,
-      IMAP_PASSWORD_SOPS_FILE: '/private/mail.sops.env', IMAP_PASSWORD_SOPS_KEY: 'MAIL_PASSWORD' });
+      IMAP_PASSWORD_SOPS_FILE: sopsPath, IMAP_PASSWORD_SOPS_KEY: 'MAIL_PASSWORD' });
     await expect(resolveImapSecret(config.password, {})).resolves.toBe(' synthetic-password ');
-    expect(execFile).toHaveBeenCalledWith('sops', ['--decrypt', '--input-type', 'dotenv', '--extract', '["MAIL_PASSWORD"]', '/private/mail.sops.env'],
-      expect.objectContaining({ timeout: 15000, maxBuffer: 65536, env: {} }), expect.any(Function));
+    expect(execFile).toHaveBeenCalledWith('sops', ['--decrypt', '--input-type', 'dotenv', '--extract', '["MAIL_PASSWORD"]', sopsPath],
+      expect.objectContaining({ timeout: 15000, maxBuffer: 65536, env: { PATH: '/usr/bin:/bin' } }), expect.any(Function));
   });
   it('does not expose SOPS stderr, command output or error causes', async () => {
     vi.mocked(execFile).mockImplementation((...args: unknown[]) => {
@@ -57,9 +64,9 @@ describe('IMAP configuration and secret references', () => {
       callback(Object.assign(new Error('synthetic-secret'), { stderr: 'synthetic-secret' }), 'synthetic-secret');
       return {} as ReturnType<typeof execFile>;
     });
-    try { await resolveImapSecret({ kind: 'sops', path: '/private/mail.yaml', key: 'PASSWORD' }); }
+    try { await resolveImapSecret({ kind: 'sops', path: sopsPath, key: 'PASSWORD' }); }
     catch (error) {
-      expect(String(error)).toBe('Error: IMAP secret could not be decrypted');
+      expect(String(error)).toBe('Error: Secret source is missing, unsafe, revoked or invalid');
       expect(error).not.toHaveProperty('cause');
       expect(error).not.toHaveProperty('stderr');
     }

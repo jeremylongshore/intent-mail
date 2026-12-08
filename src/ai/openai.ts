@@ -1,3 +1,4 @@
+import { safeDiagnostic } from '../security/diagnostics.js';
 import OpenAI from 'openai';
 import type {
   AIProvider,
@@ -46,7 +47,7 @@ export class OpenAIProvider implements AIProvider {
       });
       return response.choices[0]?.message?.content ?? '';
     } catch (error) {
-      console.error(`[${this.name}] Error in generateDraft:`, error);
+      console.error(`[${this.name}] Error in generateDraft:`, safeDiagnostic(error));
       return 'Error: AI provider failed to generate content.';
     }
   }
@@ -66,7 +67,7 @@ export class OpenAIProvider implements AIProvider {
       });
       return response.choices[0]?.message?.content ?? '';
     } catch (error) {
-      console.error(`[${this.name}] Error in summarize:`, error);
+      console.error(`[${this.name}] Error in summarize:`, safeDiagnostic(error));
       return 'Error: AI provider failed to summarize emails.';
     }
   }
@@ -97,7 +98,7 @@ export class OpenAIProvider implements AIProvider {
           snippet: r.reason,
         }));
     } catch (error) {
-      console.error(`[${this.name}] Error in search, falling back to keyword search:`, error);
+      console.error(`[${this.name}] Error in search, falling back to keyword search:`, safeDiagnostic(error));
       return keywordSearch(query, emails);
     }
   }
@@ -117,7 +118,7 @@ export class OpenAIProvider implements AIProvider {
       });
       return response.choices[0]?.message?.content ?? '';
     } catch (error) {
-      console.error(`[${this.name}] Error in suggestReply:`, error);
+      console.error(`[${this.name}] Error in suggestReply:`, safeDiagnostic(error));
       return 'Error: AI provider failed to generate reply.';
     }
   }
