@@ -148,7 +148,8 @@ provider error descriptions. Sessions are credential-bound, expire after five
 minutes, and are invalidated by archive-key rotation. Process restart closes its
 listeners; start a new flow. Old pending records expire automatically.
 
-Refresh uses a 45-second SQLite lease per account, a 20-second provider timeout,
+Refresh reads token bytes, consent, and token revision from one consistent SQLite
+snapshot. It then uses a 45-second SQLite lease per account, a 20-second provider timeout,
 a 30-second waiter budget, and token/consent revision checks before persistence.
 Expired leases recover after a crashed worker. Refresh-token rotation is persisted
 atomically. Google SDK implicit refresh and Graph 401 retry use this coordinator;
@@ -157,7 +158,8 @@ prevents its result from being stored or returned; prior effects cannot be undon
 
 Synthetic tests cover scope separation, expiry, callback Host/state/replay,
 credential revocation, encrypted storage, real loopback CLI operation, separate
-Node-process refresh races, SDK refresh/401 retries, stale token writes, and
+Node-process refresh races (including a forced peer commit between token and
+revision reads), SDK refresh/401 retries, stale token writes, and
 managed-account ingestion/export denial. IMAP tests check stopping before IDLE
 when ingestion approval is revoked. Provider-wide sync conformance, live account
 qualification, and continuous operation remain their own release gates.

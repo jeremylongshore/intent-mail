@@ -250,6 +250,31 @@ describe('consent enforcement, refresh serialization and actionable status', () 
       expect(requests).toBe(1); expect(getAccountById(a.id, true)?.tokens?.refreshToken).toBe('synthetic-cross-process-refresh');
     } finally { for (const child of children) if (child.exitCode === null) child.kill('SIGKILL'); }
   }, 20000);
+  it('detects a peer commit between reading token bytes and reading the revision', async () => {
+    const a = account('snapshot-race@example.invalid'); const barrier = join(root, 'snapshot-continue'); let requests = 0;
+    const child = fork('tests/helpers/oauth-refresh-worker.ts', [String(a.id), barrier], {
+      execArgv: ['--import', 'tsx'], stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+      env: { PATH: process.env.PATH, HOME: root, INTENTMAIL_DB_PATH: join(root, 'mail.db'), INTENTMAIL_MASTER_KEY_FILE: join(root, 'key'),
+        OUTLOOK_CLIENT_ID: 'synthetic', OUTLOOK_CLIENT_SECRET: 'synthetic' },
+    });
+    const done = new Promise<void>((resolve, reject) => {
+      let success = false; child.on('error', reject);
+      child.on('message', message => { const m = message as { kind: string; success?: boolean };
+        if (m.kind === 'ready') child.send('go');
+        if (m.kind === 'request') requests++;
+        if (m.kind === 'snapshot-gap') {
+          try {
+            updateTokens({ accountId: a.id, tokens: { ...tokens(), accessToken: 'synthetic-cross-process-access', refreshToken: 'peer-wins' } });
+            writeFileSync(barrier, 'continue', { mode: 0o600 });
+          } catch (error) { reject(error); }
+        }
+        if (m.kind === 'done') success = m.success === true;
+      });
+      child.on('exit', code => { if (code === 0 && success) resolve(); else reject(new Error('Snapshot worker failed')); });
+    });
+    try { await done; expect(requests).toBe(0); expect(getAccountById(a.id, true)?.tokens?.refreshToken).toBe('peer-wins'); }
+    finally { if (child.exitCode === null) child.kill('SIGKILL'); }
+  }, 20000);
   it('routes a real Graph 401 retry through the shared refresh coordinator', async () => {
     const a = account('graph-retry@example.invalid', false);
     fetcher.mockResolvedValueOnce(Response.json({}, { status: 401 }))

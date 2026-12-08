@@ -15,14 +15,20 @@ export async function refreshAccountTokens(accountId: number, rejectedAccessToke
   const db = getDatabase();
   while (true) {
     if (Date.now() >= stopAt) throw new ConsentError('OAUTH_REFRESH_BUSY');
-    guardAccount(accountId);
-    const consent = requireConsent(accountId);
-    const account = getAccountById(accountId, true);
+    // Token bytes, consent and revision must come from the same SQLite snapshot.
+    // A peer can otherwise commit between reading the token and its revision,
+    // allowing stale credentials to masquerade as the latest version.
+    const { consent, account, revision } = db.transaction(() => {
+      guardAccount(accountId);
+      const consent = requireConsent(accountId);
+      const account = getAccountById(accountId, true);
+      const row = db.prepare('SELECT token_revision FROM accounts WHERE id=?').get(accountId) as { token_revision: number } | undefined;
+      return { consent, account, revision: row?.token_revision };
+    }).deferred();
     if (!account?.isActive || !account.tokens) throw new ConsentError('OAUTH_REAUTHORIZE_REQUIRED');
     const current = account.tokens;
     const expiry = Date.parse(current.expiresAt);
     if (Number.isFinite(expiry) && expiry > Date.now() + 300_000 && (!rejectedAccessToken || current.accessToken !== rejectedAccessToken)) return current;
-    const revision = (db.prepare('SELECT token_revision FROM accounts WHERE id=?').get(accountId) as { token_revision: number }).token_revision;
     const acquired = db.prepare(`INSERT INTO oauth_refresh_leases(account_id,owner,expires_at) VALUES(?,?,?)
       ON CONFLICT(account_id) DO UPDATE SET owner=excluded.owner,expires_at=excluded.expires_at
       WHERE oauth_refresh_leases.expires_at<=?`).run(accountId, owner, Date.now() + 45_000, Date.now()).changes === 1;
