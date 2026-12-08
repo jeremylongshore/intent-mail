@@ -4,11 +4,14 @@ import { AccessDeniedError, hasAccessContext, requireAccess, requireAccount } fr
 import { SecretUnavailableError } from '../security/secret-source.js';
 
 /** Shared TLS connection boundary. Never return provider/secret subprocess error details. */
-export async function connectImapSession(input: ImapConfig): Promise<ImapFlow> {
+export async function connectImapSession(input: ImapConfig, signal?: AbortSignal): Promise<ImapFlow> {
   let client: ImapFlow | undefined;
+  const abort = () => client?.close();
   try {
+    signal?.throwIfAborted();
     const config = validateImapConfig(input);
     const password = await resolveImapSecret(config.password);
+    signal?.throwIfAborted();
     client = new ImapFlow({
       host: config.host, port: config.port, secure: config.tls === 'implicit',
       doSTARTTLS: config.tls === 'starttls' ? true : undefined,
@@ -18,16 +21,20 @@ export async function connectImapSession(input: ImapConfig): Promise<ImapFlow> {
       connectionTimeout: 15_000, greetingTimeout: 15_000, socketTimeout: 30_000,
     });
     client.on('error', () => { client?.close(); });
+    signal?.addEventListener('abort', abort, { once: true });
     if (hasAccessContext()) { requireAccess('read'); requireAccount(); }
     await client.connect();
+    signal?.throwIfAborted();
     if (!client.secureConnection) throw new Error('TLS required');
     return client;
   } catch (error) {
     client?.close();
+    signal?.throwIfAborted();
     if (error instanceof AccessDeniedError || error instanceof SecretUnavailableError) throw error;
     // eslint-disable-next-line preserve-caught-error -- provider causes can contain credentials; expose only a redacted diagnostic
     throw new Error('IMAP connection failed; check configuration, credentials and TLS trust');
   } finally {
+    signal?.removeEventListener('abort', abort);
     if (client?.options.auth && 'pass' in client.options.auth) client.options.auth.pass = undefined;
   }
 }

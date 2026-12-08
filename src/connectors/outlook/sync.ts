@@ -9,6 +9,7 @@ import { readGraphJob, commitGraphJob, writeGraphJob, type GraphJob, type Versio
 import { EmailFlag, type EmailUpsertInput } from '../../types/email.js';
 import type { FolderCursor, VersionedCursor } from '../../types/sync-state.js';
 import { OutlookClient, GraphRequestError, graphDeltaUrl, graphFolderUrl, validateGraphLink, type GraphMessage } from './client.js';
+import { assertSyncLease, runAccountSync, type SyncTurnOptions } from '../../sync/account-lease.js';
 
 type GraphCursor = Extract<FolderCursor, { kind: 'graph' }>;
 type Attachment = Omit<AttachmentInsertInput, 'emailId'>;
@@ -27,6 +28,7 @@ export interface GraphSyncResult {
   caughtUp: boolean; phase: GraphJob['phase']; syncType: 'initial' | 'delta'; syncedAt: string;
   deltaLink: string; foldersCompleted: number; foldersTotal: number;
 }
+interface GraphSyncOptions extends SyncTurnOptions { maxMessages?: number; maxPages?: number; forceInitial?: boolean }
 function parseMessage(message: GraphMessage, accountId: number): EmailUpsertInput {
   if (!message.id || !message.parentFolderId || !message.body || typeof message.body.content !== 'string') fail('INCOMPLETE_MESSAGE');
   const date = new Date(message.receivedDateTime || message.sentDateTime || message.createdDateTime || '');
@@ -52,7 +54,7 @@ function parseMessage(message: GraphMessage, accountId: number): EmailUpsertInpu
 /** Folder discovery, identity conversion and page writes are resumable and revision-checked. */
 export class OutlookSync {
   constructor(private client: OutlookClient, private accountId: number) {}
-  private active(): void { requireIngestionPolicy(this.accountId); if (!getAccountById(this.accountId)?.isActive) fail('ACCOUNT_INACTIVE'); }
+  private active(): void { assertSyncLease(this.accountId); requireIngestionPolicy(this.accountId); if (!getAccountById(this.accountId)?.isActive) fail('ACCOUNT_INACTIVE'); }
   private newCycle(state: GraphJob, reset = false): GraphJob {
     return { ...state, cycle: randomUUID(), phase: 'discover', queue: [{ parentId: null }], seen: [], folders: [], index: 0, reset };
   }
@@ -199,7 +201,10 @@ export class OutlookSync {
     this.commitPage(job, folderId, stored, { kind: 'graph', link: graphDeltaUrl(folderId), phase: 'next', identity: 'immutable', cycle: job.state.cycle,
       reconcile: { afterId: 0, untilId: until.id } }, [], false);
   }
-  async run({ maxMessages = 1000, maxPages = 10, forceInitial = false }: { maxMessages?: number; maxPages?: number; forceInitial?: boolean } = {}): Promise<GraphSyncResult> {
+  async run(options: GraphSyncOptions = {}): Promise<GraphSyncResult> {
+    return runAccountSync(this.accountId, () => this.runPages(options), options);
+  }
+  private async runPages({ maxMessages = 1000, maxPages = 10, forceInitial = false }: GraphSyncOptions): Promise<GraphSyncResult> {
     if (!Number.isSafeInteger(maxMessages) || maxMessages < 1 || maxMessages > 100000 || !Number.isSafeInteger(maxPages) || maxPages < 1 || maxPages > 100) fail('INVALID_LIMIT');
     this.active(); let job = readGraphJob(this.accountId);
     const syncType = !job || job.state.phase === 'migrate' || forceInitial ? 'initial' : 'delta';

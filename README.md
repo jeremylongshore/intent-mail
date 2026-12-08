@@ -97,6 +97,8 @@ The connector supports trusted TLS, SOPS secret references and read-only access.
 Use the [incremental archive commands](000-docs/278-DR-GUID-incremental-imap-archive.md) to collect selected IMAP folders into private SQLite storage. See [folder coverage and reconciliation](000-docs/289-DR-GUID-complete-imap-folders.md) for selection, flags, deletions and recovery.
 
 The [hands-on operator comparison](000-docs/290-RA-ANLY-private-mail-operator-comparison.md) tests IntentMail, Himalaya/Neverest and Mail Archiver against the same synthetic mail, including original export, scoped MCP access and restore. It records current gaps and the build-versus-integration decision.
+
+Sync uses [bounded HTTP retries](000-docs/291-DR-GUID-bounded-provider-retries.md) and [durable account leases](000-docs/292-DR-GUID-sync-leases-and-fencing.md) to limit active workers and reject stale cursor writes after cancellation or takeover. Fair scheduling and failed-message quarantine remain in development.
 All-folder coverage and original MIME/attachment-byte preservation remain in development.
 
 ### Prerequisites

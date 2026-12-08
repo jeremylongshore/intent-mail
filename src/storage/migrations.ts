@@ -315,6 +315,17 @@ migrations.push({ version: 15, name: 'imap_folder_cycles_and_coverage', checksum
   );
 ` });
 
+migrations.push({ version: 16, name: 'durable_sync_account_leases', checksum: '', up: `
+  CREATE TABLE sync_schedule (
+    account_id INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+    epoch INTEGER NOT NULL DEFAULT 0 CHECK(epoch >= 0),
+    owner TEXT, expires_at INTEGER NOT NULL DEFAULT 0 CHECK(expires_at >= 0),
+    next_attempt_at INTEGER NOT NULL DEFAULT 0 CHECK(next_attempt_at >= 0),
+    last_started_at INTEGER NOT NULL DEFAULT 0 CHECK(last_started_at >= 0)
+  );
+  CREATE INDEX sync_schedule_active ON sync_schedule(expires_at) WHERE owner IS NOT NULL;
+` });
+
 // Calculate checksums for all migrations
 migrations.forEach((migration) => {
   migration.checksum = calculateChecksum(migration.up);

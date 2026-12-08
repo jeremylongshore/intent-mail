@@ -2,6 +2,7 @@ import { guardStorageCapability, guardAccount, guardResource } from '../../secur
 import { getDatabase } from '../database.js';
 import { AccountBackend } from '../../types/account.js';
 import { StorageError } from '../../types/storage.js';
+import { assertSyncLease } from '../../sync/account-lease.js';
 import {
   FolderSchema, FolderCursorSchema, MessageSourceSchema,
   type MailFolder, type FolderCursor, type MessageSource, type VersionedCursor,
@@ -10,6 +11,7 @@ import {
 export function upsertFolder(input: MailFolder): void {
   guardStorageCapability('sync');
   guardAccount(input.accountId);
+  assertSyncLease(input.accountId);
 
   const folder = FolderSchema.parse(input);
   getDatabase().prepare(`INSERT INTO mail_folders (account_id, folder_id, display_name, role, selected)
@@ -100,6 +102,7 @@ export function commitFolderPage<T>(
   const db = getDatabase();
   if (db.inTransaction) throw new StorageError('Page commit requires its own durable transaction', 'NESTED_SYNC_PAGE');
   return db.transaction(() => {
+    assertSyncLease(accountId);
     const scope = db.prepare(`SELECT a.backend, a.is_active, f.selected FROM mail_folders f
       JOIN accounts a ON a.id = f.account_id WHERE f.account_id = ? AND f.folder_id = ?`)
       .get(accountId, folderId) as { backend: AccountBackend; is_active: number; selected: number } | undefined;
@@ -118,6 +121,7 @@ export function commitFolderPage<T>(
       throw new StorageError('Page writes returned a promise; transaction rolled back', 'ASYNC_SYNC_PAGE');
     }
     const revision = expectedRevision + 1;
+    assertSyncLease(accountId);
     if (!Number.isSafeInteger(revision)) throw new StorageError('Cursor revision exhausted', 'INVALID_CURSOR_REVISION');
     db.prepare(`INSERT INTO sync_cursors (account_id, folder_id, kind, cursor_json, revision)
       VALUES (?, ?, ?, ?, ?) ON CONFLICT(account_id, folder_id) DO UPDATE SET

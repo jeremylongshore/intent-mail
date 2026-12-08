@@ -3,6 +3,7 @@ import { getDatabase } from '../database.js';
 import { guardAccount, guardStorageCapability } from '../../security/storage-scope.js';
 import { requireIngestionPolicy } from '../../security/content-policy.js';
 import { StorageError } from '../../types/storage.js';
+import { assertSyncLease } from '../../sync/account-lease.js';
 
 export const ImapJobSchema = z.object({
   cycle: z.string().uuid(), folders: z.array(z.string().min(1).max(2048)).max(10000),
@@ -20,6 +21,7 @@ export function writeImapJob(accountId: number, expected: number, state: ImapJob
   guardAccount(accountId); guardStorageCapability('sync'); requireIngestionPolicy(accountId);
   const db = getDatabase();
   if (!db.inTransaction) throw new StorageError('IMAP job requires transaction', 'NESTED_SYNC_PAGE');
+  assertSyncLease(accountId);
   const account = db.prepare('SELECT backend,is_active FROM accounts WHERE id=?').get(accountId) as { backend: string; is_active: number } | undefined;
   if (account?.backend !== 'imap' || !account.is_active) throw new StorageError('IMAP account unavailable', 'SYNC_SCOPE_UNAVAILABLE');
   if ((readImapJob(accountId)?.revision ?? 0) !== expected) throw new StorageError('IMAP job changed during fetch', 'CURSOR_CONFLICT');
@@ -33,6 +35,7 @@ export function commitImapJob<T>(accountId: number, expected: number, state: Ima
   if (db.inTransaction || Object.prototype.toString.call(apply) === '[object AsyncFunction]') throw new StorageError('IMAP job needs owned transaction', 'NESTED_SYNC_PAGE');
   return db.transaction(() => {
     writeImapJob(accountId, expected, state); const result = apply();
+    assertSyncLease(accountId);
     if (result !== null && (typeof result === 'object' || typeof result === 'function') && 'then' in result) throw new StorageError('IMAP writes must be synchronous', 'ASYNC_SYNC_PAGE');
     return result;
   }).immediate();

@@ -13,6 +13,7 @@ import {
   DEFAULT_RETRY_POLICY,
   parseRetryAfter,
 } from '../shared/retry.js';
+import { currentSyncSignal } from '../../sync/account-lease.js';
 
 /**
  * Graph API base URL
@@ -288,6 +289,8 @@ export class OutlookClient {
    *     single 401 triggers a token refresh + one retry.
    */
   private async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+    const syncSignal = currentSyncSignal();
+    if (syncSignal) options = { ...options, signal: options.signal ? AbortSignal.any([options.signal, syncSignal]) : syncSignal };
     const url = validateGraphLink(endpoint.startsWith('http') ? endpoint : `${GRAPH_API_BASE}${endpoint}`);
     const method = (options.method ?? 'GET').toUpperCase();
     // Cursor reads may replay; an ambiguous send/move/write response must not double-apply a mutation.
@@ -295,6 +298,7 @@ export class OutlookClient {
     const retryPolicy = replayable ? this.retryPolicy : { ...this.retryPolicy, maxRetries: 0 };
 
     const doFetch = (signal: AbortSignal): Promise<Response> => {
+      currentSyncSignal()?.throwIfAborted();
       guardProviderRequest('outlook', url, options.method ?? 'GET');
       const accessToken = this.oauth.getAccessToken();
       return fetch(url, {

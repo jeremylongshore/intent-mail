@@ -13,6 +13,8 @@ import { getEmailByProviderMessageId, upsertEmail, updateEmailFlags } from '../s
 import { upsertAttachmentsForEmail } from '../storage/services/attachment-storage.js';
 import { EmailFlag, type EmailAddress, type EmailUpsertInput } from '../types/email.js';
 import type { FolderCursor } from '../types/sync-state.js';
+import { assertSyncLease, currentSyncSignal, runAccountSync, SyncAdmissionError, type SyncTurnOptions } from '../sync/account-lease.js';
+import { SecretUnavailableError } from '../security/secret-source.js';
 
 type ImapCursor = Extract<FolderCursor, { kind: 'imap' }>;
 export interface ImapSyncResult {
@@ -24,7 +26,8 @@ export class ImapSyncError extends Error {
   constructor(readonly code: string) { super(`IMAP sync failed (${code})`); }
 }
 function fail(code: string): never { throw new ImapSyncError(code); }
-function active(accountId: number, signal?: AbortSignal): void {
+function active(accountId: number, signal = currentSyncSignal()): void {
+  assertSyncLease(accountId);
   requireIngestionPolicy(accountId);
   if (signal?.aborted) fail('CANCELLED');
   if (!getAccountById(accountId)?.isActive) fail('ACCOUNT_INACTIVE');
@@ -207,7 +210,16 @@ async function folderPage(client: ImapFlow, profile: ImapProfile, job: Versioned
 
 /** Shared durable cycle for CLI, MCP and the collector; metadata reconciliation needs no CONDSTORE. */
 export async function syncImapSession(client: ImapFlow, profile: ImapProfile,
-  { maxMessages = 1000, signal }: { maxMessages?: number; signal?: AbortSignal } = {}): Promise<ImapSyncResult> {
+  options: SyncTurnOptions & { maxMessages?: number } = {}): Promise<ImapSyncResult> {
+  return runAccountSync(profile.accountId, async signal => {
+    const abort = () => client.close();
+    signal.addEventListener('abort', abort, { once: true });
+    try { return await syncImapPages(client, profile, { ...options, signal }); }
+    finally { signal.removeEventListener('abort', abort); }
+  }, options);
+}
+async function syncImapPages(client: ImapFlow, profile: ImapProfile,
+  { maxMessages = 1000, signal }: { maxMessages?: number; signal?: AbortSignal }): Promise<ImapSyncResult> {
   if (!Number.isSafeInteger(maxMessages) || maxMessages < 1 || maxMessages > 100000) fail('INVALID_LIMIT');
   active(profile.accountId, signal);
   let job = readImapJob(profile.accountId);
@@ -235,7 +247,7 @@ export async function syncImapSession(client: ImapFlow, profile: ImapProfile,
       for (const key of ['messagesAdded', 'messagesDeleted', 'flagsChanged', 'messagesProcessed'] as const) result[key] += counts[key];
     } catch (error) {
       active(profile.accountId, signal);
-      if (error instanceof AccessDeniedError || error instanceof DisclosureDeniedError ||
+      if (error instanceof AccessDeniedError || error instanceof DisclosureDeniedError || error instanceof SyncAdmissionError ||
           (error instanceof Error && 'code' in error && error.code === 'CURSOR_CONFLICT')) throw error;
       const code = error instanceof ImapSyncError ? error.code : 'PROVIDER_OR_STORAGE_FAILURE';
       commitImapJob(profile.accountId, job.revision, advance(job.state, true, true), () => status(profile.accountId, folderId, 'failed', code));
@@ -253,25 +265,27 @@ export async function syncImapSession(client: ImapFlow, profile: ImapProfile,
   return result;
 }
 
-const inFlight = new Set<number>();
-export async function syncImapAccount(accountId: number, options: { maxMessages?: number; signal?: AbortSignal } = {}): Promise<ImapSyncResult> {
-  if (inFlight.has(accountId)) fail('SYNC_IN_PROGRESS');
-  inFlight.add(accountId);
+export async function syncImapAccount(accountId: number, options: SyncTurnOptions & { maxMessages?: number } = {}): Promise<ImapSyncResult> {
+  active(accountId, options.signal);
+  return runAccountSync(accountId, signal => syncConnectedAccount(accountId, { ...options, signal }), options);
+}
+async function syncConnectedAccount(accountId: number, options: { maxMessages?: number; signal: AbortSignal }): Promise<ImapSyncResult> {
   let client: ImapFlow | undefined;
   const abort = () => client?.close();
   try {
     active(accountId, options.signal);
     const profile = getImapProfile(accountId);
     if (!profile) fail('PROFILE_MISSING');
-    client = await connectImapSession(profile.connection);
+    client = await connectImapSession(profile.connection, options.signal);
     options.signal?.addEventListener('abort', abort, { once: true });
-    return await syncImapSession(client, profile, options);
+    options.signal.throwIfAborted();
+    return await syncImapPages(client, profile, options);
   } catch (error) {
-    if (error instanceof ImapSyncError || error instanceof DisclosureDeniedError || error instanceof AccessDeniedError) throw error;
+    if (error instanceof ImapSyncError || error instanceof DisclosureDeniedError || error instanceof AccessDeniedError ||
+        error instanceof SyncAdmissionError || error instanceof SecretUnavailableError || options.signal.aborted) throw error;
     return fail('PROVIDER_OR_STORAGE_FAILURE');
   } finally {
-    options.signal?.removeEventListener('abort', abort);
-    try { if (client?.usable) await client.logout(); } catch { /* Close regardless of logout acknowledgement. */ }
-    client?.close(); inFlight.delete(accountId);
+    try { if (client?.usable && !options.signal.aborted) await client.logout(); } catch { /* Close regardless of logout acknowledgement. */ }
+    finally { options.signal.removeEventListener('abort', abort); client?.close(); }
   }
 }

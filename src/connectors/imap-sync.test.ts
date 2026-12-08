@@ -119,10 +119,12 @@ describe('read-only incremental IMAP archive', () => {
     const a = await connectImapSession(profile.connection); const b = await connectImapSession(profile.connection);
     const fetch = a.fetchOne.bind(a);
     vi.spyOn(a, 'fetchOne').mockImplementationOnce(async (...args) => {
-      const result = await fetch(...args); await syncImapSession(b, profile); return result;
+      const result = await fetch(...args);
+      getDatabase().prepare('UPDATE sync_schedule SET expires_at=0 WHERE account_id=?').run(account.id);
+      await syncImapSession(b, profile); return result;
     });
     try {
-      await expect(syncImapSession(a, profile)).rejects.toMatchObject({ code: 'CURSOR_CONFLICT' });
+      await expect(syncImapSession(a, profile)).rejects.toMatchObject({ code: 'SYNC_LEASE_LOST' });
       expect(emails(account.id)).toHaveLength(1);
       expect((await syncImapSession(b, profile)).caughtUp).toBe(true);
     } finally { a.close(); b.close(); }
@@ -135,6 +137,20 @@ describe('read-only incremental IMAP archive', () => {
     vi.spyOn(client, 'fetchOne').mockImplementationOnce(async (...args) => { const record = await fetch(...args); writeContentPolicy(account.id, {}); return record; });
     try { await expect(syncImapSession(client, profile)).rejects.toThrow('disclosure'); expect(emails(account.id)).toHaveLength(0); }
     finally { client.close(); }
+  });
+  it('cancels an in-flight IMAP body fetch, closes the connection and retains the cursor', async () => {
+    const { server, account } = await setup(); server.append('INBOX', 'cancelled body');
+    const profile = getImapProfile(account.id)!; const client = await connectImapSession(profile.connection);
+    const controller = new AbortController(); const fetch = client.fetchOne.bind(client);
+    vi.spyOn(client, 'fetchOne').mockImplementationOnce(async (...args) => {
+      const value = await fetch(...args); controller.abort(); return value;
+    });
+    try {
+      await expect(syncImapSession(client, profile, { signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' });
+      await vi.waitFor(() => expect(server.connections()).toBe(0), { timeout: 1000 });
+      expect(emails(account.id)).toHaveLength(0); expect(getFolderCursor(account.id, 'INBOX')).toBeNull();
+      expect(await syncImapAccount(account.id)).toMatchObject({ caughtUp: true, messagesAdded: 1 });
+    } finally { client.close(); }
   });
 
   it('changes explicit selection during a partial cycle without discarding archived content', async () => {

@@ -15,6 +15,7 @@ import { AccessDeniedError } from '../../security/access.js';
 import { DisclosureDeniedError } from '../../security/content-policy.js';
 import { SecretUnavailableError } from '../../security/secret-source.js';
 import { ConsentError } from '../../security/oauth-consent.js';
+import { SyncAdmissionError } from '../../sync/account-lease.js';
 
 /** Build a minimal Response-like object for the retry loop. */
 function makeResponse(
@@ -204,7 +205,7 @@ describe('fetchWithRetry', () => {
   });
 
   it.each([new AccessDeniedError(), new DisclosureDeniedError(), new SecretUnavailableError(),
-    new ConsentError('OAUTH_REAUTHORIZE_REQUIRED'), new ConsentError('OAUTH_CONSENT_DENIED')])('never retries a durable permission or secret denial (%s)', async error => {
+    new ConsentError('OAUTH_REAUTHORIZE_REQUIRED'), new ConsentError('OAUTH_CONSENT_DENIED'), new SyncAdmissionError('SYNC_LEASE_LOST')])('never retries a durable permission, lease or secret denial (%s)', async error => {
     const request = vi.fn(async () => { throw error; });
     await expect(fetchWithRetry(request, DEFAULT_RETRY_POLICY, NO_SLEEP)).rejects.toBe(error);
     expect(request).toHaveBeenCalledTimes(1);

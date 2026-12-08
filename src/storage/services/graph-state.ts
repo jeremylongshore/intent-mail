@@ -3,6 +3,7 @@ import { getDatabase } from '../database.js';
 import { guardAccount, guardStorageCapability } from '../../security/storage-scope.js';
 import { requireIngestionPolicy } from '../../security/content-policy.js';
 import { StorageError } from '../../types/storage.js';
+import { assertSyncLease } from '../../sync/account-lease.js';
 
 const id = z.string().min(1).max(2048);
 export const GraphJobSchema = z.object({
@@ -24,6 +25,7 @@ export function writeGraphJob(accountId: number, expected: number, state: GraphJ
   guardAccount(accountId); guardStorageCapability('sync'); requireIngestionPolicy(accountId);
   const db = getDatabase();
   if (!db.inTransaction) throw new StorageError('Graph job needs an atomic transaction', 'NESTED_SYNC_PAGE');
+  assertSyncLease(accountId);
   const account = db.prepare('SELECT backend,is_active FROM accounts WHERE id=?').get(accountId) as { backend: string; is_active: number } | undefined;
   if (account?.backend !== 'microsoft-graph' || !account.is_active) throw new StorageError('Graph account unavailable', 'SYNC_SCOPE_UNAVAILABLE');
   if ((readGraphJob(accountId)?.revision ?? 0) !== expected) throw new StorageError('Graph job changed during fetch', 'CURSOR_CONFLICT');
@@ -38,6 +40,7 @@ export function commitGraphJob<T>(accountId: number, expected: number, state: Gr
   return db.transaction(() => {
     writeGraphJob(accountId, expected, state);
     const result = apply();
+    assertSyncLease(accountId);
     if (result && typeof result === 'object' && 'then' in result) throw new StorageError('Graph writes must be synchronous', 'ASYNC_SYNC_PAGE');
     return result;
   }).immediate();

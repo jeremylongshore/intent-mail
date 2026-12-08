@@ -9,11 +9,12 @@ import { EmailFlag, type EmailAddress, type EmailUpsertInput } from '../../types
 import type { FolderCursor, VersionedCursor } from '../../types/sync-state.js';
 import type { GmailClient } from './client.js';
 import { GmailMessageFormat, type GmailMessage, type GmailSyncResult } from './types.js';
+import { assertSyncLease, runAccountSync, type SyncTurnOptions } from '../../sync/account-lease.js';
 
 export const GMAIL_MAILBOX_FOLDER = 'gmail:mailbox';
 type GmailCursor = Extract<FolderCursor, { kind: 'gmail' }>;
 type Part = NonNullable<GmailMessage['payload']>;
-export interface GmailSyncOptions {
+export interface GmailSyncOptions extends SyncTurnOptions {
   maxMessages?: number;
   maxPages?: number;
   forceInitial?: boolean;
@@ -96,6 +97,7 @@ export class GmailSync {
   constructor(private client: GmailClient, private accountId: number) {}
 
   private active(): void {
+    assertSyncLease(this.accountId);
     requireIngestionPolicy(this.accountId);
     if (!getAccountById(this.accountId)?.isActive) fail('ACCOUNT_INACTIVE');
   }
@@ -164,6 +166,7 @@ export class GmailSync {
     const labels = await this.client.listLabels();
     this.active();
     getDatabase().transaction(() => {
+      assertSyncLease(this.accountId);
       const ids = new Set(labels.map(label => label.id));
       for (const folder of listFolders(this.accountId)) if (folder.folderId !== GMAIL_MAILBOX_FOLDER && !ids.has(folder.folderId)) {
         upsertFolder({ ...folder, selected: false });
@@ -171,6 +174,7 @@ export class GmailSync {
       for (const label of labels) upsertFolder({ accountId: this.accountId, folderId: label.id, displayName: label.name,
         role: label.type === 'system' ? label.id.toLowerCase() : 'label',
         selected: includeSpamTrash || !['SPAM', 'TRASH'].includes(label.id) });
+      assertSyncLease(this.accountId);
     })();
   }
   private async fetch(ids: string[], includeSpamTrash: boolean): Promise<Fetched[]> {
@@ -203,7 +207,10 @@ export class GmailSync {
     return records;
   }
 
-  async run({ maxMessages = 1000, maxPages = 10, forceInitial = false, includeSpamTrash }: GmailSyncOptions = {}): Promise<GmailSyncResult> {
+  async run(options: GmailSyncOptions = {}): Promise<GmailSyncResult> {
+    return runAccountSync(this.accountId, () => this.runPages(options), options);
+  }
+  private async runPages({ maxMessages = 1000, maxPages = 10, forceInitial = false, includeSpamTrash }: GmailSyncOptions): Promise<GmailSyncResult> {
     if (!Number.isSafeInteger(maxMessages) || maxMessages < 1 || maxMessages > 100000 ||
         !Number.isSafeInteger(maxPages) || maxPages < 1 || maxPages > 100) fail('INVALID_LIMIT');
     this.active();

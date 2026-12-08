@@ -39,14 +39,15 @@ function fixture(initial: GmailMessage[] = []) {
   const grant = issueAccessGrant({ label: 'read-only collector', accountIds: [account.id], capabilities: ['read', 'sync'] });
   const messages = new Map(initial.map(m => [m.id, structuredClone(m)]));
   const state = {
-    head: '100', messages, bodies: new Map<string, { data: string; size: number }>(), calls: [] as Array<{ path: string; method: string; params: Params }>,
+    head: '100', messages, bodies: new Map<string, { data: string; size: number }>(), calls: [] as Array<{ path: string; method: string; params: Params }>, signals: [] as AbortSignal[],
     onGet: undefined as undefined | ((id: string) => void | Promise<void>),
     onList: undefined as undefined | ((params: Params) => { messages: Array<{ id: string }>; nextPageToken?: string }),
     history: (_params: Params): History => ({ historyId: state.head, history: [] }),
   };
-  const transport = vi.fn(async (options: { url: string | URL; method?: string; params?: Params }) => {
+  const transport = vi.fn(async (options: { url: string | URL; method?: string; params?: Params; signal?: AbortSignal }) => {
     const url = new URL(options.url); const path = url.pathname; const params = options.params ?? {};
     state.calls.push({ path, method: options.method ?? 'GET', params: structuredClone(params) });
+    if (options.signal) state.signals.push(options.signal);
     expect(options.method ?? 'GET').toBe('GET');
     let data: unknown;
     if (path.endsWith('/profile')) data = { emailAddress: account.email, messagesTotal: messages.size, historyId: state.head };
@@ -189,12 +190,35 @@ describe('durable read-only Gmail sync through the real SDK client', () => {
     const f = fixture([message('one')]); await f.run();
     f.state.head = '200'; f.state.history = () => ({ historyId: '200', history: [{ id: '180', messages: [{ id: 'one', threadId: 'one' }] }] });
     let peerRan = false;
-    f.state.onGet = async () => { if (!peerRan) { peerRan = true; await f.run(); } };
-    await expect(f.run()).rejects.toThrow('Cursor changed'); expect(f.cursor().cursor).toMatchObject({ historyId: '200', phase: 'ready' });
+    f.state.onGet = async () => { if (!peerRan) {
+      peerRan = true; getDatabase().prepare('UPDATE sync_schedule SET expires_at=0 WHERE account_id=?').run(f.account.id);
+      await f.run();
+    } };
+    await expect(f.run()).rejects.toMatchObject({ code: 'SYNC_LEASE_LOST' }); expect(f.cursor().cursor).toMatchObject({ historyId: '200', phase: 'ready' });
+  });
+  it('rejects a duplicate collector before another Gmail request', async () => {
+    const f = fixture([message('one')]); let checked = false;
+    f.state.onGet = async () => {
+      const requests = f.state.calls.length;
+      await expect(f.run()).rejects.toMatchObject({ code: 'SYNC_IN_PROGRESS' });
+      expect(f.state.calls).toHaveLength(requests); checked = true;
+    };
+    expect(await f.run()).toMatchObject({ caughtUp: true }); expect(checked).toBe(true);
   });
   it('rejects ingestion revoked during fetch without advancing the page', async () => {
     const f = fixture([message('one')]); f.state.onGet = () => { getDatabase().prepare("UPDATE account_content_policy SET policy='{}' WHERE account_id=?").run(f.account.id); };
     await expect(f.run()).rejects.toThrow('disclosure'); expect(f.email('one')).toBeNull(); expect(f.cursor().cursor).toMatchObject({ phase: 'backfill' });
+  });
+  it('cancels the Gmail transport and rejects a late body without advancing its page', async () => {
+    const f = fixture([message('one')]); const controller = new AbortController(); let resume!: () => void;
+    const body = new Promise<void>(resolve => { resume = resolve; });
+    f.state.onGet = () => { controller.abort(); return body; };
+    await expect(f.run({ signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' });
+    expect(f.state.signals.length).toBe(f.state.calls.length);
+    expect(f.state.signals.every(signal => signal.aborted)).toBe(true);
+    resume(); await new Promise(resolve => setImmediate(resolve));
+    expect(f.email('one')).toBeNull(); expect(f.cursor().cursor).toMatchObject({ phase: 'backfill' });
+    f.state.onGet = undefined; expect(await f.run()).toMatchObject({ caughtUp: true, messagesAdded: 1 });
   });
   it('resets an expired listing token within the page budget and preserves already archived mail', async () => {
     const f = fixture([message('one'), message('two')]); await f.run({ maxMessages: 1 });

@@ -24,4 +24,4 @@ Run the focused qualification with:
 npm exec vitest run src/connectors/shared/retry.test.ts src/connectors/shared/retry-http.test.ts src/connectors/outlook/client.test.ts src/connectors/outlook/sync.test.ts src/security/provider-policy.test.ts
 ```
 
-Durable per-account admission, cross-process fencing, scheduling fairness, Gmail/IMAP cancellation, explicit failed-item quarantine/retry, and process-kill recovery remain required before `intent-mail-32o` can close. No such guarantee follows from these HTTP tests alone.
+Durable account leases, cross-process fencing, turn cancellation and synthetic process-kill recovery are implemented separately in [292](292-DR-GUID-sync-leases-and-fencing.md). Fair scheduling, coordinated daemon lifecycle and explicit failed-item quarantine/retry remain required before `intent-mail-32o` can close. No scheduler guarantee follows from these HTTP tests alone.

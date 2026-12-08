@@ -14,6 +14,7 @@ import { AccessDeniedError } from '../../security/access.js';
 import { DisclosureDeniedError } from '../../security/content-policy.js';
 import { SecretUnavailableError } from '../../security/secret-source.js';
 import { ConsentError } from '../../security/oauth-consent.js';
+import { SyncAdmissionError } from '../../sync/account-lease.js';
 
 /**
  * Retry policy: how many attempts, backoff bounds, and which HTTP statuses
@@ -131,7 +132,7 @@ export class RetryDeferredError extends Error {
 }
 
 function permanent(error: unknown): boolean {
-  return error instanceof AccessDeniedError || error instanceof DisclosureDeniedError || error instanceof SecretUnavailableError ||
+  return error instanceof AccessDeniedError || error instanceof DisclosureDeniedError || error instanceof SecretUnavailableError || error instanceof SyncAdmissionError ||
     (error instanceof ConsentError && error.code !== 'OAUTH_REFRESH_BUSY') ||
     (error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name));
 }

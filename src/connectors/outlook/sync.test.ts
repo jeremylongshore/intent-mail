@@ -32,7 +32,7 @@ function message(id: string, folderId = 'inbox'): GraphMessage {
 type Hook = (path: string, url: URL, init: RequestInit) => Promise<Response | undefined>;
 let sequence = 0;
 const handlers = new Map<string, (url: URL, init: RequestInit) => Promise<Response>>();
-function fixture(initial: GraphMessage[] = [], folders: Array<GraphMailFolder> = [{ id: 'inbox', displayName: 'Inbox' }]) {
+function fixture(initial: GraphMessage[] = [], folders: Array<GraphMailFolder> = [{ id: 'inbox', displayName: 'Inbox' }], retries = 0) {
   const accessToken = 'synthetic-' + ++sequence;
   const credentials = { accessToken, refreshToken: 'synthetic-refresh', expiresAt: '2099-01-01T00:00:00Z' };
   const account = createAccount({ provider: EmailProvider.OUTLOOK, email: `graph-${sequence}@example.invalid`, tokens: credentials });
@@ -76,7 +76,7 @@ function fixture(initial: GraphMessage[] = [], folders: Array<GraphMailFolder> =
     throw new Error('Unexpected Graph endpoint: ' + path);
   });
   const oauth = new OutlookOAuth({ clientId: 'synthetic', clientSecret: 'synthetic', redirectUri: 'http://localhost/cb', tenantId: 'common' }); oauth.setCredentials(credentials);
-  const client = new OutlookClient(oauth, { retryPolicy: { maxRetries: 0, baseDelayMs: 0, maxDelayMs: 0, retryableStatuses: new Set() } });
+  const client = new OutlookClient(oauth, { retryPolicy: { maxRetries: retries, baseDelayMs: 0, maxDelayMs: 0, retryableStatuses: new Set([503]) } });
   const scoped = <T>(fn: () => Promise<T>) => withAccessToken(grant.token, () => withAccount(account.id, fn));
   const run = (options?: Parameters<InstanceType<typeof OutlookSync>['run']>[0]) => scoped(() => new OutlookSync(client, account.id).run(options));
   const finish = async (options?: Parameters<typeof run>[0]) => { for (let i = 0; i < 40; i++) { const result = await run(options); if (result.caughtUp) return result; } throw new Error('Fixture did not catch up'); };
@@ -206,10 +206,47 @@ describe('folder-scoped Graph archive qualification', () => {
   });
   it('rejects stale collectors and policy revocation after a message request returns', async () => {
     const f = fixture([message('one')]); await f.finish(); let peerRan = false;
-    f.state.hook = async path => { if (path === '/v1.0/me/messages/one' && !peerRan) { peerRan = true; await f.finish(); } };
-    await expect(f.run()).rejects.toThrow(/Cursor changed|Graph job changed/); expect(f.job().state.phase).toBe('ready');
+    f.state.hook = async path => { if (path === '/v1.0/me/messages/one' && !peerRan) {
+      peerRan = true; getDatabase().prepare('UPDATE sync_schedule SET expires_at=0 WHERE account_id=?').run(f.account.id);
+      await f.finish();
+    } };
+    await expect(f.run()).rejects.toMatchObject({ code: 'SYNC_LEASE_LOST' }); expect(f.job().state.phase).toBe('ready');
     f.state.hook = async path => { if (path === '/v1.0/me/messages/one') getDatabase().prepare("UPDATE account_content_policy SET policy='{}' WHERE account_id=?").run(f.account.id); };
     await expect(f.run()).rejects.toThrow('disclosure'); expect(f.cursor()?.cursor).toMatchObject({ pending: { ids: ['one'] } });
+  });
+  it('rejects a duplicate collector before another Graph request', async () => {
+    const f = fixture([message('one')]); let checked = false;
+    f.state.hook = async path => {
+      if (path !== '/v1.0/me/messages/one') return;
+      const requests = f.state.calls.length;
+      await expect(f.run()).rejects.toMatchObject({ code: 'SYNC_IN_PROGRESS' });
+      expect(f.state.calls).toHaveLength(requests); checked = true;
+    };
+    expect(await f.finish()).toMatchObject({ caughtUp: true }); expect(checked).toBe(true);
+  });
+  it('cancels Graph fetch during a body request and retains the pending cursor', async () => {
+    const f = fixture([message('one')]); const controller = new AbortController(); let captured: AbortSignal | undefined;
+    f.state.hook = async (path, _url, init) => {
+      if (path !== '/v1.0/me/messages/one') return;
+      captured = init.signal ?? undefined;
+      controller.abort();
+      return reply(200, message('one'));
+    };
+    await expect(f.run({ signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' });
+    expect(captured?.aborted).toBe(true); expect(f.email('one')).toBeNull();
+    expect(f.cursor()?.cursor).toMatchObject({ pending: { ids: ['one'] } });
+    f.state.hook = undefined; expect(await f.finish()).toMatchObject({ caughtUp: true, messagesAdded: 1 });
+  });
+  it('rechecks lease ownership before retrying a transient Graph response', async () => {
+    const f = fixture([message('one')], undefined, 4); let requests = 0;
+    f.state.hook = async path => {
+      if (path !== '/v1.0/me/messages/one') return;
+      requests++; getDatabase().prepare('UPDATE sync_schedule SET expires_at=0 WHERE account_id=?').run(f.account.id);
+      return reply(503, {});
+    };
+    await expect(f.run()).rejects.toMatchObject({ code: 'SYNC_LEASE_LOST' });
+    expect(requests).toBe(1); expect(f.email('one')).toBeNull();
+    expect(f.cursor()?.cursor).toMatchObject({ pending: { ids: ['one'] } });
   });
   it('qualifies empty folders and empty hierarchies without inventing a mailbox-wide delta token', async () => {
     const emptyFolder = fixture(); expect(await emptyFolder.finish()).toMatchObject({ caughtUp: true, foldersTotal: 1, messagesAdded: 0 });
