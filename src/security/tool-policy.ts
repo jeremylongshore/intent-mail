@@ -22,7 +22,7 @@ export const TOOL_POLICIES: Readonly<Record<string, Policy>> = Object.freeze({
   mail_find_duplicates: read(), mail_list_staged: read(), mail_deletion_log: read(),
   mail_analytics_summary: read(), mail_analytics_query: read(), mail_watch_status: read(),
   mail_list_folders: read(), mail_sync_stats: read(), mail_sync_failures: read(), mail_sync_retry: read('sync'),
-  mail_sync_schedule: read(), mail_sync_resume: read('sync'),
+  mail_sync_schedule: read(), mail_health: read(), mail_sync_resume: read('sync'),
   mail_sync: read('sync'), mail_watch_start: read('sync'), mail_watch_stop: read('sync'),
   mail_apply_label: read('write'), mail_flag: read('write'), mail_move: read('write'),
   mail_action: read('write'), mail_stage_delete: read('write'), mail_unstage: read('write'),

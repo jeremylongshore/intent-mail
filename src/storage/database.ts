@@ -5,11 +5,34 @@
  */
 
 import Database from 'better-sqlite3';
+import { dirname } from 'node:path';
 import { DB_PATH } from '../config.js';
 import { StorageError } from '../types/storage.js';
-import { prepareArchiveState, assertPrivateStatePath } from './private-state.js';
+import { prepareArchiveState, assertPrivateStatePath, usePrivateCreationMask } from './private-state.js';
 
 let db: Database.Database | null = null;
+
+/** Existing archive only. Never create directories, migrate, checkpoint or repair. */
+export function initReadonlyDatabase(): void {
+  if (db) {
+    if (!db.readonly) throw new StorageError('Writable connection already initialized', 'DB_INIT_ERROR');
+    return;
+  }
+  let opened: Database.Database | undefined;
+  try {
+    assertPrivateStatePath(dirname(DB_PATH), true);
+    for (const suffix of ['', '-wal', '-shm', '-journal']) assertPrivateStatePath(DB_PATH + suffix);
+    usePrivateCreationMask();
+    opened = new Database(DB_PATH, { readonly: true, fileMustExist: true });
+    opened.pragma('query_only = ON');
+    opened.pragma('temp_store = MEMORY');
+    for (const suffix of ['', '-wal', '-shm', '-journal']) assertPrivateStatePath(DB_PATH + suffix);
+    db = opened;
+  } catch {
+    opened?.close();
+    throw new StorageError('Existing private archive unavailable', 'DB_INIT_ERROR');
+  }
+}
 
 /**
  * Initialize database connection

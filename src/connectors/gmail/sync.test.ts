@@ -13,6 +13,7 @@ const { resumeAccountSync } = await import('../../sync/schedule.js');
 const { initDatabase, closeDatabase, getDatabase } = await import('../../storage/database.js');
 const { listSyncFailures, retrySyncItem } = await import('../../sync/quarantine.js');
 const { runMigrations } = await import('../../storage/migrations.js');
+const { accountHealth } = await import('../../sync/health.js');
 const { createAccount, getAccountById } = await import('../../storage/services/account-storage.js');
 const { getEmailByProviderMessageId } = await import('../../storage/services/email-storage.js');
 const { getAttachmentsByEmailId, updateAttachmentLocalPath } = await import('../../storage/services/attachment-storage.js');
@@ -98,8 +99,10 @@ describe('durable read-only Gmail sync through the real SDK client', () => {
     getDatabase().prepare("UPDATE sync_cursors SET cursor_json=json_remove(cursor_json,'$.archiveVersion') WHERE account_id=?").run(f.account.id);
     closeDatabase(); await initDatabase();
     expect(await f.run({ maxMessages: 1, maxPages: 1 })).toMatchObject({ caughtUp: false, syncType: 'initial', messagesAdded: 0 });
+    expect(accountHealth(f.account.id)).toMatchObject({ coverage: { state: 'partial' }, sync: { lastAttempt: { outcome: 'partial' } } });
     expect(listSourceArchives(f.account.id).items).toHaveLength(1);
     expect(await f.run()).toMatchObject({ caughtUp: true, messagesAdded: 0 });
+    expect(accountHealth(f.account.id)).toMatchObject({ coverage: { state: 'complete' }, sync: { lastAttempt: { outcome: 'complete' }, lastDurableSuccessAt: expect.any(Number) } });
     expect(listSourceArchives(f.account.id).items).toHaveLength(2);
   });
   it('preserves exact original and nested attachment bytes across restart and offline retrieval', async () => {

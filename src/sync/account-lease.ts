@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { getDatabase } from '../storage/database.js';
 import { guardAccount, guardStorageCapability } from '../security/storage-scope.js';
 import { classifySyncFailure, credentialRevision, finishSyncLease, resetSyncFailure, type SyncFailure } from './failure-policy.js';
+import { startTurnHealth, finishTurnHealth, type TurnKind, type TurnOutcome } from './turn-health.js';
 
 /** Shared by every process using the same archive database. IDLE sockets are separate. */
 export const MAX_ACTIVE_SYNCS = 3;
@@ -171,7 +172,7 @@ export async function runAccountMaintenance<T>(accountId: number, operation: (si
 export async function runAccountProviderMaintenance<T>(accountId: number, operation: (signal: AbortSignal) => Promise<T>, options: SyncTurnOptions = {}): Promise<T> {
   return runAccountTurn(accountId, operation, options, 'provider-maintenance');
 }
-async function runAccountTurn<T>(accountId: number, operation: (signal: AbortSignal) => Promise<T>, options: SyncTurnOptions, mode: 'sync' | 'local' | 'provider-maintenance'): Promise<T> {
+async function runAccountTurn<T>(accountId: number, operation: (signal: AbortSignal) => Promise<T>, options: SyncTurnOptions, mode: TurnKind): Promise<T> {
   const budget = options.maxElapsedMs ?? TURN_MS;
   if (!Number.isSafeInteger(budget) || budget < 1 || budget > 300_000) throw new RangeError('Invalid sync turn budget');
   options.signal?.throwIfAborted();
@@ -188,17 +189,26 @@ async function runAccountTurn<T>(accountId: number, operation: (signal: AbortSig
   }, LEASE_MS / 3);
   const turn: LeaseContext = { lease, signal: controller.signal, deadlineAt };
   let abort: () => void = () => undefined;
+  let outcome: TurnOutcome = 'failed';
   try {
     return await context.run(turn, async () => {
       assertSyncLease(accountId);
+      startTurnHealth(lease, mode);
       const cancelled = new Promise<never>((_, reject) => {
         abort = () => reject(controller.signal.reason);
         controller.signal.addEventListener('abort', abort, { once: true });
       });
-      const work = operation(controller.signal).then(value => { assertSyncLease(accountId); return value; });
+      const work = operation(controller.signal).then(value => {
+        assertSyncLease(accountId);
+        const caughtUp = value && typeof value === 'object' && 'caughtUp' in value ? value.caughtUp : undefined;
+        outcome = mode === 'sync' && caughtUp === true ? 'complete' : mode === 'sync' && caughtUp === false ? 'partial' : 'finished';
+        if (turn.failure) outcome = 'failed';
+        return value;
+      });
       return Promise.race([work, cancelled]);
     });
   } catch (error) {
+    outcome = options.signal?.aborted || error instanceof Error && error.name === 'AbortError' ? 'cancelled' : 'failed';
     if (options.signal?.aborted) turn.failure = null;
     else {
       const failure = classifySyncFailure(error);
@@ -210,6 +220,7 @@ async function runAccountTurn<T>(accountId: number, operation: (signal: AbortSig
     clearTimeout(deadline); clearInterval(heartbeat);
     controller.signal.removeEventListener('abort', abort);
     options.signal?.removeEventListener('abort', parentAbort);
-    finishSyncLease(lease, mode === 'local' || mode === 'provider-maintenance' && turn.failure === undefined ? null : turn.failure);
+    try { finishTurnHealth(lease, mode, outcome, turn.failure); }
+    finally { finishSyncLease(lease, mode === 'local' || mode === 'provider-maintenance' && turn.failure === undefined ? null : turn.failure); }
   }
 }

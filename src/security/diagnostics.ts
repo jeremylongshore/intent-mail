@@ -3,6 +3,7 @@ import { ZodError } from 'zod';
 import { AccessDeniedError } from './access.js';
 const messages: Readonly<Record<string, string>> = Object.freeze({
   ACCESS_DENIED: 'Access denied',
+  HEALTH_SCHEMA_REQUIRED: 'Health reporting requires the current archive schema; doctor never runs migrations',
   OAUTH_REAUTHORIZE_REQUIRED: 'Account consent needs renewal; run auth connect for this account',
   OAUTH_REFRESH_BUSY: 'Account token refresh is busy; retry shortly',
   OAUTH_CONSENT_DENIED: 'Account consent does not permit this operation',

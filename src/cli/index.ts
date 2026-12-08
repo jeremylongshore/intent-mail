@@ -67,6 +67,12 @@ policy.command('set <accountId>').requiredOption('--file <path>', 'JSON policy r
 
 const imap = program.command('imap').description('Register and synchronize a private read-only IMAP archive');
 const sync = program.command('sync').description('Inspect and retry failed archive messages');
+program.command('doctor <accountId>').alias('status')
+  .description('Read account coverage, sync freshness, capacity and recovery evidence as JSON; exit 2 when attention is required')
+  .action(async (accountId: string) => {
+    const { showHealth } = await import('./commands/health.js');
+    await showHealth(Number(accountId));
+  });
 const archive = program.command('archive').description('Inspect and read preserved originals from private local storage');
 archive.command('graph-recovery-log <accountId> <planHash>').description('Read a preserved Graph identity-recovery event')
   .action(async (accountId: string, planHash: string) => {

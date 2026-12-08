@@ -14,7 +14,8 @@ const HealthInputSchema = z.object({});
 
 // Output schema
 const HealthOutputSchema = z.object({
-  status: z.literal('healthy'),
+  status: z.enum(['responsive', 'storage-unavailable']),
+  scope: z.literal('server-liveness'),
   server: z.string(),
   version: z.string(),
   timestamp: z.string(),
@@ -29,7 +30,7 @@ const HealthOutputSchema = z.object({
 export const healthTool = secureTool({
   definition: {
     name: 'health_check',
-    description: 'Check if the IntentMail MCP server is running and healthy',
+    description: 'Check server liveness and storage connection; use mail_health for account coverage and recovery readiness',
     inputSchema: {
       type: 'object',
       properties: {},
@@ -43,15 +44,16 @@ export const healthTool = secureTool({
 
     // Build health response
     const health = {
-      status: 'healthy' as const,
+      status: isDatabaseOpen() ? 'responsive' as const : 'storage-unavailable' as const,
+      scope: 'server-liveness' as const,
       server: SERVER_NAME,
       version: SERVER_VERSION,
       timestamp: new Date().toISOString(),
       capabilities: {
         storage: isDatabaseOpen(),
-        gmail_connector: false, // Will be true once Gmail connector is implemented
-        outlook_connector: false, // Will be true once Outlook connector is implemented
-        rules_engine: false, // Will be true once rules engine is implemented
+        gmail_connector: true,
+        outlook_connector: true,
+        rules_engine: true,
       },
     };
 

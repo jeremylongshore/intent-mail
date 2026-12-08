@@ -10,6 +10,7 @@ const { resumeAccountSync } = await import('../../sync/schedule.js');
 const { initDatabase, closeDatabase, getDatabase } = await import('../../storage/database.js');
 const { listSyncFailures, retrySyncItem } = await import('../../sync/quarantine.js');
 const { runMigrations } = await import('../../storage/migrations.js');
+const { accountHealth } = await import('../../sync/health.js');
 const { createAccount, getAccountById } = await import('../../storage/services/account-storage.js');
 const { upsertEmail, getEmailByProviderMessageId } = await import('../../storage/services/email-storage.js');
 const { createAttachment, getAttachmentsByEmailId } = await import('../../storage/services/attachment-storage.js');
@@ -400,8 +401,10 @@ describe('folder-scoped Graph archive qualification', () => {
       return reply(200, { value: [...f.state.folders.values()].filter(x => ['sent', 'hidden', 'virtual'].includes(x.id)).map(x => ({ ...x, childFolderCount: 0 })) });
     };
     expect(await f.run({ maxPages: 1 })).toMatchObject({ caughtUp: false, phase: 'discover' });
+    expect(accountHealth(f.account.id)).toMatchObject({ coverage: { state: 'partial', phase: 'discover' } });
     expect(f.job().state.queue[0].link).toContain('$skiptoken=opaque%2B'); closeDatabase(); await initDatabase();
     expect(await f.finish({ maxPages: 3, maxMessages: 1 })).toMatchObject({ caughtUp: true, foldersTotal: 4, foldersCompleted: 4 });
+    expect(accountHealth(f.account.id)).toMatchObject({ coverage: { state: 'complete', folders: { complete: 4 } }, sync: { lastAttempt: { outcome: 'complete' }, lastDurableSuccessAt: expect.any(Number) } });
     for (const id of ['one', 'sent', 'nested', 'junk']) expect(f.email(id)).not.toBeNull();
     for (const id of ['inbox', 'sent', 'child', 'hidden']) expect(f.cursor(id)?.cursor).toMatchObject({ identity: 'immutable', phase: 'delta' });
     expect(listFolders(f.account.id).find(x => x.folderId === 'virtual')?.selected).toBe(false);

@@ -18,6 +18,7 @@ const { resumeAccountSync, getSyncSchedule } = await import('../sync/schedule.js
 const { initDatabase, closeDatabase, getDatabase } = await import('../storage/database.js');
 const { listSyncFailures, retrySyncItem } = await import('../sync/quarantine.js');
 const { runMigrations } = await import('../storage/migrations.js');
+const { accountHealth } = await import('../sync/health.js');
 const { createAccount, getAccountById } = await import('../storage/services/account-storage.js');
 const { saveImapProfile, getImapProfile } = await import('../storage/services/imap-profile.js');
 const { syncImapAccount, syncImapSession } = await import('./imap-sync.js');
@@ -52,8 +53,10 @@ describe('read-only incremental IMAP archive', () => {
     getDatabase().prepare('DELETE FROM archive_sources WHERE account_id=?').run(account.id);
     closeDatabase(); await initDatabase();
     expect(await syncImapAccount(account.id, { maxMessages: 1 })).toMatchObject({ caughtUp: false, messagesAdded: 0, messagesProcessed: 1 });
+    expect(accountHealth(account.id)).toMatchObject({ coverage: { state: 'partial' }, sync: { lastAttempt: { outcome: 'partial' } } });
     expect(listSourceArchives(account.id).items).toHaveLength(1);
     expect(await syncImapAccount(account.id)).toMatchObject({ caughtUp: true, messagesAdded: 0 });
+    expect(accountHealth(account.id)).toMatchObject({ coverage: { state: 'complete' }, sync: { lastAttempt: { outcome: 'complete' }, lastDurableSuccessAt: expect.any(Number) } });
     expect(listSourceArchives(account.id).items).toHaveLength(2); expect(emails(account.id)).toHaveLength(2);
     expect(getFolderCursor(account.id, 'INBOX')!.cursor).toMatchObject({ lastUid: (before.cursor as { lastUid: number }).lastUid });
   });

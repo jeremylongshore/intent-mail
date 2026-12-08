@@ -11,6 +11,7 @@ import { ALL_SCHEMA } from './schema.js';
 import { ACCOUNT_BACKENDS_AND_FOLDER_STATE } from './schema-v7.js';
 import { GROUPING_SCHEMA } from './schema-v21.js';
 import { GRAPH_RECOVERY_SCHEMA } from './schema-v22.js';
+import { HEALTH_OBSERVATIONS_SCHEMA } from './schema-v23.js';
 
 /**
  * Calculate SHA-256 checksum of SQL string
@@ -405,6 +406,7 @@ migrations.push({ version: 20, name: 'preserved_source_artifacts', checksum: '',
 
 migrations.push({ version: 21, name: 'reversible_message_groups', checksum: '', up: GROUPING_SCHEMA });
 migrations.push({ version: 22, name: 'graph_historical_copies', checksum: '', up: GRAPH_RECOVERY_SCHEMA });
+migrations.push({ version: 23, name: 'content_free_health_observations', checksum: '', up: HEALTH_OBSERVATIONS_SCHEMA });
 
 // Calculate checksums for all migrations
 migrations.forEach((migration) => {
