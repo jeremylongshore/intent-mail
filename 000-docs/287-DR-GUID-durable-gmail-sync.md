@@ -1,8 +1,10 @@
 # Durable Gmail archive synchronization
 
-Status: In development until the validation and publication evidence on
-`intent-mail-5fd` is complete. This guide describes the implementation in this
-change; synthetic qualification does not certify a live mailbox.
+Status: Existing implementation, qualified by `intent-mail-5fd` at source commit
+`154999ba684ec0481238b3cab977a737aedb8171`. Exact-source CI `48086469005` and
+Security `48086468364` passed. Local validation: 721 tests passed, three skipped;
+lint, typecheck, coverage and server/web builds passed. Synthetic qualification
+does not certify a live mailbox.
 
 ## Archive scope and entrypoints
 
