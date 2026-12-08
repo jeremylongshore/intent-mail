@@ -153,7 +153,7 @@ snapshot. It then uses a 45-second SQLite lease per account, a 20-second provide
 a 30-second waiter budget, and token/consent revision checks before persistence.
 Expired leases recover after a crashed worker. Refresh-token rotation is persisted
 atomically. Google SDK implicit refresh and Graph 401 retry use this coordinator;
-no network request holds a SQLite transaction open. Revocation during a request
+no mail-provider request holds a SQLite transaction open. Revocation during a request
 prevents its result from being stored or returned; prior effects cannot be undone.
 
 Synthetic tests cover scope separation, expiry, callback Host/state/replay,
