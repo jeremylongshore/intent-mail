@@ -1,0 +1,280 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-12-08",
+  "bead": "intent-mail-4pp",
+  "fixture": {
+    "version": "intentmail-synthetic-v1",
+    "seed": "operator-comparison-v1",
+    "messages": 120,
+    "accounts": [
+      "personal",
+      "business",
+      "work"
+    ],
+    "foldersPerAccount": 4,
+    "messagesHash": "68a6f3e5d7216057693ea82c5852fe07d42b2a17b51fd6ab3647728d898ae7e4",
+    "originalHashMultisetSha256": "bb0876727b64ff39e827a6613f7cb99d27dea9ed932426cf7716510961b07ccb",
+    "dovecotImage": "dovecot/dovecot@sha256:6b9904b24238f93539a54e409a0b93afe19fe03775844102a17b45a79e2d4ff5",
+    "dovecotVersion": "2.4.5 (0cbb641)"
+  },
+  "intentmail": {
+    "source": "592246b9f783c3b9c1c7f104154456a4f2098289",
+    "version": "0.5.1 plus main",
+    "runtime": "compiled bin/intentmail.js and dist/index.js; Node 22.23.1",
+    "synced": 120,
+    "searchMatches": 14,
+    "originalExportAvailable": false,
+    "recoveredParsedMessages": 120,
+    "recoveryScope": "Cold SQLite copy, new directory and new CLI processes on the same host; clean-host packaging not qualified",
+    "singleColdSearchMs": [
+      3154,
+      1892,
+      2332
+    ]
+  },
+  "pimalaya": {
+    "himalaya": "himalaya v3.0.0 +gmail +imap +jmap +maildir +mbox +msgraph +pimdir +rustls-ring +sieve +smtp\nbuild: linux musl x86_64\ngit: nix-flake-20261126162934, rev 24f28e0f0a98d646cc72f68680891e8e1aa5ff29",
+    "himalayaBinarySha256": "34c7652c17cea256874144ac203606509a800a720f6b59c7efe804f7be735804",
+    "neverest": "1.0.0",
+    "neverestSource": "83115f3a1e07f74d51ae2a648d3873100e9a4e41",
+    "synced": 120,
+    "searchMatches": 14,
+    "exactOriginalExports": 120,
+    "restoredOriginalsVerified": 120,
+    "recoveryNetwork": "none",
+    "singleColdSearchMs": [
+      53.15,
+      42.19,
+      50.61
+    ]
+  },
+  "mailarchiver": {
+    "version": "2611.3",
+    "source": "c9c3a9604810949f587472316476a2f38d9da5ee",
+    "image": "s1t5/mailarchiver@sha256:5d1e1a2b210f92186aade29bfecbac9001733ae9f51ea7a8375c9d23df24caaa",
+    "postgres": "postgres@sha256:cc4e2396139bef278ab10859a6c70354cdf388d845381a01ca0aadce12f104c0",
+    "synced": 120,
+    "searchMatches": 14,
+    "exactOriginalExports": 120,
+    "restoredOriginalsVerified": 120,
+    "recoveryScope": "Fresh containers with restored PostgreSQL dump and Data Protection keys, no provider connectivity; same Docker host",
+    "singleWarmHttpSearchMs": 27.08,
+    "restScope": {
+      "visibleAccountIds": [
+        1
+      ],
+      "visibleMessages": 40,
+      "foreignFoldersStatus": 404,
+      "foreignSearchStatus": 200,
+      "foreignSearchBody": {
+        "items": [],
+        "page": 1,
+        "pageSize": 20,
+        "totalItems": 0,
+        "totalPages": 0
+      }
+    }
+  },
+  "mcp": {
+    "pimalaya": {
+      "toolNames": [
+        "account_capability",
+        "mailbox_list",
+        "envelope_list",
+        "envelope_search",
+        "message_read",
+        "message_compose",
+        "message_reply",
+        "message_forward",
+        "attachment_list",
+        "attachment_download"
+      ],
+      "probes": [
+        {
+          "tool": "envelope_list",
+          "arguments": {
+            "mailbox": "personal/imap/INBOX",
+            "page-size": 100
+          },
+          "rejected": null,
+          "isError": false,
+          "responseSha256": "b6248d887224225556fd36629d2d1df52addefcfabae80ad51df5dbfedd8cabb"
+        },
+        {
+          "tool": "envelope_list",
+          "arguments": {
+            "mailbox": "work/imap/INBOX"
+          },
+          "rejected": null,
+          "isError": true,
+          "responseSha256": "1740aa501eaa1d6cf76cc3756ab9355529baf22ed51b1cd2519cf3050586bece"
+        },
+        {
+          "tool": "message_read",
+          "arguments": {
+            "mailbox": "work/imap/Archive",
+            "message-id": "97"
+          },
+          "rejected": null,
+          "isError": true,
+          "responseSha256": "4df3eba26cc163a6c1afdf39cc29065631c4629105d0932b2341307f6984cf76"
+        },
+        {
+          "tool": "message_read",
+          "arguments": {
+            "mailbox": "personal/imap/INBOX",
+            "message-id": "97"
+          },
+          "rejected": null,
+          "isError": true,
+          "responseSha256": "dc63731268c9cf04fa4b775758bb22594eeda9db52c49a7abfe898b4d002c1d5"
+        },
+        {
+          "tool": "envelope_list",
+          "arguments": {
+            "account": "work"
+          },
+          "rejected": null,
+          "isError": true,
+          "responseSha256": "e11a03ec0b86d21e61c17c856c414271ffc1e14d59b4d0d069d9259db618fbb2"
+        },
+        {
+          "tool": "message_send",
+          "arguments": {},
+          "rejected": "MCP error -32602: Unknown tool: message_send",
+          "isError": false,
+          "responseSha256": null
+        }
+      ]
+    },
+    "mailarchiver": {
+      "toolNames": [
+        "get_email_raw",
+        "get_attachment",
+        "get_email_eml",
+        "search_emails",
+        "get_email",
+        "list_folders",
+        "list_accounts"
+      ],
+      "probes": [
+        {
+          "tool": "list_accounts",
+          "arguments": {},
+          "rejected": null,
+          "isError": false,
+          "responseSha256": "a806fbfa7180a1ff5ce7e2bea6337edb3bccaa6c964da7bff802673d2ac8a031"
+        },
+        {
+          "tool": "search_emails",
+          "arguments": {
+            "q": "subject:invoice",
+            "pageSize": 100
+          },
+          "rejected": null,
+          "isError": false,
+          "responseSha256": "01ef8003c0c9cc83edcbc1d3c0c885b2614ae2331a11c1e4488de10c5ff95997"
+        },
+        {
+          "tool": "search_emails",
+          "arguments": {
+            "accountId": 3
+          },
+          "rejected": null,
+          "isError": false,
+          "responseSha256": "9158dcc6dbd3327a8f4fee7195e6e57890666e598e6a9e547a072b7dc54c5e5c"
+        },
+        {
+          "tool": "get_email_raw",
+          "arguments": {
+            "id": 74
+          },
+          "rejected": null,
+          "isError": true,
+          "responseSha256": "d36ad81c11d461b57a1d7c183fb3059e3ca1c5b09a96a9cf4fbcb673a2d7c3bf"
+        },
+        {
+          "tool": "mail_send",
+          "arguments": {},
+          "rejected": "MCP error -32602: Unknown tool: 'mail_send'",
+          "isError": false,
+          "responseSha256": null
+        }
+      ]
+    },
+    "intentmail": {
+      "toolNames": [
+        "health_check",
+        "mail_list_accounts",
+        "mail_sync_stats",
+        "mail_search",
+        "mail_get_thread",
+        "mail_list_labels",
+        "mail_list_attachments",
+        "mail_get_attachment",
+        "mail_list_rules",
+        "mail_get_audit_log",
+        "mail_parse_query",
+        "mail_attachment_stats",
+        "mail_find_duplicates",
+        "mail_list_staged",
+        "mail_deletion_log",
+        "mail_analytics_summary",
+        "mail_analytics_query",
+        "mail_watch_status",
+        "mail_list_folders"
+      ],
+      "probes": [
+        {
+          "tool": "mail_search",
+          "arguments": {
+            "query": "subject:invoice",
+            "limit": 100
+          },
+          "rejected": null,
+          "isError": false,
+          "responseSha256": "4dcd6ee1df2549853f846f336afa9316f33b4b9c7316b4022fad039ca1d74ddf"
+        },
+        {
+          "tool": "mail_search",
+          "arguments": {
+            "accountId": 3
+          },
+          "rejected": "MCP error -32603: Access denied",
+          "isError": false,
+          "responseSha256": null
+        },
+        {
+          "tool": "mail_send",
+          "arguments": {},
+          "rejected": "MCP error -32603: Access denied",
+          "isError": false,
+          "responseSha256": null
+        }
+      ]
+    }
+  },
+  "provider": {
+    "unchangedMessages": 120,
+    "checkedFolders": 12,
+    "observedCommandCounts": {
+      "AUTHENTICATE": 33,
+      "ENABLE": 21,
+      "LIST": 114,
+      "SELECT": 14,
+      "UID SEARCH": 72,
+      "UID FETCH": 384,
+      "NAMESPACE": 18,
+      "EXAMINE": 63,
+      "LOGOUT": 18
+    },
+    "scope": "Combined collector traffic across comparison attempts; setup and flag inspection used separate direct connection"
+  },
+  "limitations": [
+    "120-message smoke exercise, not the 100k/1m benchmark",
+    "IMAP only; no live OAuth accounts",
+    "No consenting human usability sessions supplied; human usability unknown",
+    "Cold CLI and warm HTTP timings are not comparable percentiles",
+    "Restore containers share the original Docker host; machine-loss and encrypted offsite restore not qualified"
+  ]
+}
