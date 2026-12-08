@@ -1,4 +1,5 @@
 import { safeDiagnostic } from '../security/diagnostics.js';
+import { buildApplicationTask, type ApplicationTask } from './application-task.js';
 import { requireAccess } from '../security/access.js';
 import { CLOUD_PROVIDERS, currentLocalModel, requireModelPolicy, DisclosureDeniedError, rethrowDisclosure, type ModelProvider } from '../security/content-policy.js';
 import type {
@@ -309,6 +310,12 @@ export class MultiProviderRouter implements AIProvider {
       (provider) => provider.generateDraft(context),
       'generateDraft'
     );
+  }
+
+  async runTask(task: ApplicationTask): Promise<string> {
+    requireAccess('read', 'ai');
+    buildApplicationTask(task); // Reject invalid/oversized tasks before provider discovery or fallback.
+    return this.executeWithFallback(provider => provider.runTask(task), 'runTask');
   }
 
   async summarize(emails: Email[]): Promise<string> {

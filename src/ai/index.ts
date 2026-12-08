@@ -20,6 +20,7 @@ export {
   getProvider,
   getProviderConfig,
 } from './provider.js';
+export type { ApplicationTask } from './application-task.js';
 
 export { VertexAIProvider } from './vertex.js';
 export { OpenAIProvider } from './openai.js';

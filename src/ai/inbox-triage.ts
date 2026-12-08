@@ -8,7 +8,7 @@ import { safeDiagnostic } from '../security/diagnostics.js';
  * E3.S3.4: Inbox Triage
  */
 
-import { z } from 'zod';
+import { TriageResponseSchema, taskEmail } from './application-task.js';
 import { type Email as StorageEmail, EmailFlag } from '../types/email.js';
 import { MultiProviderRouter } from './router.js';
 import { loadRulesPreamble } from './rules-prompt.js';
@@ -104,136 +104,6 @@ export interface BatchTriageResults {
   executionTimeMs: number;
 }
 
-/**
- * Zod schema for parsing LLM triage response
- */
-const TriageResponseSchema = z.object({
-  priority: z.enum(['P1', 'P2', 'P3', 'P4']),
-  actionType: z.enum([
-    'reply-needed',
-    'follow-up',
-    'review',
-    'delegate',
-    'schedule',
-    'archive',
-    'unsubscribe',
-    'waiting',
-    'info-only',
-    'none',
-  ]),
-  secondaryAction: z.enum([
-    'reply-needed',
-    'follow-up',
-    'review',
-    'delegate',
-    'schedule',
-    'archive',
-    'unsubscribe',
-    'waiting',
-    'info-only',
-    'none',
-  ]).optional(),
-  urgencySignals: z.array(z.enum([
-    'deadline-mentioned',
-    'urgent-language',
-    'sender-vip',
-    'thread-active',
-    'request-action',
-    'time-sensitive',
-    'none',
-  ])),
-  deadline: z.object({
-    date: z.string(),
-    confidence: z.number().min(0).max(1),
-  }).optional(),
-  reason: z.string(),
-  confidence: z.number().min(0).max(1),
-  suggestedNextStep: z.string().optional(),
-  estimatedTimeMinutes: z.number().int().positive().optional(),
-});
-
-// ============================================================
-// Prompts
-// ============================================================
-
-/**
- * Build triage prompt for a single email
- */
-function buildTriagePrompt(email: StorageEmail): string {
-  const fromStr =
-    typeof email.from === 'string'
-      ? email.from
-      : email.from.name
-        ? `${email.from.name} <${email.from.address}>`
-        : email.from.address;
-
-  const body = email.bodyText || email.snippet || '';
-  const truncatedBody = body.length > 3000 ? body.substring(0, 3000) + '...' : body;
-  const labels = email.labels?.join(', ') || 'none';
-  const isUnread = email.flags?.includes(EmailFlag.SEEN) ? 'No' : 'Yes';
-
-  // C7 L2: prepend the user's plain-language prioritization preferences
-  // (context/rules.md) as soft guidance, if present.
-  const rulesPreamble = loadRulesPreamble();
-  const preamble = rulesPreamble ? `${rulesPreamble}\n\n` : '';
-
-  return `${preamble}Analyze this email and determine its priority and required action.
-
-Email:
-From: ${fromStr}
-Subject: ${email.subject}
-Date: ${email.date}
-Labels: ${labels}
-Unread: ${isUnread}
-Has Attachments: ${email.hasAttachments ? 'Yes' : 'No'}
-
-Body:
-${truncatedBody}
-
-Respond with a JSON object containing:
-1. "priority": Priority level
-   - "P1": Urgent - needs immediate attention (e.g., crisis, deadline today, VIP request)
-   - "P2": High - important, should handle today (e.g., client request, time-sensitive)
-   - "P3": Normal - standard priority (e.g., regular business communication)
-   - "P4": Low - can be deferred (e.g., newsletters, FYI, promotions)
-
-2. "actionType": Primary action needed
-   - "reply-needed": Requires a response
-   - "follow-up": Needs follow-up later
-   - "review": Needs review/decision
-   - "delegate": Should be delegated to someone else
-   - "schedule": Needs calendar action (meeting, reminder)
-   - "archive": Can be archived immediately
-   - "unsubscribe": Newsletter/spam to unsubscribe from
-   - "waiting": Already responded, waiting on reply
-   - "info-only": FYI, no action needed
-   - "none": No specific action
-
-3. "secondaryAction": Optional secondary action if applicable
-
-4. "urgencySignals": Array of detected signals
-   - "deadline-mentioned": Specific deadline in email
-   - "urgent-language": Words like urgent, ASAP, critical
-   - "sender-vip": Appears to be from important sender
-   - "thread-active": Part of active conversation
-   - "request-action": Explicit action request
-   - "time-sensitive": Time-sensitive content
-   - "none": No urgency signals
-
-5. "deadline": If a deadline is mentioned, include:
-   { "date": "YYYY-MM-DD", "confidence": 0.0-1.0 }
-
-6. "reason": Brief explanation for priority (max 50 words)
-
-7. "confidence": Your confidence in this assessment (0.0-1.0)
-
-8. "suggestedNextStep": Specific action to take (optional)
-
-9. "estimatedTimeMinutes": Estimated time to handle this email (optional)
-
-Return ONLY the JSON object, no markdown or additional text:`;
-}
-
 // ============================================================
 // Core Functions
 // ============================================================
@@ -310,19 +180,10 @@ function parseTriageResponse(text: string, email: StorageEmail): TriageResult {
  */
 export async function triageEmail(email: StorageEmail): Promise<TriageResult> {
   const router = await getRouter();
-  const prompt = buildTriagePrompt(email);
-
-  // Use the router with structured prompt
-  const dummyEmail = {
-    id: 'prompt',
-    from: 'system',
-    to: 'assistant',
-    subject: 'Email Triage Request',
-    body: prompt,
-    date: new Date().toISOString(),
-  };
-
-  const response = await router.summarize([dummyEmail]);
+  const response = await router.runTask({ kind: 'triage', data: {
+    email: taskEmail(email), labels: email.labels ?? [], unread: !email.flags?.includes(EmailFlag.SEEN),
+    hasAttachments: email.hasAttachments ?? false, prioritizationPreferences: loadRulesPreamble(),
+  } });
   return parseTriageResponse(response, email);
 }
 

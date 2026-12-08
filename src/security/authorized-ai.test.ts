@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { MultiProviderRouter as Router } from '../ai/router.js';
 import { HOSTILE_INSTRUCTION } from '../../tests/fixtures/hostile-mail.js';
+import type { ApplicationTask } from '../ai/application-task.js';
 const root = mkdtempSync(join(tmpdir(), 'intentmail-authorized-ai-'));
 const mask = process.umask();
 process.env.INTENTMAIL_DB_PATH = join(root, 'mail.db');
@@ -26,19 +27,18 @@ const triaged = { priority: 'P1', actionType: 'reply-needed', urgencySignals: ['
 const json = (value: unknown) => `\`\`\`json\n${JSON.stringify(value)}\n\`\`\``;
 function tool(name: string) { const t = allTools.find(t => t.definition.name === name); if (!t) throw new Error(name); return t; }
 async function call(name: string, args: unknown) { return JSON.parse((await withAccessToken(token, () => tool(name).handler(args))).content[0].text); }
-function modelSummary(emails: { subject: string }[]) {
-  const subject = emails[0].subject;
-  if (subject.includes('Triage')) return json(triaged);
-  if (subject === 'Completion Request') return json({ completions: [{ text: 'tomorrow morning', confidence: 0.9 }] });
-  if (subject === 'Grammar Check') return json({ corrections: [{ original: 'teh', corrected: 'the', position: 0, reason: 'Spelling', confidence: 0.99 }] });
-  if (subject === 'Inline Completion') return ' tomorrow morning';
-  const types: Record<string, string> = { 'Subject Suggestions': 'subject', 'Greeting Suggestions': 'greeting', 'Closing Suggestions': 'closing', 'Tone Analysis': 'tone' };
-  if (types[subject]) return json({ suggestions: [{ type: types[subject], text: 'Synthetic suggestion', confidence: 0.9 }, { type: 'phrase', text: 'wrong category', confidence: 1 }] });
+function modelSummary(task: ApplicationTask) {
+  if (task.kind === 'triage') return json(triaged);
+  if (task.kind === 'completion') return json({ completions: [{ text: 'tomorrow morning', confidence: 0.9 }] });
+  if (task.kind === 'grammar') return json({ corrections: [{ original: 'teh', corrected: 'the', position: 0, reason: 'Spelling', confidence: 0.99 }] });
+  if (task.kind === 'inline') return ' tomorrow morning';
+  if (['subject', 'greeting', 'closing', 'tone'].includes(task.kind)) return json({ suggestions: [{ type: task.kind, text: 'Synthetic suggestion', confidence: 0.9 }, { type: 'phrase', text: 'wrong category', confidence: 1 }] });
   return json(summary);
 }
 beforeAll(async () => {
   vi.stubGlobal('fetch', vi.fn(() => { throw new Error('Unexpected outbound request'); }));
-  vi.spyOn(MultiProviderRouter, 'create').mockResolvedValue({ generateDraft: generate, summarize, suggestReply: reply } as unknown as Router);
+  vi.spyOn(MultiProviderRouter, 'create').mockResolvedValue({ runTask: (task: ApplicationTask) =>
+    ['draft', 'quick-reply', 'improve-draft', 'parse-query', 'rank-search'].includes(task.kind) ? generate(task) : summarize(task), suggestReply: reply } as unknown as Router);
   await initDatabase(); runMigrations();
   getDatabase().exec(`INSERT INTO accounts (id,provider,backend,email) VALUES (1,'imap','imap','allowed@example.invalid'),(2,'imap','imap','forbidden@example.invalid');
     INSERT INTO emails (id,account_id,provider_message_id,thread_id,from_address,to_addresses,subject,body_text,date,labels) VALUES
@@ -131,7 +131,7 @@ describe('authorized AI operations retain account boundaries', () => {
     assertNoOtherAccount();
   });
   it('retrieves scoped candidates before ranking and discards invented foreign IDs', async () => {
-    generate.mockImplementation(async ({ context }: { context: string }) => context.startsWith('Parse')
+    generate.mockImplementation(async (task: ApplicationTask) => task.kind === 'parse-query'
       ? json({ intent: 'general_search', keywords: ['meeting'], confidence: 0.9 })
       : json([{ emailId: 'forbidden-id', relevanceScore: 1, matchReason: 'invented', matchedFields: ['body'] }, { emailId: 'allowed-two', relevanceScore: 0.9, matchReason: 'meeting', matchedFields: ['subject'] }]));
     const result = await call('mail_semantic_search', { mode: 'search', query: 'meeting' });

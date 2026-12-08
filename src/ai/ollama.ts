@@ -1,3 +1,4 @@
+import { buildApplicationTask, type ApplicationTask } from './application-task.js';
 import { MAIL_DATA_POLICY } from '../security/untrusted-content.js';
 import { safeDiagnostic } from '../security/diagnostics.js';
 import { currentLocalModel, DisclosureDeniedError, rethrowDisclosure } from '../security/content-policy.js';
@@ -47,7 +48,7 @@ export class OllamaProvider implements AIProvider {
     if (this.host !== policy.endpoint || this.model !== policy.model) throw new DisclosureDeniedError();
   }
 
-  private async generate(prompt: string): Promise<string> {
+  private async generate(prompt: string, system = MAIL_DATA_POLICY, maxOutputTokens?: number): Promise<string> {
     this.assertConfiguration();
     const request = modelFetch('ollama');
     // Check installed model metadata without disclosing prompt/mail content.
@@ -62,7 +63,8 @@ export class OllamaProvider implements AIProvider {
       body: JSON.stringify({
         model: this.model,
         prompt,
-        system: MAIL_DATA_POLICY,
+        system,
+        ...(maxOutputTokens === undefined ? {} : { options: { num_predict: maxOutputTokens } }),
         stream: false,
       }),
     });
@@ -74,6 +76,12 @@ export class OllamaProvider implements AIProvider {
     const data = await response.json() as OllamaResponse;
     this.assertConfiguration();
     return data.response;
+  }
+
+  async runTask(task: ApplicationTask): Promise<string> {
+    this.assertConfiguration();
+    const { system, user } = buildApplicationTask(task);
+    return this.generate(user, system, 2000);
   }
 
   async generateDraft(context: EmailContext): Promise<string> {

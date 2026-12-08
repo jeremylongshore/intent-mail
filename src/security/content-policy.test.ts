@@ -30,6 +30,7 @@ const providers: AIProvider[] = [new OpenAIProvider({ apiKey: 'synthetic' }), ne
   new VertexAIProvider({ project: 'fixture', location: 'us-central1', model: 'fixture-model' }),
   new OllamaProvider({ host: localModel.endpoint, model: localModel.model })];
 const calls: [string, (p: AIProvider) => Promise<unknown>][] = [
+  ['application task', p => p.runTask({ kind: 'grammar', data: { draft: canary } })],
   ['draft', p => p.generateDraft({ context: canary })], ['summary', p => p.summarize([email])],
   ['search', p => p.search('fixture', [email])], ['reply', p => p.suggestReply({ id: 'thread', subject: 'fixture', messages: [email] })],
 ];

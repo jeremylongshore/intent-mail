@@ -54,11 +54,10 @@ revalidates access after execution. A read/AI/draft credential cannot acquire
 send, write, export, another account, or a shell tool by quoting model output.
 Already-granted capabilities remain available for explicit authorized actions.
 
-Structured AI request fidelity remains a separate release blocker,
-`intent-mail-93v.1`: several existing wrappers encode application prompts in dummy
-email bodies that the provider subsequently truncates. The adversarial tests here
-prove application authorization despite compromised output; they do not establish
-the quality or completeness of those model requests.
+Structured AI request fidelity is tracked separately in `intent-mail-93v.1` and
+[guide 301](301-DR-GUID-structured-ai-task-contracts.md). The adversarial tests here
+prove application authorization despite compromised output; the separate task
+qualification verifies the provider request payloads.
 
 Ink renders mail through a text wrapper that escapes terminal control sequences
 before trusted UI formatting. This includes OSC clipboard sequences, clear-screen

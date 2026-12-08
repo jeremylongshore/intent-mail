@@ -1,3 +1,4 @@
+import { buildApplicationTask, type ApplicationTask } from './application-task.js';
 import { MAIL_DATA_POLICY } from '../security/untrusted-content.js';
 import { requireModelPolicy, rethrowDisclosure } from '../security/content-policy.js';
 import { modelFetch } from '../security/model-transport.js';
@@ -44,6 +45,16 @@ export class AnthropicProvider implements AIProvider {
   private extractText(response: Anthropic.Message): string {
     const textBlock = response.content.find((block) => block.type === 'text');
     return textBlock?.type === 'text' ? textBlock.text : '';
+  }
+
+  async runTask(task: ApplicationTask): Promise<string> {
+    requireModelPolicy(this.name);
+    const { system, user } = buildApplicationTask(task);
+    const response = await this.client.messages.create({
+      model: this.model, system, messages: [{ role: 'user', content: user }], max_tokens: 2000,
+    });
+    requireModelPolicy(this.name);
+    return response.content.filter(block => block.type === 'text').map(block => block.text).join('');
   }
 
   async generateDraft(context: EmailContext): Promise<string> {

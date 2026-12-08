@@ -11,7 +11,8 @@ import { safeDiagnostic } from '../security/diagnostics.js';
 import { z } from 'zod';
 import type { Email as StorageEmail } from '../types/email.js';
 import { MultiProviderRouter } from './router.js';
-import { getToneDescription, type DraftTone } from './draft-generator.js';
+import type { DraftTone } from './draft-generator.js';
+import { CompletionResponseSchema, GrammarResponseSchema, PhraseSuggestionSchema, taskEmail } from './application-task.js';
 
 // ============================================================
 // Types and Schemas
@@ -93,41 +94,6 @@ export interface ComposeSuggestionsResult {
   executionTimeMs: number;
 }
 
-/**
- * Zod schema for LLM completion response
- */
-const CompletionResponseSchema = z.object({
-  completions: z.array(z.object({
-    text: z.string(),
-    confidence: z.number().min(0).max(1),
-  })),
-});
-
-/**
- * Zod schema for grammar check response
- */
-const GrammarResponseSchema = z.object({
-  corrections: z.array(z.object({
-    original: z.string(),
-    corrected: z.string(),
-    position: z.number().int().nonnegative(),
-    reason: z.string(),
-    confidence: z.number().min(0).max(1),
-  })),
-});
-
-/**
- * Zod schema for phrase suggestions response
- */
-const PhraseSuggestionSchema = z.object({
-  suggestions: z.array(z.object({
-    type: z.enum(['completion', 'grammar', 'tone', 'phrase', 'subject', 'greeting', 'closing', 'action']),
-    text: z.string(),
-    reason: z.string().optional(),
-    confidence: z.number().min(0).max(1),
-  })),
-});
-
 // ============================================================
 // Core Functions
 // ============================================================
@@ -143,27 +109,6 @@ async function getRouter(): Promise<MultiProviderRouter> {
     routerInstance = await MultiProviderRouter.create();
   }
   return routerInstance;
-}
-
-/**
- * Format email context for prompts
- */
-function formatEmailContext(email: StorageEmail): string {
-  const fromStr =
-    typeof email.from === 'string'
-      ? email.from
-      : email.from.name
-        ? `${email.from.name} <${email.from.address}>`
-        : email.from.address;
-
-  const body = email.bodyText || email.snippet || '';
-  const truncatedBody = body.length > 1500 ? body.substring(0, 1500) + '...' : body;
-
-  return `From: ${fromStr}
-Subject: ${email.subject}
-Date: ${email.date}
----
-${truncatedBody}`;
 }
 
 /**
@@ -238,60 +183,9 @@ export async function getCompletions(
 ): Promise<Suggestion[]> {
   const router = await getRouter();
   const cursorPos = context.cursorPosition ?? context.body.length;
-  const { before, currentLine } = getTextAroundCursor(context.body, cursorPos);
-
-  // Build prompt for completions
-  let prompt = `Complete the email sentence naturally.
-
-CURRENT EMAIL DRAFT:
-${context.body.substring(0, cursorPos)}|CURSOR|${context.body.substring(cursorPos)}
-
-The cursor (|CURSOR|) marks where text should be inserted.
-Current partial line: "${currentLine}"
-Text before cursor: "...${before.slice(-100)}"
-
-`;
-
-  // Add reply context if available
-  if (context.replyTo) {
-    prompt += `\nREPLYING TO:
-${formatEmailContext(context.replyTo)}
-
-`;
-  }
-
-  // Add tone guidance
-  if (context.tone) {
-    prompt += `TONE: ${context.tone}
-${getToneDescription(context.tone)}
-
-`;
-  }
-
-  prompt += `Generate ${count} natural completions for the current sentence or thought.
-Keep completions concise (under 50 words each).
-Match the tone and style of the existing text.
-
-Respond with JSON:
-{
-  "completions": [
-    { "text": "completion 1", "confidence": 0.0-1.0 },
-    { "text": "completion 2", "confidence": 0.0-1.0 },
-    { "text": "completion 3", "confidence": 0.0-1.0 }
-  ]
-}`;
-
-  const dummyEmail = {
-    id: 'prompt',
-    from: 'system',
-    to: 'assistant',
-    subject: 'Completion Request',
-    body: prompt,
-    date: new Date().toISOString(),
-  };
 
   try {
-    const response = await router.summarize([dummyEmail]);
+    const response = await router.runTask({ kind: 'completion', data: { draft: context.body, cursorPosition: cursorPos, count, replyTo: context.replyTo ? taskEmail(context.replyTo, 1500) : undefined, tone: context.tone } });
     const parsed = parseJsonResponse(response, CompletionResponseSchema);
 
     return parsed.completions.map((c) => ({
@@ -315,40 +209,8 @@ export async function checkGrammar(
 ): Promise<Suggestion[]> {
   const router = await getRouter();
 
-  const prompt = `Check this email draft for grammar, spelling, and punctuation errors.
-
-EMAIL DRAFT:
-${body}
-
-Identify any errors and provide corrections.
-Only flag clear errors, not style preferences.
-
-Respond with JSON:
-{
-  "corrections": [
-    {
-      "original": "the error text",
-      "corrected": "the corrected text",
-      "position": <character offset in the text>,
-      "reason": "why this is an error",
-      "confidence": 0.0-1.0
-    }
-  ]
-}
-
-If no errors found, return: { "corrections": [] }`;
-
-  const dummyEmail = {
-    id: 'prompt',
-    from: 'system',
-    to: 'assistant',
-    subject: 'Grammar Check',
-    body: prompt,
-    date: new Date().toISOString(),
-  };
-
   try {
-    const response = await router.summarize([dummyEmail]);
+    const response = await router.runTask({ kind: 'grammar', data: { draft: body } });
     const parsed = parseJsonResponse(response, GrammarResponseSchema);
 
     return parsed.corrections.map((c) => ({
@@ -374,46 +236,9 @@ export async function suggestSubjects(
 ): Promise<Suggestion[]> {
   const router = await getRouter();
 
-  let prompt = `Generate subject line suggestions for this email.
-
-EMAIL BODY:
-${context.body}
-
-`;
-
-  if (context.replyTo) {
-    prompt += `REPLYING TO:
-Subject: ${context.replyTo.subject}
-${context.replyTo.snippet || ''}
-
-`;
-  }
-
-  prompt += `Generate ${count} effective subject lines that:
-- Summarize the email content
-- Are concise (under 60 characters ideally)
-- Are clear and specific
-- Use appropriate tone
-
-Respond with JSON:
-{
-  "suggestions": [
-    { "type": "subject", "text": "Subject line 1", "confidence": 0.0-1.0 },
-    { "type": "subject", "text": "Subject line 2", "confidence": 0.0-1.0 }
-  ]
-}`;
-
-  const dummyEmail = {
-    id: 'prompt',
-    from: 'system',
-    to: 'assistant',
-    subject: 'Subject Suggestions',
-    body: prompt,
-    date: new Date().toISOString(),
-  };
-
   try {
-    const response = await router.summarize([dummyEmail]);
+    const response = await router.runTask({ kind: 'subject', data: { draft: context.body, count,
+      replySubject: context.replyTo?.subject.slice(0, 300), replySnippet: context.replyTo?.snippet?.slice(0, 1000) } });
     const parsed = parseJsonResponse(response, PhraseSuggestionSchema);
 
     return parsed.suggestions
@@ -437,39 +262,9 @@ export async function suggestGreetings(
   context: ComposeContext
 ): Promise<Suggestion[]> {
   const router = await getRouter();
-  const recipient = context.to?.[0] || 'the recipient';
-  const tone = context.tone || 'professional';
-
-  const prompt = `Suggest appropriate greeting/salutation options for an email.
-
-RECIPIENT: ${recipient}
-TONE: ${tone}
-${getToneDescription(tone)}
-
-${context.replyTo ? `This is a REPLY to an email from: ${typeof context.replyTo.from === 'string' ? context.replyTo.from : context.replyTo.from.address}` : 'This is a NEW email.'}
-
-Generate 4-5 greeting options appropriate for the context and tone.
-Include both formal and semi-formal options.
-
-Respond with JSON:
-{
-  "suggestions": [
-    { "type": "greeting", "text": "Hi [Name],", "confidence": 0.0-1.0 },
-    { "type": "greeting", "text": "Dear [Name],", "confidence": 0.0-1.0 }
-  ]
-}`;
-
-  const dummyEmail = {
-    id: 'prompt',
-    from: 'system',
-    to: 'assistant',
-    subject: 'Greeting Suggestions',
-    body: prompt,
-    date: new Date().toISOString(),
-  };
 
   try {
-    const response = await router.summarize([dummyEmail]);
+    const response = await router.runTask({ kind: 'greeting', data: { recipient: context.to?.[0] || 'the recipient', tone: context.tone || 'professional', replyFrom: context.replyTo ? taskEmail(context.replyTo).from : undefined } });
     const parsed = parseJsonResponse(response, PhraseSuggestionSchema);
 
     return parsed.suggestions
@@ -499,37 +294,10 @@ export async function suggestClosings(
   context: ComposeContext
 ): Promise<Suggestion[]> {
   const router = await getRouter();
-  const tone = context.tone || 'professional';
   const senderName = context.senderName || '[Your Name]';
 
-  const prompt = `Suggest appropriate closing/sign-off options for an email.
-
-TONE: ${tone}
-${getToneDescription(tone)}
-SENDER NAME: ${senderName}
-
-Generate 4-5 closing options appropriate for the tone.
-Include the sender name in the closing.
-
-Respond with JSON:
-{
-  "suggestions": [
-    { "type": "closing", "text": "Best regards,\\n${senderName}", "confidence": 0.0-1.0 },
-    { "type": "closing", "text": "Thanks,\\n${senderName}", "confidence": 0.0-1.0 }
-  ]
-}`;
-
-  const dummyEmail = {
-    id: 'prompt',
-    from: 'system',
-    to: 'assistant',
-    subject: 'Closing Suggestions',
-    body: prompt,
-    date: new Date().toISOString(),
-  };
-
   try {
-    const response = await router.summarize([dummyEmail]);
+    const response = await router.runTask({ kind: 'closing', data: { senderName, tone: context.tone || 'professional' } });
     const parsed = parseJsonResponse(response, PhraseSuggestionSchema);
 
     return parsed.suggestions
@@ -559,42 +327,8 @@ export async function suggestToneAdjustments(
 ): Promise<Suggestion[]> {
   const router = await getRouter();
 
-  const prompt = `Analyze this email draft and suggest tone adjustments to make it more ${targetTone}.
-
-CURRENT DRAFT:
-${body}
-
-TARGET TONE: ${targetTone}
-${getToneDescription(targetTone)}
-
-Identify specific phrases that could be adjusted to better match the target tone.
-Provide alternative phrasing for each.
-
-Respond with JSON:
-{
-  "suggestions": [
-    {
-      "type": "tone",
-      "text": "suggested replacement phrase",
-      "reason": "the original phrase and why it should change",
-      "confidence": 0.0-1.0
-    }
-  ]
-}
-
-If the draft already matches the target tone well, return: { "suggestions": [] }`;
-
-  const dummyEmail = {
-    id: 'prompt',
-    from: 'system',
-    to: 'assistant',
-    subject: 'Tone Analysis',
-    body: prompt,
-    date: new Date().toISOString(),
-  };
-
   try {
-    const response = await router.summarize([dummyEmail]);
+    const response = await router.runTask({ kind: 'tone', data: { draft: body, targetTone } });
     const parsed = parseJsonResponse(response, PhraseSuggestionSchema);
 
     return parsed.suggestions
@@ -686,25 +420,8 @@ export async function getInlineSuggestion(
     return null;
   }
 
-  const prompt = `Complete this sentence naturally with 5-15 words:
-"${partialText}"
-
-${context?.tone ? `Use ${context.tone} tone.` : ''}
-${context?.replyTo ? `Context: Replying to email about "${context.replyTo.subject}"` : ''}
-
-Respond with ONLY the completion text (no quotes, no explanation):`;
-
-  const dummyEmail = {
-    id: 'prompt',
-    from: 'system',
-    to: 'assistant',
-    subject: 'Inline Completion',
-    body: prompt,
-    date: new Date().toISOString(),
-  };
-
   try {
-    const response = await router.summarize([dummyEmail]);
+    const response = await router.runTask({ kind: 'inline', data: { partialText, tone: context?.tone, replySubject: context?.replyTo?.subject.slice(0, 300) } });
     const completion = response.trim();
 
     // Basic validation - completion should be reasonable length

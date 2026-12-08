@@ -105,6 +105,8 @@ Use `intentmail doctor <accountId>` (alias `status`) or `mail_health` for [accou
 
 Use `intentmail archive preview <emailId>`, `mail_preview`, or the web archive's preview for [sanitized mail presentation](000-docs/300-DR-GUID-hostile-mail-boundaries.md). External resources stay blocked, attachment previews show metadata only, and external links require an explicit open.
 
+[Structured AI task contracts](000-docs/301-DR-GUID-structured-ai-task-contracts.md) keep application instructions and response schemas separate from untrusted mail, draft text and search context, with bounded requests and the existing account disclosure policy.
+
 [Duplicate and thread grouping](000-docs/298-DR-GUID-message-grouping.md) explains source-preserving display relationships, account-scoped membership and reversible preferences. The grouping workstream remains in development while legacy Graph identity-collision recovery is completed.
 
 ### Prerequisites

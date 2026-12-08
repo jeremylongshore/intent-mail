@@ -9,6 +9,7 @@ import { safeDiagnostic } from '../security/diagnostics.js';
  */
 
 import { z } from 'zod';
+import { ParsedQuerySchema, RankingResultSchema, taskEmail } from './application-task.js';
 import type { Email as StorageEmail } from '../types/email.js';
 import { EmailFlag } from '../types/email.js';
 import { MultiProviderRouter } from './router.js';
@@ -97,88 +98,6 @@ export interface SemanticSearchResults {
 }
 
 /**
- * Zod schema for parsing LLM query understanding response
- */
-const ParsedQuerySchema = z.object({
-  intent: z.enum([
-    'find_specific',
-    'find_related',
-    'find_from_person',
-    'find_about_topic',
-    'find_recent',
-    'find_unread',
-    'find_important',
-    'find_with_attachment',
-    'general_search',
-  ]),
-  keywords: z.array(z.string()),
-  dateRange: z.object({
-    from: z.string().optional(),
-    to: z.string().optional(),
-    relative: z.string().optional(),
-  }).optional(),
-  fromFilter: z.string().optional(),
-  toFilter: z.string().optional(),
-  subjectFilter: z.string().optional(),
-  hasAttachments: z.boolean().optional(),
-  labels: z.array(z.string()).optional(),
-  topics: z.array(z.string()).optional(),
-  confidence: z.number().min(0).max(1),
-});
-
-/**
- * Zod schema for LLM ranking response
- */
-const RankingResultSchema = z.object({
-  emailId: z.string(),
-  relevanceScore: z.number().min(0).max(1),
-  matchReason: z.string(),
-  matchedFields: z.array(z.enum(['subject', 'body', 'from', 'to', 'date', 'labels'])),
-});
-
-// ============================================================
-// Query Parsing
-// ============================================================
-
-/**
- * Build prompt for query understanding
- */
-function buildQueryParsingPrompt(query: string): string {
-  const today = new Date().toISOString().split('T')[0];
-
-  return `Parse this natural language email search query and extract structured search parameters.
-
-Today's date: ${today}
-
-Query: "${query}"
-
-Extract the following:
-1. intent: The type of search the user wants
-2. keywords: Important search terms
-3. dateRange: Any date filters (convert relative dates like "last week" to ISO dates)
-4. fromFilter: Sender email or name if mentioned
-5. toFilter: Recipient if mentioned
-6. subjectFilter: Subject line pattern if mentioned
-7. hasAttachments: true if attachments are mentioned
-8. labels: Any folders/labels mentioned (inbox, sent, drafts, etc.)
-9. topics: Semantic topics/themes extracted
-10. confidence: How confident you are in this parsing (0-1)
-
-Respond with JSON only:
-{
-  "intent": "find_specific|find_related|find_from_person|find_about_topic|find_recent|find_unread|find_important|find_with_attachment|general_search",
-  "keywords": ["word1", "word2"],
-  "dateRange": {"from": "2025-01-01", "to": "2025-01-07", "relative": "last week"},
-  "fromFilter": "john@example.com",
-  "subjectFilter": "meeting",
-  "hasAttachments": false,
-  "labels": ["inbox"],
-  "topics": ["project planning", "deadlines"],
-  "confidence": 0.85
-}`;
-}
-
-/**
  * Parse relative date expressions to absolute dates
  */
 function parseRelativeDate(relative: string): { from?: string; to?: string } {
@@ -222,61 +141,6 @@ function parseRelativeDate(relative: string): { from?: string; to?: string } {
 // ============================================================
 // Semantic Ranking
 // ============================================================
-
-/**
- * Build prompt for semantic ranking of search results
- */
-function buildRankingPrompt(
-  query: string,
-  parsedQuery: ParsedQuery,
-  emails: StorageEmail[]
-): string {
-  // Format emails for ranking
-  const emailSummaries = emails.map((email, index) => {
-    const fromStr = typeof email.from === 'string'
-      ? email.from
-      : email.from.name
-        ? `${email.from.name} <${email.from.address}>`
-        : email.from.address;
-
-    const body = email.bodyText || email.snippet || '';
-    const truncatedBody = body.length > 500 ? body.substring(0, 500) + '...' : body;
-
-    return `[${index}] ID: ${email.providerMessageId}
-From: ${fromStr}
-Subject: ${email.subject}
-Date: ${email.date}
-Labels: ${email.labels.join(', ')}
-Preview: ${truncatedBody}`;
-  }).join('\n\n');
-
-  return `Rank these emails by relevance to the search query.
-
-Original Query: "${query}"
-Search Intent: ${parsedQuery.intent}
-Topics: ${parsedQuery.topics?.join(', ') || 'general'}
-Keywords: ${parsedQuery.keywords.join(', ')}
-
-EMAILS:
-${emailSummaries}
-
-For each email, provide a relevance score (0-1) and brief reason.
-Higher scores for emails that:
-- Directly match the query intent
-- Contain the key topics/keywords
-- Match any date/sender/subject filters
-- Are more recent (for recency-biased queries)
-
-Respond with a JSON array (one object per email, in order of relevance):
-[
-  {
-    "emailId": "provider-message-id",
-    "relevanceScore": 0.95,
-    "matchReason": "Direct match for contract discussion from last week",
-    "matchedFields": ["subject", "body", "date"]
-  }
-]`;
-}
 
 // ============================================================
 // Main Functions
@@ -335,10 +199,9 @@ function parseJsonResponse<T>(response: string, schema: z.ZodSchema<T>): T | nul
  */
 export async function parseQuery(query: string): Promise<ParsedQuery> {
   const router = await getRouter();
-  const prompt = buildQueryParsingPrompt(query);
 
   try {
-    const response = await router.generateDraft({ context: prompt });
+    const response = await router.runTask({ kind: 'parse-query', data: { query, today: new Date().toISOString().slice(0, 10) } });
     const parsed = parseJsonResponse(response, ParsedQuerySchema);
 
     if (parsed) {
@@ -448,13 +311,25 @@ export async function semanticSearch(
 
   // Step 4: Use AI to rank results by semantic relevance
   const router = await getRouter();
-  const rankingPrompt = buildRankingPrompt(query, parsedQuery, dbResults.items);
 
   let rankedResults: SemanticSearchResult[] = [];
 
   try {
-    const rankingResponse = await router.generateDraft({ context: rankingPrompt });
-    const rankings = parseJsonResponse(rankingResponse, z.array(RankingResultSchema));
+    const rankings: z.infer<typeof RankingResultSchema>[] = [];
+    // Preserve every selected candidate in bounded requests; never truncate the prompt/schema mid-message.
+    for (let offset = 0; offset < dbResults.items.length; offset += 10) {
+      const batch = dbResults.items.slice(offset, offset + 10);
+      const rankingResponse = await router.runTask({ kind: 'rank-search', data: {
+        query, intent: parsedQuery.intent, topics: parsedQuery.topics ?? [], keywords: parsedQuery.keywords,
+        messages: batch.map(email => ({ id: email.providerMessageId, email: taskEmail(email, 500), labels: email.labels })),
+      } });
+      const parsed = parseJsonResponse(rankingResponse, z.array(RankingResultSchema));
+      if (!parsed) throw new Error('Invalid ranking response');
+      const allowed = new Set(batch.map(email => email.providerMessageId));
+      const unique = new Map(parsed.filter(row => allowed.has(row.emailId)).map(row => [row.emailId, row]));
+      rankings.push(...unique.values());
+    }
+    rankings.sort((a, b) => b.relevanceScore - a.relevanceScore);
 
     if (rankings) {
       // Map rankings back to emails

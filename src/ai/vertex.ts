@@ -1,3 +1,4 @@
+import { buildApplicationTask, type ApplicationTask } from './application-task.js';
 import { MAIL_DATA_POLICY } from '../security/untrusted-content.js';
 import { safeDiagnostic } from '../security/diagnostics.js';
 import { google } from 'googleapis';
@@ -39,17 +40,24 @@ export class VertexAIProvider implements AIProvider {
     if (![config.project, config.location, this.model].every(v => /^[a-zA-Z0-9_.-]+$/.test(v))) throw new Error('Invalid Vertex configuration');
     this.endpoint = `https://${config.location}-aiplatform.googleapis.com/v1/projects/${config.project}/locations/${config.location}/publishers/google/models/${this.model}:generateContent`;
   }
-  private async generate(prompt: string) {
+  private async generate(prompt: string, system = MAIL_DATA_POLICY, maxOutputTokens = 1000) {
     requireModelPolicy(this.name);
     const token = await this.auth.getAccessToken();
     requireModelPolicy(this.name);
     const response = await modelFetch('vertex')(this.endpoint, { method: 'POST',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ systemInstruction: { parts: [{ text: MAIL_DATA_POLICY }] }, generationConfig: { maxOutputTokens: 1000 }, contents: [{ role: 'user', parts: [{ text: prompt }] }] }) });
+      body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, generationConfig: { maxOutputTokens }, contents: [{ role: 'user', parts: [{ text: prompt }] }] }) });
     if (!response.ok) throw new Error('Vertex request failed');
     const result = await response.json() as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
     requireModelPolicy(this.name);
     return { response: result };
+  }
+
+  async runTask(task: ApplicationTask): Promise<string> {
+    requireModelPolicy(this.name);
+    const { system, user } = buildApplicationTask(task);
+    const result = await this.generate(user, system, 2000);
+    return result.response.candidates?.[0]?.content?.parts?.map(part => part.text ?? '').join('') ?? '';
   }
 
   async generateDraft(context: EmailContext): Promise<string> {

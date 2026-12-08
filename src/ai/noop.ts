@@ -1,3 +1,4 @@
+import type { ApplicationTask } from './application-task.js';
 import type {
   AIProvider,
   EmailContext,
@@ -12,6 +13,10 @@ import type {
 export class NoOpProvider implements AIProvider {
   readonly name = 'none';
   readonly model = 'none';
+
+  async runTask(_task: ApplicationTask): Promise<string> {
+    return 'AI is not configured. Run `intentmail config` to set up an AI provider.';
+  }
 
   async generateDraft(_context: EmailContext): Promise<string> {
     return 'AI is not configured. Run `intentmail config` to set up an AI provider.';

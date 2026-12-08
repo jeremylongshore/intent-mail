@@ -7,7 +7,8 @@
  * E3.S3.2: Smart Draft Generation
  */
 
-import { z } from 'zod';
+import { GeneratedDraftSchema, buildApplicationTask, taskEmail, type ApplicationTask } from './application-task.js';
+export { GeneratedDraftSchema } from './application-task.js';
 import type { Email as StorageEmail } from '../types/email.js';
 import { MultiProviderRouter } from './router.js';
 
@@ -92,21 +93,6 @@ export interface GeneratedDraft {
 }
 
 /**
- * Zod schema for parsing LLM response
- */
-export const GeneratedDraftSchema = z.object({
-  body: z.string(),
-  suggestedSubject: z.string().optional(),
-  alternatives: z.array(z.string()).optional(),
-  confidence: z.number().min(0).max(1),
-  suggestions: z.array(z.string()).optional(),
-});
-
-// ============================================================
-// Prompts
-// ============================================================
-
-/**
  * Get tone description for prompt
  */
 function getToneDescription(tone: DraftTone): string {
@@ -142,174 +128,23 @@ function getIntentDescription(intent: DraftIntent): string {
   return descriptions[intent];
 }
 
-/**
- * Get length guidance for prompt
- */
-function getLengthGuidance(length: 'short' | 'medium' | 'long'): string {
-  const guidance: Record<string, string> = {
-    short: '2-4 sentences. Be concise.',
-    medium: '1-2 paragraphs. Cover key points without being too brief.',
-    long: '2-4 paragraphs. Provide thorough coverage of all points.',
-  };
-  return guidance[length];
+/** Explicitly select draft data; source messages never become application instructions. */
+function draftTask(options: DraftOptions): ApplicationTask {
+  return { kind: 'draft', data: {
+    intent: options.intent, tone: options.tone, to: options.to, subject: options.subject,
+    keyPoints: options.keyPoints, context: options.context,
+    replyTo: options.replyTo ? taskEmail(options.replyTo, 2000) : undefined,
+    threadContext: options.threadContext?.slice(-3).map(email => taskEmail(email, 2000)),
+    threadOmitted: (options.threadContext?.length ?? 0) > 3,
+    length: options.length ?? 'medium', includeGreeting: options.includeGreeting !== false,
+    includeSignature: options.includeSignature !== false, senderName: options.senderName,
+  } };
 }
 
-/**
- * Format email for context
- */
-function formatEmailContext(email: StorageEmail): string {
-  const fromStr =
-    typeof email.from === 'string'
-      ? email.from
-      : email.from.name
-        ? `${email.from.name} <${email.from.address}>`
-        : email.from.address;
-
-  const body = email.bodyText || email.snippet || '';
-  const truncatedBody = body.length > 2000 ? body.substring(0, 2000) + '...' : body;
-
-  return `From: ${fromStr}
-Subject: ${email.subject}
-Date: ${email.date}
----
-${truncatedBody}`;
-}
-
-/**
- * Build the draft generation prompt
- */
+/** Compatibility text formatter; actual adapters send these roles separately through runTask. */
 function buildDraftPrompt(options: DraftOptions): string {
-  const parts: string[] = [];
-
-  // System context
-  parts.push('You are an expert email writer helping compose a professional email.');
-  parts.push('');
-
-  // Intent and tone
-  parts.push(`INTENT: ${options.intent}`);
-  parts.push(getIntentDescription(options.intent));
-  parts.push('');
-  parts.push(`TONE: ${options.tone}`);
-  parts.push(getToneDescription(options.tone));
-  parts.push('');
-
-  // Length
-  parts.push(`LENGTH: ${getLengthGuidance(options.length || 'medium')}`);
-  parts.push('');
-
-  // Recipient
-  if (options.to) {
-    parts.push(`RECIPIENT: ${options.to}`);
-    parts.push('');
-  }
-
-  // Subject
-  if (options.subject) {
-    parts.push(`SUBJECT: ${options.subject}`);
-  } else {
-    parts.push('SUBJECT: (Generate an appropriate subject line)');
-  }
-  parts.push('');
-
-  // Original email context for replies
-  if (options.replyTo) {
-    parts.push('ORIGINAL EMAIL (replying to):');
-    parts.push(formatEmailContext(options.replyTo));
-    parts.push('');
-  }
-
-  // Thread context
-  if (options.threadContext && options.threadContext.length > 0) {
-    parts.push('THREAD CONTEXT (previous messages):');
-    // Only include last 3 messages to keep context manageable
-    const recentMessages = options.threadContext.slice(-3);
-    for (const msg of recentMessages) {
-      parts.push('---');
-      parts.push(formatEmailContext(msg));
-    }
-    parts.push('');
-  }
-
-  // Key points to include
-  if (options.keyPoints && options.keyPoints.length > 0) {
-    parts.push('KEY POINTS TO INCLUDE:');
-    for (const point of options.keyPoints) {
-      parts.push(`- ${point}`);
-    }
-    parts.push('');
-  }
-
-  // Additional context
-  if (options.context) {
-    parts.push('ADDITIONAL CONTEXT:');
-    parts.push(options.context);
-    parts.push('');
-  }
-
-  // Instructions
-  parts.push('INSTRUCTIONS:');
-  parts.push('1. Write the email body only (no headers)');
-  if (options.includeGreeting !== false) {
-    parts.push('2. Start with an appropriate greeting');
-  } else {
-    parts.push('2. Do not include a greeting');
-  }
-  if (options.includeSignature !== false) {
-    const name = options.senderName || '[Your Name]';
-    parts.push(`3. End with a closing and signature placeholder: ${name}`);
-  } else {
-    parts.push('3. Do not include a signature');
-  }
-  parts.push('4. Keep the tone consistent throughout');
-  parts.push('5. Be natural and human-like, not robotic');
-  parts.push('');
-
-  // Output format
-  parts.push('Respond with a JSON object:');
-  parts.push('{');
-  parts.push('  "body": "The complete email body text",');
-  if (!options.subject) {
-    parts.push('  "suggestedSubject": "A suggested subject line",');
-  }
-  parts.push('  "confidence": 0.0-1.0,');
-  parts.push('  "suggestions": ["Optional improvement suggestions"]');
-  parts.push('}');
-
-  return parts.join('\n');
-}
-
-/**
- * Build quick reply prompt for simple responses
- */
-function buildQuickReplyPrompt(
-  replyTo: StorageEmail,
-  responseType: 'accept' | 'decline' | 'acknowledge' | 'question' | 'thanks',
-  tone: DraftTone
-): string {
-  const typeInstructions: Record<string, string> = {
-    accept: 'Accept the request/invitation positively.',
-    decline: 'Politely decline while maintaining goodwill.',
-    acknowledge: 'Acknowledge receipt and understanding.',
-    question: 'Ask for clarification on the main points.',
-    thanks: 'Express gratitude for what was shared/offered.',
-  };
-
-  return `Generate a quick ${responseType} response to this email.
-
-ORIGINAL EMAIL:
-${formatEmailContext(replyTo)}
-
-RESPONSE TYPE: ${responseType}
-${typeInstructions[responseType]}
-
-TONE: ${tone}
-${getToneDescription(tone)}
-
-Write a short (2-4 sentence) response. Respond with JSON:
-{
-  "body": "The response text",
-  "confidence": 0.0-1.0
-}`;
+  const { system, user } = buildApplicationTask(draftTask(options));
+  return system + '\n\n' + user;
 }
 
 // ============================================================
@@ -378,15 +213,7 @@ function parseJsonResponse(response: string): GeneratedDraft {
  */
 export async function generateDraft(options: DraftOptions): Promise<GeneratedDraft> {
   const router = await getRouter();
-  const prompt = buildDraftPrompt(options);
-
-  // Use the router's generateDraft which handles failover
-  const response = await router.generateDraft({
-    to: options.to,
-    subject: options.subject,
-    context: prompt,
-    tone: options.tone === 'brief' ? 'professional' : options.tone as 'formal' | 'casual' | 'friendly' | 'professional',
-  });
+  const response = await router.runTask(draftTask(options));
 
   return parseJsonResponse(response);
 }
@@ -406,12 +233,7 @@ export async function generateQuickReply(
   tone: DraftTone = 'professional'
 ): Promise<GeneratedDraft> {
   const router = await getRouter();
-  const prompt = buildQuickReplyPrompt(replyTo, responseType, tone);
-
-  const response = await router.generateDraft({
-    context: prompt,
-    tone: tone === 'brief' ? 'professional' : tone as 'formal' | 'casual' | 'friendly' | 'professional',
-  });
+  const response = await router.runTask({ kind: 'quick-reply', data: { replyTo: taskEmail(replyTo, 2000), responseType, tone } });
 
   return parseJsonResponse(response);
 }
@@ -475,34 +297,7 @@ export async function improveDraft(
 
   const focusAreas = improvements || ['clarity', 'conciseness', 'tone'];
 
-  const prompt = `Improve this email draft while maintaining the author's voice and intent.
-
-CURRENT DRAFT:
-${currentDraft}
-
-DESIRED TONE: ${tone}
-${getToneDescription(tone)}
-
-FOCUS AREAS:
-${focusAreas.map((f) => `- ${f}`).join('\n')}
-
-INSTRUCTIONS:
-1. Preserve the core message and intent
-2. Improve ${focusAreas.join(', ')}
-3. Keep the author's personality evident
-4. Do not add information not implied in the original
-
-Respond with JSON:
-{
-  "body": "The improved draft",
-  "confidence": 0.0-1.0,
-  "suggestions": ["What was improved and why"]
-}`;
-
-  const response = await router.generateDraft({
-    context: prompt,
-    tone: tone === 'brief' ? 'professional' : tone as 'formal' | 'casual' | 'friendly' | 'professional',
-  });
+  const response = await router.runTask({ kind: 'improve-draft', data: { draft: currentDraft, tone, focusAreas } });
 
   return parseJsonResponse(response);
 }

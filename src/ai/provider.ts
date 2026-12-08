@@ -1,4 +1,5 @@
 import Conf from 'conf';
+import type { ApplicationTask } from './application-task.js';
 import { currentLocalModel } from '../security/content-policy.js';
 import { getSecureCredential } from '../cli/commands/config.js';
 
@@ -51,6 +52,9 @@ export interface SearchResult {
 export interface AIProvider {
   readonly name: string;
   readonly model: string;
+
+  /** Execute a catalogued application task with separately serialized untrusted data. */
+  runTask(task: ApplicationTask): Promise<string>;
 
   /**
    * Generate an email draft based on context

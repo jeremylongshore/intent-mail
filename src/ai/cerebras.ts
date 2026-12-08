@@ -1,3 +1,4 @@
+import { buildApplicationTask, type ApplicationTask } from './application-task.js';
 import { MAIL_DATA_POLICY } from '../security/untrusted-content.js';
 import { requireModelPolicy, rethrowDisclosure } from '../security/content-policy.js';
 import { modelFetch } from '../security/model-transport.js';
@@ -55,6 +56,16 @@ export class CerebrasProvider implements AIProvider {
       fetch: modelFetch('cerebras'), timeout: 30000, maxRetries: 0,
       baseURL: 'https://api.cerebras.ai/v1',
     });
+  }
+
+  async runTask(task: ApplicationTask): Promise<string> {
+    requireModelPolicy(this.name);
+    const { system, user } = buildApplicationTask(task);
+    const response = await this.client.chat.completions.create({
+      model: this.model, messages: [{ role: 'system', content: system }, { role: 'user', content: user }], max_tokens: 2000,
+    });
+    requireModelPolicy(this.name);
+    return response.choices[0]?.message?.content ?? '';
   }
 
   async generateDraft(context: EmailContext): Promise<string> {

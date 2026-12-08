@@ -6,7 +6,8 @@ import { safeDiagnostic } from '../security/diagnostics.js';
  * Provides structured summaries with action items, sentiment, and categorization.
  */
 
-import { z } from 'zod';
+import { EmailSummarySchema, taskEmail } from './application-task.js';
+export { EmailSummarySchema } from './application-task.js';
 import type { Email as StorageEmail } from '../types/email.js';
 import { MultiProviderRouter } from './router.js';
 
@@ -47,106 +48,6 @@ export interface EmailSummary {
   sentiment: EmailSentiment;
   /** Email category */
   category: EmailCategory;
-}
-
-/**
- * Zod schema for parsing LLM response
- */
-export const EmailSummarySchema = z.object({
-  oneLiner: z.string(),
-  keyPoints: z.array(z.string()).min(1).max(7),
-  actionItems: z.array(z.string()),
-  sentiment: z.enum(['positive', 'neutral', 'negative', 'urgent']),
-  category: z.enum([
-    'meeting',
-    'newsletter',
-    'action-required',
-    'fyi',
-    'personal',
-    'commercial',
-    'notification',
-    'support',
-    'other',
-  ]),
-});
-
-// ============================================================
-// Prompts
-// ============================================================
-
-/**
- * Build structured summarization prompt for a single email
- */
-function buildSummarizeEmailPrompt(email: StorageEmail): string {
-  const fromStr =
-    typeof email.from === 'string'
-      ? email.from
-      : email.from.name
-        ? `${email.from.name} <${email.from.address}>`
-        : email.from.address;
-
-  const body = email.bodyText || email.snippet || '';
-  const truncatedBody = body.length > 3000 ? body.substring(0, 3000) + '...' : body;
-
-  return `Analyze this email and provide a structured summary.
-
-Email:
-From: ${fromStr}
-Subject: ${email.subject}
-Date: ${email.date}
-Body:
-${truncatedBody}
-
-Respond with a JSON object containing:
-1. "oneLiner": One sentence summary (max 100 chars)
-2. "keyPoints": Array of 3-5 key bullet points
-3. "actionItems": Array of action items/todos extracted from the email (empty array if none)
-4. "sentiment": One of "positive", "neutral", "negative", or "urgent"
-5. "category": One of "meeting", "newsletter", "action-required", "fyi", "personal", "commercial", "notification", "support", or "other"
-
-Return ONLY the JSON object, no markdown or additional text:`;
-}
-
-/**
- * Build structured summarization prompt for a thread
- */
-function buildSummarizeThreadPrompt(emails: StorageEmail[]): string {
-  const threadMessages = emails
-    .map((email, i) => {
-      const fromStr =
-        typeof email.from === 'string'
-          ? email.from
-          : email.from.name
-            ? `${email.from.name} <${email.from.address}>`
-            : email.from.address;
-
-      const body = email.bodyText || email.snippet || '';
-      const truncatedBody = body.length > 1000 ? body.substring(0, 1000) + '...' : body;
-
-      return `Message ${i + 1}:
-From: ${fromStr}
-Date: ${email.date}
-${truncatedBody}`;
-    })
-    .join('\n\n---\n\n');
-
-  const subject = emails[0]?.subject || 'No subject';
-
-  return `Analyze this email thread and provide a structured summary.
-
-Thread Subject: ${subject}
-Number of messages: ${emails.length}
-
-${threadMessages}
-
-Respond with a JSON object containing:
-1. "oneLiner": One sentence summary of the entire thread (max 100 chars)
-2. "keyPoints": Array of 3-5 key points covering the thread discussion
-3. "actionItems": Array of action items/todos extracted from the thread (empty array if none)
-4. "sentiment": Overall sentiment - one of "positive", "neutral", "negative", or "urgent"
-5. "category": One of "meeting", "newsletter", "action-required", "fyi", "personal", "commercial", "notification", "support", or "other"
-
-Return ONLY the JSON object, no markdown or additional text:`;
 }
 
 // ============================================================
@@ -209,21 +110,7 @@ function parseSummaryResponse(text: string): EmailSummary {
  */
 export async function summarizeEmail(email: StorageEmail): Promise<EmailSummary> {
   const router = await getRouter();
-  const prompt = buildSummarizeEmailPrompt(email);
-
-  // Use the structured prompt directly via the router
-  // The router's summarize expects Email[] but we need structured output
-  // So we'll use a workaround: call summarize with our prompt embedded in body
-  const dummyEmail = {
-    id: 'prompt',
-    from: 'system',
-    to: 'assistant',
-    subject: 'Structured Summarization Request',
-    body: prompt,
-    date: new Date().toISOString(),
-  };
-
-  const response = await router.summarize([dummyEmail]);
+  const response = await router.runTask({ kind: 'summary', data: { email: taskEmail(email) } });
   return parseSummaryResponse(response);
 }
 
@@ -249,18 +136,7 @@ export async function summarizeThread(emails: StorageEmail[]): Promise<EmailSumm
   }
 
   const router = await getRouter();
-  const prompt = buildSummarizeThreadPrompt(emails);
-
-  const dummyEmail = {
-    id: 'prompt',
-    from: 'system',
-    to: 'assistant',
-    subject: 'Thread Summarization Request',
-    body: prompt,
-    date: new Date().toISOString(),
-  };
-
-  const response = await router.summarize([dummyEmail]);
+  const response = await router.runTask({ kind: 'thread-summary', data: { messages: emails.map(email => taskEmail(email, 1000)) } });
   return parseSummaryResponse(response);
 }
 
