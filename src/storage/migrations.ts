@@ -280,6 +280,26 @@ migrations.push({ version: 13, name: 'provider_consent_and_oauth_sessions', chec
   );
 ` });
 
+migrations.push({ version: 14, name: 'durable_graph_discovery_and_identity', checksum: '', up: `
+  CREATE TABLE graph_sync_jobs (
+    account_id INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL CHECK(revision > 0),
+    state_json TEXT NOT NULL CHECK(json_valid(state_json))
+  );
+  CREATE TABLE graph_folder_inventory (
+    account_id INTEGER NOT NULL, folder_id TEXT NOT NULL,
+    generation TEXT NOT NULL, present INTEGER NOT NULL CHECK(present IN (0,1)),
+    PRIMARY KEY(account_id, folder_id),
+    FOREIGN KEY(account_id, folder_id) REFERENCES mail_folders(account_id, folder_id) ON DELETE CASCADE
+  );
+  CREATE TABLE graph_id_aliases (
+    account_id INTEGER NOT NULL, resource_type TEXT NOT NULL CHECK(resource_type IN ('message','attachment')),
+    source_id TEXT NOT NULL, immutable_id TEXT NOT NULL, email_id INTEGER NOT NULL,
+    PRIMARY KEY(account_id, resource_type, source_id),
+    FOREIGN KEY(account_id, email_id) REFERENCES emails(account_id, id) ON DELETE CASCADE
+  );
+` });
+
 // Calculate checksums for all migrations
 migrations.forEach((migration) => {
   migration.checksum = calculateChecksum(migration.up);

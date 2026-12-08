@@ -80,10 +80,10 @@ describe('OutlookClient request URL building', () => {
   });
 
   it('does NOT double-prefix an absolute @odata.deltaLink', async () => {
-    const deltaLink = `${GRAPH_BASE}/me/messages/delta?$deltatoken=XYZ`;
+    const deltaLink = `${GRAPH_BASE}/me/mailFolders/f1/messages/delta?$deltatoken=XYZ`;
     fetchMock.mockResolvedValueOnce(resp(200, { value: [] }));
     const client = new OutlookClient(makeOAuth());
-    await client.getDelta(deltaLink);
+    await client.getDelta('f1', deltaLink);
     expect(fetchMock.mock.calls[0][0]).toBe(deltaLink);
   });
 });

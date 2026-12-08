@@ -10,10 +10,7 @@ import { secureTool } from '../../security/tool-policy.js';
 import { z } from 'zod';
 import { AccountBackend, EmailProvider } from '../../types/account.js';
 import { syncImapAccount } from '../../connectors/imap-sync.js';
-import {
-  getAccountById,
-  updateSyncState,
-} from '../../storage/services/account-storage.js';
+import { getAccountById } from '../../storage/services/account-storage.js';
 import { createGmailSync } from '../../connectors/gmail/sync.js';
 import { createOutlookSync } from '../../connectors/outlook/sync.js';
 import { recordSyncMetrics } from '../../storage/services/sync-metrics.js';
@@ -28,7 +25,7 @@ const MailSyncInputSchema = z.object({
     .int()
     .positive()
     .default(1000)
-    .describe('Max messages per Gmail/IMAP run or Outlook initial sync (default: 1000)'),
+    .describe('Max messages per bounded sync run (default: 1000)'),
   includeSpamTrash: z.boolean().optional().describe('Gmail archive scope; defaults to true and persists across runs'),
   forceInitial: z
     .boolean()
@@ -52,7 +49,7 @@ const MailSyncOutputSchema = z.object({
   syncedAt: z.string(),
   message: z.string(),
   caughtUp: z.boolean().optional(),
-  phase: z.enum(['backfill', 'reconcile', 'history', 'ready']).optional(),
+  phase: z.enum(['backfill', 'reconcile', 'history', 'migrate', 'discover', 'sync', 'ready']).optional(),
 });
 
 /**
@@ -62,7 +59,7 @@ export const mailSyncTool = secureTool({
   definition: {
     name: 'mail_sync',
     description:
-      'Sync a registered Gmail, Outlook or IMAP account. Gmail resumes all-mail backfill/history; IMAP resumes INBOX/Sent; caughtUp=false means more runs are required.',
+      'Sync a registered Gmail, Outlook or IMAP account. Gmail resumes all-mail history, Outlook resumes folder delta, and IMAP resumes INBOX/Sent; caughtUp=false means more runs are required.',
     inputSchema: {
       type: 'object' as const,
       properties: {
@@ -72,7 +69,7 @@ export const mailSyncTool = secureTool({
         },
         maxMessages: {
           type: 'number',
-          description: 'Max messages per Gmail/IMAP run or Outlook initial sync (default: 1000)',
+          description: 'Max messages per bounded sync run (default: 1000)',
           default: 1000,
         },
         includeSpamTrash: { type: 'boolean', description: 'Gmail only: include Spam/Trash (default true); changing scope starts reconciliation' },
@@ -139,23 +136,8 @@ export const mailSyncTool = secureTool({
         const client = (await getProviderClientForAccount(account.id)).outlook!;
         const sync = createOutlookSync(client, account.id);
 
-        const hasDeltaLink = account.syncState?.deltaToken && !input.forceInitial;
-        syncType = hasDeltaLink ? 'delta' : 'initial';
-
-        console.error(`Starting ${syncType} Outlook sync for ${account.email}...`);
-
-        result = hasDeltaLink
-          ? await sync.deltaSync(account.syncState!.deltaToken!)
-          : await sync.initialSync(input.maxMessages);
-
-        // Update sync state with deltaLink for Outlook
-        await updateSyncState({
-          accountId: account.id,
-          syncState: {
-            deltaToken: result.deltaLink,
-            lastSyncAt: result.syncedAt,
-          },
-        });
+        result = await sync.run({ maxMessages: input.maxMessages, forceInitial: input.forceInitial });
+        syncType = result.syncType;
       } else {
         throw new Error(`Unsupported provider: ${account.provider}`);
       }
@@ -195,7 +177,7 @@ export const mailSyncTool = secureTool({
         syncedAt: result.syncedAt,
         caughtUp: result.caughtUp,
         phase: result.phase,
-        message: result.caughtUp === false ? 'Gmail sync made bounded progress; run again to continue' : `Successfully synced ${account.email}. ${syncType === 'initial' ? 'Initial' : 'Delta'} sync: +${result.messagesAdded} -${result.messagesDeleted || 0} ~${result.labelsChanged || 0} messages`,
+        message: result.caughtUp === false ? 'Sync made bounded progress; run again to continue' : `Successfully synced ${account.email}. ${syncType === 'initial' ? 'Initial' : 'Delta'} sync: +${result.messagesAdded} -${result.messagesDeleted || 0} ~${result.labelsChanged || 0} messages`,
       };
 
       // Validate output

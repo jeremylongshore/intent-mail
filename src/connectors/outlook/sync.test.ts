@@ -1,0 +1,250 @@
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import type { GraphMessage, GraphMailFolder } from './client.js';
+const root = mkdtempSync(join(tmpdir(), 'intentmail-graph-sync-'));
+const mask = process.umask(); process.env.INTENTMAIL_DB_PATH = join(root, 'mail.db'); process.env.INTENTMAIL_MASTER_KEY = 'c'.repeat(64);
+const { initDatabase, closeDatabase, getDatabase } = await import('../../storage/database.js');
+const { runMigrations } = await import('../../storage/migrations.js');
+const { createAccount, getAccountById } = await import('../../storage/services/account-storage.js');
+const { upsertEmail, getEmailByProviderMessageId } = await import('../../storage/services/email-storage.js');
+const { createAttachment, getAttachmentsByEmailId } = await import('../../storage/services/attachment-storage.js');
+const { getFolderCursor, listFolders, listMessageSources } = await import('../../storage/services/folder-state.js');
+const { readGraphJob } = await import('../../storage/services/graph-state.js');
+const { initSyncMetricsTable } = await import('../../storage/services/sync-metrics.js');
+const { issueAccessGrant, withAccessToken, withAccount } = await import('../../security/access.js');
+const { approveFixtureAccount } = await import('../../../tests/helpers/account-permissions.js');
+const { EmailProvider } = await import('../../types/account.js');
+const { OutlookOAuth } = await import('./oauth.js');
+const { OutlookClient, validateGraphLink } = await import('./client.js');
+const { OutlookSync } = await import('./sync.js');
+const { allTools } = await import('../../mcp/registry.js');
+const { pollOutlookAccounts } = await import('../../sync/sync-daemon.js');
+const BASE = 'https://graph.microsoft.com/v1.0/me';
+const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+const terminal = (folder: string) => `${BASE}/mailfolders('${encodeURIComponent(folder)}')/messages/delta?$deltatoken=opaque%2B%2F`;
+function message(id: string, folderId = 'inbox'): GraphMessage {
+  return { id, parentFolderId: folderId, conversationId: 'thread-' + id, subject: 'Synthetic ' + id, bodyPreview: 'synthetic',
+    body: { contentType: 'text', content: 'synthetic body' }, from: { emailAddress: { address: 'sender@example.invalid' } }, toRecipients: [],
+    receivedDateTime: '2026-12-08T00:00:00Z', sentDateTime: '2026-12-07T23:59:00Z', hasAttachments: false, isRead: false, isDraft: false, categories: [] };
+}
+type Hook = (path: string, url: URL, init: RequestInit) => Promise<Response | undefined>;
+let sequence = 0;
+const handlers = new Map<string, (url: URL, init: RequestInit) => Promise<Response>>();
+function fixture(initial: GraphMessage[] = [], folders: Array<GraphMailFolder> = [{ id: 'inbox', displayName: 'Inbox' }]) {
+  const accessToken = 'synthetic-' + ++sequence;
+  const credentials = { accessToken, refreshToken: 'synthetic-refresh', expiresAt: '2099-01-01T00:00:00Z' };
+  const account = createAccount({ provider: EmailProvider.OUTLOOK, email: `graph-${sequence}@example.invalid`, tokens: credentials });
+  approveFixtureAccount(account.id, 'archive');
+  const grant = issueAccessGrant({ label: 'read-only graph collector', accountIds: [account.id], capabilities: ['read', 'sync'] });
+  const state = {
+    messages: new Map(initial.map(m => [m.id, structuredClone(m)])), folders: new Map(folders.map(f => [f.id, f])),
+    attachments: new Map<string, Array<{ id: string; name: string; contentType: string; size: number; isInline: boolean }>>(),
+    translations: new Map<string, string>(), calls: [] as Array<{ url: string; path: string; method: string; body?: string }>, hook: undefined as Hook | undefined,
+  };
+  handlers.set(accessToken, async (url, init) => {
+    const path = url.pathname.replace(/mailfolders\('([^']+)'\)/i, 'mailFolders/$1').split('/').map(decodeURIComponent).join('/');
+    const method = init.method ?? 'GET'; const headers = new Headers(init.headers);
+    expect(headers.get('prefer')).toContain('IdType="ImmutableId"'); expect(init.redirect).toBe('error');
+    state.calls.push({ url: url.href, path, method, body: init.body as string | undefined });
+    // The only POST allowed by the fixture is Microsoft's non-mutating ID conversion.
+    if (method !== 'GET') expect([method, path]).toEqual(['POST', '/v1.0/me/translateExchangeIds']);
+    const override = await state.hook?.(path, url, init); if (override) return override;
+    if (path === '/v1.0/me/translateExchangeIds') {
+      const body = JSON.parse(init.body as string); expect(body.sourceIdType).toBe('restId'); expect(body.targetIdType).toBe('restImmutableEntryId');
+      return reply(200, { value: body.inputIds.map((sourceId: string) => ({ sourceId, targetId: state.translations.get(sourceId) ?? `immutable-${sourceId}` })) });
+    }
+    if (path === '/v1.0/me/mailFolders' || /\/childFolders$/.test(path)) {
+      expect(url.searchParams.get('includeHiddenFolders')).toBe('true');
+      const parent = path.match(/\/mailFolders\/([^/]+)\/childFolders$/)?.[1];
+      const all = [...state.folders.values()].filter(f => (f.parentFolderId ?? undefined) === parent);
+      return reply(200, { value: all.map(f => ({ ...f, childFolderCount: [...state.folders.values()].filter(child => child.parentFolderId === f.id).length })) });
+    }
+    const folder = path.match(/\/mailFolders\/([^/]+)\/messages\/delta$/i)?.[1];
+    if (folder) {
+      if (!state.folders.has(folder)) return reply(404, { error: { code: 'ErrorItemNotFound' } });
+      return reply(200, { value: [...state.messages.values()].filter(m => m.parentFolderId === folder).map(m => ({ id: m.id })), '@odata.deltaLink': terminal(folder) });
+    }
+    const attachments = path.match(/\/messages\/([^/]+)\/attachments$/)?.[1];
+    if (attachments) {
+      expect(url.searchParams.get('$select')).not.toContain('contentBytes');
+      return reply(200, { value: state.attachments.get(attachments) ?? [] });
+    }
+    const id = path.match(/\/messages\/([^/]+)$/)?.[1];
+    if (id) return state.messages.has(id) ? reply(200, state.messages.get(id)) : reply(404, { error: { code: 'ErrorItemNotFound' } });
+    throw new Error('Unexpected Graph endpoint: ' + path);
+  });
+  const oauth = new OutlookOAuth({ clientId: 'synthetic', clientSecret: 'synthetic', redirectUri: 'http://localhost/cb', tenantId: 'common' }); oauth.setCredentials(credentials);
+  const client = new OutlookClient(oauth, { retryPolicy: { maxRetries: 0, baseDelayMs: 0, maxDelayMs: 0, retryableStatuses: new Set() } });
+  const scoped = <T>(fn: () => Promise<T>) => withAccessToken(grant.token, () => withAccount(account.id, fn));
+  const run = (options?: Parameters<InstanceType<typeof OutlookSync>['run']>[0]) => scoped(() => new OutlookSync(client, account.id).run(options));
+  const finish = async (options?: Parameters<typeof run>[0]) => { for (let i = 0; i < 40; i++) { const result = await run(options); if (result.caughtUp) return result; } throw new Error('Fixture did not catch up'); };
+  return { account, state, client, grant, scoped, run, finish, job: () => readGraphJob(account.id)!, cursor: (id = 'inbox') => getFolderCursor(account.id, id),
+    email: (id: string) => getEmailByProviderMessageId(account.id, id) };
+}
+beforeAll(async () => {
+  for (const name of ['OUTLOOK_CLIENT_ID', 'OUTLOOK_CLIENT_SECRET']) vi.stubEnv(name, 'synthetic');
+  vi.stubGlobal('fetch', vi.fn(async (input: string | URL, init: RequestInit = {}) => {
+    const url = new URL(input); expect(url.origin).toBe('https://graph.microsoft.com');
+    const token = new Headers(init.headers).get('authorization')?.replace(/^Bearer /, '');
+    const handler = handlers.get(token ?? ''); if (!handler) throw new Error('Unexpected fixture credential'); return handler(url, init);
+  }));
+  await initDatabase(); runMigrations(); initSyncMetricsTable();
+});
+afterAll(() => { closeDatabase(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); process.umask(mask); rmSync(root, { recursive: true, force: true }); });
+
+describe('folder-scoped Graph archive qualification', () => {
+  it('discovers paginated root, nested and hidden folders across restarts and syncs each independent collection', async () => {
+    const f = fixture([message('one'), message('sent', 'sent'), message('nested', 'child'), message('junk', 'hidden')], [
+      { id: 'inbox', displayName: 'Inbox' }, { id: 'sent', displayName: 'Sent' }, { id: 'child', displayName: 'Project', parentFolderId: 'inbox' },
+      { id: 'hidden', displayName: 'Hidden', isHidden: true }, { id: 'virtual', displayName: 'Search', '@odata.type': '#microsoft.graph.mailSearchFolder' },
+    ]);
+    f.state.hook = async (path, url) => {
+      if (path !== '/v1.0/me/mailFolders') return;
+      if (!url.searchParams.has('$skiptoken')) return reply(200, { value: [{ id: 'inbox', displayName: 'Inbox', childFolderCount: 1 }], '@odata.nextLink': `${BASE}/mailFolders?includeHiddenFolders=true&$skiptoken=opaque%2B` });
+      return reply(200, { value: [...f.state.folders.values()].filter(x => ['sent', 'hidden', 'virtual'].includes(x.id)).map(x => ({ ...x, childFolderCount: 0 })) });
+    };
+    expect(await f.run({ maxPages: 1 })).toMatchObject({ caughtUp: false, phase: 'discover' });
+    expect(f.job().state.queue[0].link).toContain('$skiptoken=opaque%2B'); closeDatabase(); await initDatabase();
+    expect(await f.finish({ maxPages: 3, maxMessages: 1 })).toMatchObject({ caughtUp: true, foldersTotal: 4, foldersCompleted: 4 });
+    for (const id of ['one', 'sent', 'nested', 'junk']) expect(f.email(id)).not.toBeNull();
+    for (const id of ['inbox', 'sent', 'child', 'hidden']) expect(f.cursor(id)?.cursor).toMatchObject({ identity: 'immutable', phase: 'delta' });
+    expect(listFolders(f.account.id).find(x => x.folderId === 'virtual')?.selected).toBe(false);
+    expect(f.state.calls.some(c => c.path === '/v1.0/me/messages/delta')).toBe(false);
+    expect((await f.scoped(() => f.client.listFolders())).map(x => x.id).sort()).toEqual(['child', 'hidden', 'inbox', 'sent', 'virtual']);
+  });
+  it('persists partial message pages without promoting a terminal delta link until all IDs commit', async () => {
+    const f = fixture([message('one'), message('two'), message('three')]);
+    expect(await f.run({ maxMessages: 1 })).toMatchObject({ caughtUp: false, messagesAdded: 1 });
+    expect(f.cursor()?.cursor).toMatchObject({ phase: 'next', pending: { ids: ['two', 'three'] } });
+    expect(getAccountById(f.account.id)?.syncState?.lastSyncAt).toBeUndefined();
+    closeDatabase(); await initDatabase(); expect(await f.run({ maxMessages: 1 })).toMatchObject({ messagesAdded: 1, caughtUp: false });
+    await f.finish({ maxMessages: 1 }); expect(f.cursor()?.cursor).toMatchObject({ phase: 'delta', link: terminal('inbox') });
+    expect(f.state.calls.filter(c => c.path.endsWith('/messages/delta'))).toHaveLength(1);
+    expect(getAccountById(f.account.id)?.syncState?.deltaToken).toBeUndefined();
+  });
+  it('follows opaque history pages verbatim and fetches full records for partial delta entries', async () => {
+    const f = fixture([message('one'), message('two')]);
+    const next = `${BASE}/mailfolders('inbox')/messages/delta?$skiptoken=a%2Bb%2F%3D`;
+    f.state.hook = async (path, url) => path.endsWith('/messages/delta') ? reply(200, url.searchParams.has('$skiptoken')
+      ? { value: [{ id: 'two' }], '@odata.deltaLink': terminal('inbox') }
+      : { value: [{ id: 'one' }], '@odata.nextLink': next }) : undefined;
+    await f.finish(); expect(f.state.calls.some(c => c.url === next)).toBe(true); expect(f.email('two')?.bodyText).toBe('synthetic body');
+  });
+  it('keeps one local message and correct source presence when target-folder changes arrive before source removal', async () => {
+    const f = fixture([message('moved', 'z-old')], [{ id: 'a-new', displayName: 'New' }, { id: 'z-old', displayName: 'Old' }]);
+    await f.finish(); const id = f.email('moved')!.id; f.state.messages.get('moved')!.parentFolderId = 'a-new';
+    f.state.hook = async path => path === '/v1.0/me/mailFolders/z-old/messages/delta'
+      ? reply(200, { value: [{ id: 'moved', '@removed': { reason: 'deleted' } }], '@odata.deltaLink': terminal('z-old') }) : undefined;
+    await f.finish(); expect(f.email('moved')?.id).toBe(id);
+    expect(listMessageSources(f.account.id, id).filter(s => s.present).map(s => s.folderId)).toEqual(['a-new']);
+    expect(getDatabase().prepare('SELECT COUNT(*) n FROM emails WHERE account_id=?').get(f.account.id)).toEqual({ n: 1 });
+  });
+  it('retains archived content on deletion and corrects sources when a folder disappears', async () => {
+    const f = fixture([message('deleted')]); await f.finish(); f.state.messages.delete('deleted');
+    f.state.hook = async path => path.endsWith('/messages/delta') ? reply(200, { value: [{ id: 'deleted', '@removed': { reason: 'deleted' } }], '@odata.deltaLink': terminal('inbox') }) : undefined;
+    await f.finish(); expect(f.email('deleted')?.bodyText).toBe('synthetic body'); expect(listMessageSources(f.account.id, f.email('deleted')!.id).every(s => !s.present)).toBe(true);
+    f.state.hook = undefined; f.state.folders.clear(); expect(await f.finish()).toMatchObject({ foldersTotal: 0, caughtUp: true });
+    expect(f.email('deleted')).not.toBeNull();
+  });
+  it.each([{ status: 410, code: 'resyncRequired' }, { status: 400, code: 'ErrorInvalidSyncStateData' }])('reconciles expired folder state ($status/$code) without losing archived messages', async ({ status, code }) => {
+    const f = fixture([message('one'), message('deleted')]); await f.finish(); f.state.messages.delete('deleted'); f.state.messages.set('new', message('new'));
+    let expired = false;
+    f.state.hook = async (path, url) => { if (path.endsWith('/messages/delta') && url.searchParams.has('$deltatoken') && !expired) { expired = true; return reply(status, { error: { code } }); } };
+    await f.finish({ maxPages: 2, maxMessages: 1 }); expect(expired).toBe(true); expect(f.email('new')).not.toBeNull();
+    expect(f.email('deleted')?.bodyText).toBe('synthetic body'); expect(listMessageSources(f.account.id, f.email('deleted')!.id).every(s => !s.present)).toBe(true);
+  });
+  it('rolls back message writes, job progress and the folder checkpoint on a storage failure', async () => {
+    const f = fixture([message('good'), message('bad')]);
+    getDatabase().exec("CREATE TRIGGER fail_graph_page BEFORE INSERT ON emails WHEN NEW.provider_message_id='bad' BEGIN SELECT RAISE(ABORT,'synthetic failure'); END;");
+    await expect(f.run()).rejects.toThrow(); expect(f.email('good')).toBeNull(); expect(f.cursor()?.cursor).toMatchObject({ phase: 'next', pending: { ids: ['good', 'bad'] } });
+    expect(getAccountById(f.account.id)?.syncState?.lastSyncAt).toBeUndefined();
+    getDatabase().exec('DROP TRIGGER fail_graph_page'); await f.finish();
+    expect(getDatabase().prepare('SELECT COUNT(*) n FROM message_sources WHERE account_id=?').get(f.account.id)).toEqual({ n: 2 });
+  });
+  it('does not swallow attachment failures and preserves attachment identity/cache paths on replay', async () => {
+    const f = fixture([message('one')]); f.state.attachments.set('one', [{ id: 'att', name: 'fixture.txt', contentType: 'text/plain', size: 7, isInline: true }]);
+    let fail = true; f.state.hook = async path => path.endsWith('/attachments') && fail ? reply(403, { error: { message: 'must not be logged' } }) : undefined;
+    await expect(f.run()).rejects.toThrow('Graph request failed (403)'); expect(f.email('one')).toBeNull();
+    fail = false; await f.finish(); const attachment = getAttachmentsByEmailId(f.email('one')!.id)[0];
+    getDatabase().prepare('UPDATE attachments SET local_path=? WHERE id=?').run(join(root, 'cache'), attachment.id);
+    await f.finish(); expect(f.email('one')?.hasAttachments).toBe(true);
+    expect(getAttachmentsByEmailId(f.email('one')!.id)[0]).toMatchObject({ id: attachment.id, localPath: join(root, 'cache') });
+  });
+  it('migrates legacy message/attachment IDs atomically without replacing archive rows or cached files', async () => {
+    const f = fixture([message('immutable-old')]);
+    const old = upsertEmail({ accountId: f.account.id, providerMessageId: 'old', from: { address: 'sender@example.invalid' }, to: [], subject: 'legacy', bodyText: 'legacy body', date: '2026-12-07T00:00:00Z' });
+    const attachment = createAttachment({ emailId: old.id, providerAttachmentId: 'old-att', filename: 'fixture.txt', mimeType: 'text/plain', sizeBytes: 7, localPath: join(root, 'legacy-cache') });
+    f.state.attachments.set('immutable-old', [{ id: 'immutable-old-att', name: 'fixture.txt', contentType: 'text/plain', size: 7, isInline: false }]);
+    getDatabase().prepare("UPDATE accounts SET delta_token='unqualified-legacy' WHERE id=?").run(f.account.id);
+    expect(await f.run({ maxPages: 1 })).toMatchObject({ phase: 'discover', caughtUp: false });
+    expect(f.email('immutable-old')).toMatchObject({ id: old.id, bodyText: 'legacy body' });
+    expect(getAttachmentsByEmailId(old.id)[0]).toMatchObject({ id: attachment.id, providerAttachmentId: 'immutable-old-att', localPath: join(root, 'legacy-cache') });
+    closeDatabase(); await initDatabase(); await f.finish(); expect(f.email('immutable-old')?.id).toBe(old.id);
+    expect(getAttachmentsByEmailId(old.id)[0].id).toBe(attachment.id);
+    expect(f.state.calls.filter(c => c.method === 'POST')).toHaveLength(1);
+    expect(getAccountById(f.account.id)?.syncState?.deltaToken).toBeUndefined();
+  });
+  it('fails closed on incomplete or conflicting legacy ID conversion without discarding either source', async () => {
+    const f = fixture(); for (const id of ['old-one', 'old-two']) upsertEmail({ accountId: f.account.id, providerMessageId: id, from: { address: 'sender@example.invalid' }, to: [], subject: id, date: '2026-12-07T00:00:00Z' });
+    f.state.translations.set('old-one', 'same'); f.state.translations.set('old-two', 'same');
+    await expect(f.run()).rejects.toThrow('LEGACY_ID_CONFLICT'); expect(f.email('old-one')).not.toBeNull(); expect(f.email('old-two')).not.toBeNull(); expect(f.email('same')).toBeNull();
+    expect(f.job().state.migrationAfter).toBe(0);
+    f.state.hook = async path => path.endsWith('/translateExchangeIds') ? reply(200, { value: [] }) : undefined;
+    await expect(f.run()).rejects.toThrow('ID_TRANSLATION_INCOMPLETE'); expect(f.job().state.migrationAfter).toBe(0);
+  });
+  it('rejects off-host, wrong-account and wrong-folder continuations while accepting documented OData key syntax', async () => {
+    const f = fixture();
+    const expected = '/v1.0/me/mailFolders/A%2FB%3D/messages/delta';
+    const valid = `${BASE}/mailfolders('A%2FB=')/messages/delta?$skiptoken=opaque%2B`;
+    expect(validateGraphLink(valid, expected)).toBe(valid);
+    for (const link of ['https://evil.invalid/v1.0/me/messages', `${BASE}/mailFolders/other/messages/delta`, 'https://graph.microsoft.com/v1.0/users/other/messages', `${BASE}/mailfolders('a%2FB=')/messages/delta`]) expect(() => validateGraphLink(link, expected)).toThrow();
+    f.state.hook = async path => path.endsWith('/messages/delta') ? reply(200, { value: [], '@odata.nextLink': 'https://evil.invalid/leak' }) : undefined;
+    await expect(f.run()).rejects.toThrow('continuation'); expect(f.cursor()?.cursor).toMatchObject({ phase: 'next' });
+    expect(f.state.calls.every(c => c.url.startsWith('https://graph.microsoft.com/'))).toBe(true);
+  });
+  it('rejects stale collectors and policy revocation after a message request returns', async () => {
+    const f = fixture([message('one')]); await f.finish(); let peerRan = false;
+    f.state.hook = async path => { if (path === '/v1.0/me/messages/one' && !peerRan) { peerRan = true; await f.finish(); } };
+    await expect(f.run()).rejects.toThrow(/Cursor changed|Graph job changed/); expect(f.job().state.phase).toBe('ready');
+    f.state.hook = async path => { if (path === '/v1.0/me/messages/one') getDatabase().prepare("UPDATE account_content_policy SET policy='{}' WHERE account_id=?").run(f.account.id); };
+    await expect(f.run()).rejects.toThrow('disclosure'); expect(f.cursor()?.cursor).toMatchObject({ pending: { ids: ['one'] } });
+  });
+  it('qualifies empty folders and empty hierarchies without inventing a mailbox-wide delta token', async () => {
+    const emptyFolder = fixture(); expect(await emptyFolder.finish()).toMatchObject({ caughtUp: true, foldersTotal: 1, messagesAdded: 0 });
+    const emptyMailbox = fixture([], []); expect(await emptyMailbox.finish()).toMatchObject({ caughtUp: true, foldersTotal: 0 });
+    expect(getAccountById(emptyMailbox.account.id)?.syncState?.deltaToken).toBeUndefined();
+  });
+  it('completes all attachment metadata pages while preserving the opaque continuation', async () => {
+    const f = fixture([message('one')]); const link = `${BASE}/messages/one/attachments?$skiptoken=opaque%2B&$select=id,name,contentType,size,isInline`;
+    f.state.hook = async (path, url) => path.endsWith('/attachments') ? reply(200, { value: [{ id: url.searchParams.has('$skiptoken') ? 'second' : 'first', name: 'fixture.txt', size: 1, contentType: 'text/plain' }],
+      ...(url.searchParams.has('$skiptoken') ? {} : { '@odata.nextLink': link }) }) : undefined;
+    await f.finish(); expect(getAttachmentsByEmailId(f.email('one')!.id)).toHaveLength(2); expect(f.state.calls.some(c => c.url === link)).toBe(true);
+  });
+  it('rejects ambiguous delta completion and recovers an expired discovery continuation', async () => {
+    const f = fixture(); let expire = true;
+    f.state.hook = async path => { if (path === '/v1.0/me/mailFolders' && expire) { expire = false; return reply(410, { error: { code: 'resyncRequired' } }); } };
+    await f.finish(); const before = f.cursor();
+    f.state.hook = async path => path.endsWith('/messages/delta') ? reply(200, { value: [], '@odata.nextLink': terminal('inbox'), '@odata.deltaLink': terminal('inbox') }) : undefined;
+    await expect(f.run()).rejects.toThrow('INVALID_DELTA_PAGE'); expect(f.cursor()).toEqual(before);
+  });
+  it('marks a folder removed during collection without deleting its archived messages', async () => {
+    const f = fixture([message('one')]); await f.finish();
+    f.state.hook = async path => path.endsWith('/messages/delta') ? reply(404, { error: { code: 'ErrorItemNotFound' } }) : undefined;
+    expect(await f.finish()).toMatchObject({ caughtUp: true }); expect(f.email('one')?.bodyText).toBe('synthetic body');
+    expect(listMessageSources(f.account.id, f.email('one')!.id).every(s => !s.present)).toBe(true);
+    expect(getDatabase().prepare('SELECT present FROM graph_folder_inventory WHERE account_id=?').get(f.account.id)).toEqual({ present: 0 });
+  });
+  it('isolates discovery/job state across account-scoped credentials', async () => {
+    const f = fixture(); const other = fixture(); await other.finish();
+    await expect(f.scoped(async () => readGraphJob(other.account.id))).rejects.toThrow('Access denied');
+    expect(f.job()).toBeNull();
+  });
+  it('uses the durable adapter from MCP and resumes a never-completed account through the real daemon', async () => {
+    const f = fixture([message('one'), message('two')]); getDatabase().prepare('UPDATE accounts SET is_active=0 WHERE id<>?').run(f.account.id);
+    const output = JSON.parse((await withAccessToken(f.grant.token, () => allTools.find(t => t.definition.name === 'mail_sync')!.handler({ accountId: f.account.id, maxMessages: 1 }))).content[0].text);
+    expect(output).toMatchObject({ success: true, caughtUp: false }); expect(getAccountById(f.account.id)?.syncState?.deltaToken).toBeUndefined();
+    expect(await pollOutlookAccounts()).toMatchObject({ polled: 1, errors: [] }); expect(f.job().state.phase).toBe('ready'); expect(f.email('two')).not.toBeNull();
+  });
+});

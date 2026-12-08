@@ -14,7 +14,6 @@ import { AccountRow, EmailProvider } from '../types/account.js';
 import { createGmailSync } from '../connectors/gmail/index.js';
 import { getProviderClientForAccount } from '../connectors/provider-client.js';
 import { createOutlookSync } from '../connectors/outlook/sync.js';
-import { updateSyncState } from '../storage/services/account-storage.js';
 import { mapWithConcurrency, prioritizeAccounts } from './sync-orchestrator.js';
 import { listImapProfileIds } from '../storage/services/imap-profile.js';
 import { startImapCollector, type ImapCollector } from './imap-collector.js';
@@ -244,9 +243,8 @@ export async function pollNonPushAccounts(): Promise<{
  * Graph change-notifications (webhooks) require a public HTTPS endpoint plus
  * 3-day subscription renewal, which is infeasible for a self-hosted MCP. So
  * the "watch" model for Outlook is delta-polling: every active Outlook account
- * that already has a stored deltaToken is delta-synced on the polling
- * interval. (A fresh account must run an initial mail_sync first to obtain its
- * first deltaToken.) This relies on the page-1+ delta fix in the Graph client.
+ * with usable credentials resumes its durable discovery/folder work on the polling
+ * interval. No legacy account-wide deltaToken is required.
  */
 export async function pollOutlookAccounts(): Promise<{
   polled: number;
@@ -255,11 +253,10 @@ export async function pollOutlookAccounts(): Promise<{
 }> {
   const db = getDatabase();
 
-  // Active Outlook accounts that already have a deltaToken (without one there is
-  // nothing to delta against — a fresh account needs an initial mail_sync).
+  // Fresh and incomplete accounts participate; the adapter owns all folder checkpoints.
   const accounts = (db
     .prepare(`SELECT * FROM accounts WHERE is_active = 1 AND provider = ? AND backend = 'microsoft-graph'`)
-    .all(EmailProvider.OUTLOOK) as AccountRow[]).filter((a) => a.delta_token);
+    .all(EmailProvider.OUTLOOK) as AccountRow[]).filter((a) => a.access_token && a.refresh_token);
 
   const prioritized = prioritizeAccounts(accounts);
 
@@ -275,12 +272,7 @@ export async function pollOutlookAccounts(): Promise<{
     if (!client.outlook) return 0;
 
     const sync = createOutlookSync(client.outlook, account.id);
-    const result = await sync.deltaSync(account.delta_token!);
-
-    updateSyncState({
-      accountId: account.id,
-      syncState: { deltaToken: result.deltaLink, lastSyncAt: result.syncedAt },
-    });
+    const result = await sync.run();
 
     return result.messagesAdded + result.labelsChanged;
   });

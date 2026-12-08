@@ -23,7 +23,43 @@ const GRAPH_API_BASE = 'https://graph.microsoft.com/v1.0';
  * in sync with the GraphMessage interface.
  */
 const MESSAGE_SELECT_FIELDS =
-  'id,conversationId,subject,bodyPreview,body,from,toRecipients,ccRecipients,bccRecipients,receivedDateTime,sentDateTime,hasAttachments,isRead,isDraft,flag,importance,categories,internetMessageId,conversationIndex';
+  'id,conversationId,subject,bodyPreview,body,from,toRecipients,ccRecipients,bccRecipients,receivedDateTime,sentDateTime,hasAttachments,isRead,isDraft,flag,importance,categories,internetMessageId,conversationIndex,parentFolderId,createdDateTime';
+
+export class GraphRequestError extends Error {
+  readonly code = 'GRAPH_REQUEST_FAILED';
+  constructor(readonly status: number, readonly graphCode?: string) { super(`Graph request failed (${status})`); }
+}
+export class GraphLinkError extends Error {
+  readonly code = 'GRAPH_CONTINUATION_INVALID';
+  constructor() { super('Graph continuation does not match its collection'); }
+}
+function collectionKey(path: string): string {
+  const parts = path.split('/').filter(Boolean).flatMap(part => {
+    const keyed = part.match(/^(mailfolders|messages)\('((?:[^']|'')*)'\)$/i);
+    return keyed ? [keyed[1].toLowerCase(), decodeURIComponent(keyed[2]).replaceAll("''", "'")]
+      : [decodeURIComponent(part)];
+  });
+  // Resource names are case-insensitive; opaque item IDs (index 3) are not.
+  for (const index of [0, 1, 2, 4, 5]) if (parts[index]) parts[index] = parts[index].toLowerCase();
+  return JSON.stringify(parts);
+}
+/** Validate without rewriting opaque tokens; apply even to trusted internal calls. */
+export function validateGraphLink(link: string, collectionPath?: string): string {
+  let url: URL;
+  try { url = new URL(link); } catch { throw new GraphLinkError(); }
+  if (url.origin !== 'https://graph.microsoft.com' || url.username || url.password || url.hash ||
+      !/^\/v1\.0\/me(?:\/|$)/i.test(url.pathname)) throw new GraphLinkError();
+  try { if (collectionPath && collectionKey(url.pathname) !== collectionKey(collectionPath)) throw new GraphLinkError(); }
+  catch { throw new GraphLinkError(); }
+  return link;
+}
+export function graphDeltaUrl(folderId: string): string {
+  return `${GRAPH_API_BASE}/me/mailFolders/${encodeURIComponent(folderId)}/messages/delta?$select=id&$top=100`;
+}
+export function graphFolderUrl(parentId: string | null): string {
+  const path = parentId === null ? '/me/mailFolders' : `/me/mailFolders/${encodeURIComponent(parentId)}/childFolders`;
+  return `${GRAPH_API_BASE}${path}?includeHiddenFolders=true&$top=100&$select=id,displayName,parentFolderId,childFolderCount,isHidden,unreadItemCount,totalItemCount`;
+}
 
 /**
  * Graph message flag status values.
@@ -62,6 +98,8 @@ export interface GraphMailFolder {
   childFolderCount?: number;
   unreadItemCount?: number;
   totalItemCount?: number;
+  isHidden?: boolean;
+  '@odata.type'?: string;
 }
 
 /**
@@ -69,6 +107,9 @@ export interface GraphMailFolder {
  */
 export interface GraphMessage {
   id: string;
+  parentFolderId?: string;
+  createdDateTime?: string;
+  '@removed'?: { reason?: string };
   conversationId: string;
   subject: string;
   bodyPreview: string;
@@ -246,16 +287,18 @@ export class OutlookClient {
    *     single 401 triggers a token refresh + one retry.
    */
   private async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
-    const url = endpoint.startsWith('http') ? endpoint : `${GRAPH_API_BASE}${endpoint}`;
+    const url = validateGraphLink(endpoint.startsWith('http') ? endpoint : `${GRAPH_API_BASE}${endpoint}`);
 
     const doFetch = (): Promise<Response> => {
       guardProviderRequest('outlook', url, options.method ?? 'GET');
       const accessToken = this.oauth.getAccessToken();
       return fetch(url, {
         ...options,
+        redirect: 'error',
         headers: {
           Authorization: `Bearer ${accessToken}`,
           'Content-Type': 'application/json',
+          Prefer: 'IdType="ImmutableId"',
           ...options.headers,
         },
       });
@@ -270,8 +313,13 @@ export class OutlookClient {
     }
 
     if (!response.ok) {
-      const errorText = await response.text();
-      throw new Error(`Graph API request failed: ${response.status} - ${errorText}`);
+      let graphCode: string | undefined;
+      try {
+        const body = JSON.parse(await response.text()) as { error?: { code?: string } };
+        const code = body.error?.code?.toLowerCase();
+        if (['syncstatenotfound', 'errorinvalidsyncstatedata', 'invaliddeltatoken', 'resyncrequired'].includes(code ?? '')) graphCode = code;
+      } catch { /* Never reflect arbitrary provider response text. */ }
+      throw new GraphRequestError(response.status, graphCode);
     }
 
     return parseGraphBody<T>(response);
@@ -309,7 +357,7 @@ export class OutlookClient {
     params.set('$orderby', 'receivedDateTime desc');
 
     // A page token is an absolute @odata.nextLink — use it verbatim.
-    const endpoint = options.pageToken || `/me/messages?${params}`;
+    const endpoint = options.pageToken ? validateGraphLink(options.pageToken, '/v1.0/me/messages') : `/me/messages?${params}`;
 
     return this.request<GraphMessagesResponse>(endpoint);
   }
@@ -317,11 +365,24 @@ export class OutlookClient {
   /**
    * Get delta changes (incremental sync)
    */
-  async getDelta(deltaLink?: string): Promise<GraphMessagesResponse> {
-    // A delta/next link is an absolute URL — use it verbatim.
-    const endpoint = deltaLink || `/me/messages/delta?$select=${MESSAGE_SELECT_FIELDS}`;
+  async getDelta(folderId: string, deltaLink?: string): Promise<GraphMessagesResponse> {
+    const initial = graphDeltaUrl(folderId);
+    const endpoint = deltaLink ? validateGraphLink(deltaLink, new URL(initial).pathname) : initial;
+    return this.request<GraphMessagesResponse>(endpoint, { headers: { Prefer: 'IdType="ImmutableId", odata.maxpagesize=100' } });
+  }
 
-    return this.request<GraphMessagesResponse>(endpoint);
+  async listFolderPage(parentId: string | null, nextLink?: string): Promise<{ value: GraphMailFolder[]; '@odata.nextLink'?: string }> {
+    const initial = graphFolderUrl(parentId);
+    return this.request(nextLink ? validateGraphLink(nextLink, new URL(initial).pathname) : initial);
+  }
+
+  /** ID-format conversion changes no mailbox resource; User.Read is part of archive consent. */
+  async translateIds(inputIds: string[]): Promise<Array<{ sourceId: string; targetId?: string }>> {
+    if (!inputIds.length || inputIds.length > 1000) throw new Error('Invalid ID translation batch');
+    const result = await this.request<{ value: Array<{ sourceId: string; targetId?: string }> }>('/me/translateExchangeIds', {
+      method: 'POST', body: JSON.stringify({ inputIds, sourceIdType: 'restId', targetIdType: 'restImmutableEntryId' }),
+    });
+    return result.value;
   }
 
   /**
@@ -329,7 +390,7 @@ export class OutlookClient {
    */
   async getMessage(messageId: string): Promise<GraphMessage> {
     return this.request<GraphMessage>(
-      `/me/messages/${messageId}?$select=${MESSAGE_SELECT_FIELDS}`
+      `/me/messages/${encodeURIComponent(messageId)}?$select=${MESSAGE_SELECT_FIELDS}`
     );
   }
 
@@ -364,7 +425,7 @@ export class OutlookClient {
    * Update message fields (read state, flag, importance, categories).
    */
   async updateMessage(messageId: string, update: MessageUpdate): Promise<GraphMessage> {
-    return this.request<GraphMessage>(`/me/messages/${messageId}`, {
+    return this.request<GraphMessage>(`/me/messages/${encodeURIComponent(messageId)}`, {
       method: 'PATCH',
       body: JSON.stringify(update),
     });
@@ -427,20 +488,25 @@ export class OutlookClient {
   }
 
   /**
-   * List mail folders (top-level). Includes well-known + user folders.
+   * List all pages of the folder hierarchy, including hidden and nested folders.
    */
   async listFolders(options: { top?: number } = {}): Promise<GraphMailFolder[]> {
-    const params = new URLSearchParams();
-    params.set('$top', String(options.top ?? 100));
-    params.set(
-      '$select',
-      'id,displayName,parentFolderId,childFolderCount,unreadItemCount,totalItemCount'
-    );
-
-    const response = await this.request<{ value: GraphMailFolder[] }>(
-      `/me/mailFolders?${params}`
-    );
-    return response.value;
+    const folders = new Map<string, GraphMailFolder>(); const seenLinks = new Set<string>();
+    const queue: Array<{ parentId: string | null; link?: string }> = [{ parentId: null }];
+    while (queue.length) {
+      const item = queue.shift()!; const initial = new URL(graphFolderUrl(item.parentId));
+      initial.searchParams.set('$top', String(options.top ?? 100));
+      const link = item.link ?? initial.href;
+      validateGraphLink(link, initial.pathname);
+      if (seenLinks.has(link)) throw new GraphLinkError(); seenLinks.add(link);
+      const response: { value: GraphMailFolder[]; '@odata.nextLink'?: string } = await this.request(link);
+      if (response['@odata.nextLink']) queue.unshift({ ...item, link: response['@odata.nextLink'] });
+      for (const folder of response.value) {
+        if (!folders.has(folder.id) && (folder.childFolderCount ?? 0) > 0) queue.push({ parentId: folder.id });
+        folders.set(folder.id, folder);
+      }
+    }
+    return [...folders.values()];
   }
 
   /**
@@ -449,7 +515,7 @@ export class OutlookClient {
    */
   async moveMessage(messageId: string, destination: string): Promise<GraphMessage> {
     const destinationId = resolveWellKnownFolder(destination);
-    return this.request<GraphMessage>(`/me/messages/${messageId}/move`, {
+    return this.request<GraphMessage>(`/me/messages/${encodeURIComponent(messageId)}/move`, {
       method: 'POST',
       body: JSON.stringify({ destinationId }),
     });
@@ -466,7 +532,7 @@ export class OutlookClient {
    * Delete message (moves to Deleted Items per Graph semantics).
    */
   async deleteMessage(messageId: string): Promise<void> {
-    await this.request<void>(`/me/messages/${messageId}`, {
+    await this.request<void>(`/me/messages/${encodeURIComponent(messageId)}`, {
       method: 'DELETE',
     });
   }
@@ -483,19 +549,17 @@ export class OutlookClient {
     contentId?: string;
     '@odata.type'?: string;
   }>> {
-    const response = await this.request<{
-      value: Array<{
-        id: string;
-        name: string;
-        contentType: string;
-        size: number;
-        isInline: boolean;
-        contentId?: string;
-        '@odata.type'?: string;
-      }>;
-    }>(`/me/messages/${messageId}/attachments`);
-
-    return response.value;
+    type Metadata = { id: string; name: string; contentType: string; size: number; isInline: boolean; contentId?: string; '@odata.type'?: string };
+    const path = `/v1.0/me/messages/${encodeURIComponent(messageId)}/attachments`;
+    let link: string | undefined = `https://graph.microsoft.com${path}?$select=id,name,contentType,size,isInline`;
+    const attachments: Metadata[] = []; const seen = new Set<string>();
+    while (link) {
+      validateGraphLink(link, path);
+      if (seen.has(link)) throw new GraphLinkError(); seen.add(link);
+      const response: { value: Metadata[]; '@odata.nextLink'?: string } = await this.request(link);
+      attachments.push(...response.value); link = response['@odata.nextLink'];
+    }
+    return attachments;
   }
 
   /**
@@ -512,13 +576,13 @@ export class OutlookClient {
       contentType: string;
       size: number;
       contentBytes?: string;
-    }>(`/me/messages/${messageId}/attachments/${attachmentId}`);
+    }>(`/me/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}`);
 
     // Only fileAttachment carries contentBytes; itemAttachment / reference
     // attachments do not and must be guarded by the caller.
     if (response['@odata.type'] !== '#microsoft.graph.fileAttachment') {
       throw new Error(
-        `Attachment ${attachmentId} is a ${response['@odata.type']}, not a file attachment; binary content is unavailable.`
+        `Attachment ${encodeURIComponent(attachmentId)} is a ${response['@odata.type']}, not a file attachment; binary content is unavailable.`
       );
     }
 

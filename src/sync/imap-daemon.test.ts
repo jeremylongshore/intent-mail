@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => ({ client: vi.fn(), gmailDelta: vi.fn(), graphDel
   expiring: vi.fn(), push: vi.fn(), watch: vi.fn(), received: vi.fn(), processed: vi.fn(), collector: vi.fn() }));
 vi.mock('../connectors/provider-client.js', () => ({ getProviderClientForAccount: mocks.client }));
 vi.mock('../connectors/gmail/index.js', () => ({ createGmailSync: () => ({ run: mocks.gmailDelta }) }));
-vi.mock('../connectors/outlook/sync.js', () => ({ createOutlookSync: () => ({ deltaSync: mocks.graphDelta }) }));
+vi.mock('../connectors/outlook/sync.js', () => ({ createOutlookSync: () => ({ run: mocks.graphDelta }) }));
 vi.mock('./watch-manager.js', () => ({ getAccountsWithExpiringWatches: mocks.expiring, getAccountsWithPushEnabled: mocks.push,
   startWatch: mocks.watch, logPushNotification: mocks.received, markPushNotificationProcessed: mocks.processed }));
 vi.mock('./imap-collector.js', () => ({ startImapCollector: mocks.collector }));

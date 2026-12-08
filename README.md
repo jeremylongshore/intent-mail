@@ -303,7 +303,7 @@ for exact-address semantics, timezone handling, limits and migration examples.
 
 ### Delta Sync
 - Gmail: Resumable all-mail backfill and atomic History API checkpoints; see [Gmail sync semantics](000-docs/287-DR-GUID-durable-gmail-sync.md).
-- Outlook: Uses Graph API `/delta` endpoint with `deltaToken`
+- Outlook: Resumable folder-scoped Graph delta sync, including nested and hidden folders; see [Graph sync semantics](000-docs/288-DR-GUID-durable-graph-sync.md).
 - Only fetches changed emails, not entire mailbox
 - Works alongside normal email usage (web, mobile apps)
 

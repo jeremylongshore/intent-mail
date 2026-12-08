@@ -179,18 +179,18 @@ describe('consent enforcement, refresh serialization and actionable status', () 
     writeContentPolicy(a.id, { exportsAllowed: true });
     expect(() => requireIngestionPolicy(a.id)).toThrow('disclosure');
   });
-  it('rejects an in-flight ingestion result after managed-account approval is revoked', async () => {
+  it('rejects in-flight Graph discovery after managed-account approval is revoked', async () => {
     const a = account('managed-sync@example.invalid', false);
     const { OutlookSync } = await import('../connectors/outlook/sync.js');
     const grant = issueAccessGrant({ label: 'collector', accountIds: [a.id], capabilities: ['read', 'sync'] });
-    const listMessages = vi.fn(async () => {
+    const listFolderPage = vi.fn(async () => {
       getDatabase().prepare("UPDATE account_content_policy SET policy='{}' WHERE account_id=?").run(a.id);
       return { value: [{ id: 'must-not-store', toRecipients: [], from: { emailAddress: { address: 'sender@example.invalid' } },
         body: { contentType: 'text', content: 'private body' }, receivedDateTime: new Date().toISOString(), subject: 'private subject' }] };
     });
-    const sync = new OutlookSync({ listMessages } as never, a.id);
+    const sync = new OutlookSync({ listFolderPage } as never, a.id);
     await expect(withAccessToken(grant.token, () => withAccount(a.id, () => sync.initialSync()))).rejects.toThrow('disclosure');
-    expect(listMessages).toHaveBeenCalledOnce();
+    expect(listFolderPage).toHaveBeenCalledOnce();
     expect(getDatabase().prepare('SELECT count(*) AS n FROM emails WHERE account_id=?').get(a.id)).toEqual({ n: 0 });
   });
   it('does not treat an application write/send grant as provider consent', async () => {

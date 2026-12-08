@@ -36,6 +36,13 @@ export const FolderCursorSchema = z.discriminatedUnion('kind', [
     kind: z.literal('graph'),
     link: z.string().url().startsWith('https://'),
     phase: z.enum(['next', 'delta']),
+    identity: z.literal('immutable').optional(),
+    cycle: z.string().optional(),
+    reconcile: z.object({ afterId: z.number().int().nonnegative(), untilId: z.number().int().nonnegative() }).optional(),
+    pending: z.object({
+      ids: z.array(z.string().min(1).max(2048)).max(10000),
+      link: z.string().url().startsWith('https:'), phase: z.enum(['next', 'delta']),
+    }).optional(),
   }),
 ]);
 export type FolderCursor = z.infer<typeof FolderCursorSchema>;

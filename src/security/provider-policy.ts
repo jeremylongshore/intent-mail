@@ -29,6 +29,7 @@ function authorizeProviderRequest(provider: 'gmail' | 'outlook', target: string,
     if ((verb === 'POST' && /^\/gmail\/v1\/users\/[^/]+\/messages\/[^/]+\/(modify|trash|untrash)$/.test(path)) ||
         (verb === 'DELETE' && /^\/gmail\/v1\/users\/[^/]+\/messages\/[^/]+$/.test(path))) { requireAccess('write'); requireConsent(accountId, 'write'); return; }
   } else {
+    if (verb === 'POST' && path === '/v1.0/me/translateExchangeIds') { requireAccess('read'); requireAccess('sync'); return; }
     if (verb === 'POST' && path === '/v1.0/me/sendMail') { requireAccess('send'); requireConsent(accountId, 'send'); return; }
     if ((['PATCH', 'DELETE'].includes(verb) && /^\/v1\.0\/me\/messages\/[^/]+$/.test(path)) ||
         (verb === 'POST' && /^\/v1\.0\/me\/messages\/[^/]+\/move$/.test(path))) { requireAccess('write'); requireConsent(accountId, 'write'); return; }

@@ -53,7 +53,7 @@ beforeAll(async () => {
   vi.spyOn(OutlookClient.prototype, 'getAttachment').mockImplementation(effects.attachment);
   vi.spyOn(OutlookClient.prototype, 'listAttachments').mockImplementation(effects.list);
   vi.spyOn(GmailSync.prototype, 'run').mockImplementation(effects.sync);
-  vi.spyOn(OutlookSync.prototype, 'initialSync').mockImplementation(effects.sync);
+  vi.spyOn(OutlookSync.prototype, 'run').mockImplementation(effects.sync);
   vi.spyOn(GmailClient.prototype, 'watch').mockImplementation(effects.watch);
   vi.spyOn(GmailClient.prototype, 'stopWatch').mockImplementation(effects.stop);
 });

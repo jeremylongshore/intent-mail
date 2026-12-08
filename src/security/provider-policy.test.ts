@@ -40,9 +40,15 @@ describe('provider effect boundary', () => {
         ['gmail', 'https://gmail.googleapis.com/gmail/v1/users/me/messages/id/trash', 'POST'],
         ['gmail', 'https://gmail.googleapis.com/gmail/v1/users/me/watch', 'POST'],
         ['outlook', 'https://graph.microsoft.com/v1.0/me/sendMail', 'POST'],
+        ['outlook', 'https://graph.microsoft.com/v1.0/me/translateExchangeIds', 'POST'],
         ['outlook', 'https://graph.microsoft.com/v1.0/me/messages/id', 'DELETE'],
         ['outlook', 'https://evil.example.invalid/messages', 'GET'],
       ] as const) expect(() => guardProviderRequest(provider, url, method)).toThrow('Access denied');
+    });
+    await scope(grant(['read', 'sync']).token, async () => {
+      expect(() => guardProviderRequest('outlook', 'https://graph.microsoft.com/v1.0/me/translateExchangeIds', 'POST')).not.toThrow();
+      expect(() => guardProviderRequest('outlook', 'https://graph.microsoft.com/v1.0/me/sendMail', 'POST')).toThrow('Access denied');
+      expect(() => guardProviderRequest('outlook', 'https://graph.microsoft.com/v1.0/me/messages/id', 'PATCH')).toThrow('Access denied');
     });
     const sender = grant(['read', 'send']);
     await scope(sender.token, async () => {
