@@ -7,6 +7,7 @@ import { getAccountById } from '../storage/services/account-storage.js';
 import { AccessDeniedError, hasAccessContext, requireAccess } from '../security/access.js';
 import { SecretUnavailableError } from '../security/secret-source.js';
 import { withIdleSlot } from './idle-lease.js';
+import { isAccountDisconnected } from '../storage/retention-state.js';
 import { hasSyncFailures } from './quarantine.js';
 
 function delay(ms: number, signal: AbortSignal): Promise<void> {
@@ -65,7 +66,7 @@ export function startImapCollector(accountId: number, onResult: (result: ImapSyn
       try {
         if (hasAccessContext()) requireAccess('read', 'sync');
         const profile = getImapProfile(accountId);
-        if (!profile || !getAccountById(accountId)?.isActive) return;
+        if (!profile || !getAccountById(accountId)?.isActive || isAccountDisconnected(accountId)) return;
         interval = profile.options.pollingInterval;
         const result = await syncImapAccount(accountId, { signal });
         onResult(result);
@@ -87,6 +88,7 @@ export function startImapCollector(accountId: number, onResult: (result: ImapSyn
         });
         if (!watched) await delay(Math.max(0, started + interval - Date.now()), signal);
       } catch (error) {
+        if (isAccountDisconnected(accountId)) return;
         if (error instanceof DisclosureDeniedError) { onError('IMAP_COLLECTOR_POLICY_DENIED'); throw error; }
         if (error instanceof AccessDeniedError) { onError('IMAP_COLLECTOR_ACCESS_DENIED'); return; }
         if (error instanceof SecretUnavailableError) { onError('IMAP_COLLECTOR_SECRET_UNAVAILABLE'); return; }

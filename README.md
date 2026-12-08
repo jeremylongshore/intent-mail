@@ -107,6 +107,8 @@ Use `intentmail archive preview <emailId>`, `mail_preview`, or the web archive's
 
 [Structured AI task contracts](000-docs/301-DR-GUID-structured-ai-task-contracts.md) keep application instructions and response schemas separate from untrusted mail, draft text and search context, with bounded requests and the existing account disclosure policy.
 
+[Archive retention and disconnect](000-docs/302-DR-GUID-archive-retention-and-disconnect.md) describes stopping account collection while retaining local mail and explicitly resuming it after credential renewal. Recoverable permanent purge remains in development.
+
 [Duplicate and thread grouping](000-docs/298-DR-GUID-message-grouping.md) explains source-preserving display relationships, account-scoped membership and reversible preferences. The grouping workstream remains in development while legacy Graph identity-collision recovery is completed.
 
 ### Prerequisites

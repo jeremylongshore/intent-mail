@@ -1,6 +1,7 @@
 /** Provider scopes and consent evidence are independent of application access grants. */
 import { z } from 'zod';
 import { getDatabase } from '../storage/database.js';
+import { isAccountDisconnected } from '../storage/retention-state.js';
 import { guardAccount } from './storage-scope.js';
 export const OAuthProfileSchema = z.enum(['archive', 'write', 'send', 'full']);
 export type OAuthProfile = z.infer<typeof OAuthProfileSchema>;
@@ -42,6 +43,7 @@ export function readConsent(accountId: number): ConsentRecord | null {
 }
 export function requireConsent(accountId: number, operation: 'read' | 'write' | 'send' = 'read'): ConsentRecord {
   const consent = readConsent(accountId);
+  if (isAccountDisconnected(accountId)) throw new ConsentError('OAUTH_REAUTHORIZE_REQUIRED');
   if (!consent || consent.status !== 'active') throw new ConsentError('OAUTH_REAUTHORIZE_REQUIRED');
   if (operation !== 'read' && consent.profile !== 'full' && consent.profile !== operation) throw new ConsentError('OAUTH_CONSENT_DENIED');
   return consent;

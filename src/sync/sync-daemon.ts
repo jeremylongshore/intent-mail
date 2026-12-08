@@ -9,6 +9,7 @@ import { safeDiagnostic } from '../security/diagnostics.js';
  */
 
 import { getDatabase } from '../storage/database.js';
+import { isAccountDisconnected } from '../storage/retention-state.js';
 import { createLogger } from '../utils/logger.js';
 import { AccountRow, EmailProvider } from '../types/account.js';
 import { createGmailSync } from '../connectors/gmail/index.js';
@@ -82,7 +83,7 @@ export async function processPushNotification(
   const account = db.prepare('SELECT * FROM accounts WHERE email = ? AND is_active = 1')
     .get(accountEmail) as AccountRow | undefined;
 
-  if (!account) {
+  if (!account || isAccountDisconnected(account.id)) {
     log.warn('Account not found for push notification', { accountEmail });
     return { success: false, emailsSynced: 0, error: 'Account not found' };
   }
@@ -139,7 +140,7 @@ export async function renewExpiringWatches(pubsubTopic: string, signal?: AbortSi
   failed: number;
   errors: string[];
 }> {
-  const expiringAccounts = getAccountsWithExpiringWatches();
+  const expiringAccounts = getAccountsWithExpiringWatches().filter(account => !isAccountDisconnected(account.id));
 
   log.info('Checking for expiring watches', { count: expiringAccounts.length });
 
@@ -201,7 +202,7 @@ export async function pollNonPushAccounts(signal?: AbortSignal): Promise<{
     LEFT JOIN sync_cursors c ON c.account_id=a.id AND c.folder_id='gmail:mailbox'
     WHERE a.is_active = 1 AND a.provider = ? AND a.backend = 'gmail-api'
   `).all(EmailProvider.GMAIL) as Array<AccountRow & { gmail_phase?: string; retry_pending: number; failure_pending: number }>)
-    .filter(a => a.access_token && a.refresh_token && (!pushEnabledIds.has(a.id) || a.gmail_phase !== 'ready' || a.retry_pending === 1 || a.failure_pending === 1));
+    .filter(a => !isAccountDisconnected(a.id) && a.access_token && a.refresh_token && (!pushEnabledIds.has(a.id) || a.gmail_phase !== 'ready' || a.retry_pending === 1 || a.failure_pending === 1));
 
   // Most recently active mailboxes first, so they refresh before idle ones
   // when a cycle can't finish every account within the interval.
@@ -263,7 +264,7 @@ export async function pollOutlookAccounts(signal?: AbortSignal): Promise<{
   // Fresh and incomplete accounts participate; the adapter owns all folder checkpoints.
   const accounts = (db
     .prepare(`SELECT * FROM accounts WHERE is_active = 1 AND provider = ? AND backend = 'microsoft-graph'`)
-    .all(EmailProvider.OUTLOOK) as AccountRow[]).filter((a) => a.access_token && a.refresh_token);
+    .all(EmailProvider.OUTLOOK) as AccountRow[]).filter((a) => !isAccountDisconnected(a.id) && a.access_token && a.refresh_token);
 
   const prioritized = prioritizeAccounts(accounts);
 
@@ -327,7 +328,7 @@ export function startDaemon(config: Partial<DaemonConfig> = {}): void {
   const { signal } = daemonController;
 
   const refreshCollectors = () => {
-    const registered = new Set(listImapProfileIds());
+    const registered = new Set(listImapProfileIds().filter(id => !isAccountDisconnected(id)));
     for (const [id, collector] of imapCollectors) if (!registered.has(id)) {
       void collector.stop().catch(error => log.warn('IMAP collector stop failed', { accountId: id, error: safeDiagnostic(error) }));
     }

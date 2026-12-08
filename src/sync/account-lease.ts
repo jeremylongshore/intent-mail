@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { getDatabase } from '../storage/database.js';
+import { isAccountDisconnected } from '../storage/retention-state.js';
 import { guardAccount, guardStorageCapability } from '../security/storage-scope.js';
 import { classifySyncFailure, credentialRevision, finishSyncLease, resetSyncFailure, type SyncFailure } from './failure-policy.js';
 import { startTurnHealth, finishTurnHealth, type TurnKind, type TurnOutcome } from './turn-health.js';
@@ -173,6 +174,8 @@ export async function runAccountProviderMaintenance<T>(accountId: number, operat
   return runAccountTurn(accountId, operation, options, 'provider-maintenance');
 }
 async function runAccountTurn<T>(accountId: number, operation: (signal: AbortSignal) => Promise<T>, options: SyncTurnOptions, mode: TurnKind): Promise<T> {
+  guardAccount(accountId); guardStorageCapability('sync');
+  if (mode !== 'local' && isAccountDisconnected(accountId)) throw new SyncAdmissionError('SYNC_SCOPE_UNAVAILABLE');
   const budget = options.maxElapsedMs ?? TURN_MS;
   if (!Number.isSafeInteger(budget) || budget < 1 || budget > 300_000) throw new RangeError('Invalid sync turn budget');
   options.signal?.throwIfAborted();
@@ -193,6 +196,7 @@ async function runAccountTurn<T>(accountId: number, operation: (signal: AbortSig
   try {
     return await context.run(turn, async () => {
       assertSyncLease(accountId);
+      if (mode !== 'local' && isAccountDisconnected(accountId)) throw new SyncAdmissionError('SYNC_SCOPE_UNAVAILABLE');
       startTurnHealth(lease, mode);
       const cancelled = new Promise<never>((_, reject) => {
         abort = () => reject(controller.signal.reason);

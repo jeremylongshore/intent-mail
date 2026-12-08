@@ -1,6 +1,7 @@
 /** Owner-managed disclosure policy. Missing rows mean no external disclosure. */
 import { z } from 'zod';
 import { getDatabase } from '../storage/database.js';
+import { isAccountDisconnected } from '../storage/retention-state.js';
 import { hasAccessContext, requireAccess, visibleAccountIds, requireAccount, AccessDeniedError } from './access.js';
 
 export const CLOUD_PROVIDERS = ['openai', 'anthropic', 'vertex', 'groq', 'cerebras'] as const;
@@ -78,7 +79,7 @@ export function rethrowDisclosure(error: unknown): void {
 /** Explicit owner approval is required before ingestion, including trusted collectors. */
 export function requireIngestionPolicy(accountId: number): void {
   if (hasAccessContext()) { requireAccess('read', 'sync'); requireAccount(accountId); }
-  if (!readContentPolicy(accountId).archive?.allowed) throw new DisclosureDeniedError();
+  if (isAccountDisconnected(accountId) || !readContentPolicy(accountId).archive?.allowed) throw new DisclosureDeniedError();
 }
 export function requireExportPolicy(ids: readonly number[]): void {
   if (!ids.length || !ids.every(id => readContentPolicy(id).exportsAllowed)) throw new DisclosureDeniedError();

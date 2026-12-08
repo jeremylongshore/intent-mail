@@ -6,6 +6,7 @@ import { guardStorageCapability, accountListSql, guardAccount } from '../../secu
  */
 
 import { getDatabase } from '../database.js';
+import { disconnectArchiveAccount } from './archive-retention.js';
 import { StorageError } from '../../types/storage.js';
 import {
   encryptNullable,
@@ -318,19 +319,9 @@ export function deactivateAccount(id: number): void {
 }
 
 /**
- * Delete account permanently (hard delete - also deletes all emails via CASCADE)
+ * Legacy name retained for callers: disconnect collection, retaining all archive bytes.
+ * Permanent local removal requires the separately reviewed archive purge workflow.
  */
 export function deleteAccount(id: number): void {
-  guardAccount(id); guardStorageCapability('manage-accounts');
-  const db = getDatabase();
-
-  const stmt = db.prepare('DELETE FROM accounts WHERE id = ?');
-  const result = stmt.run(id);
-
-  if (result.changes === 0) {
-    throw new StorageError(
-      `Account with id ${id} not found`,
-      'ACCOUNT_NOT_FOUND'
-    );
-  }
+  disconnectArchiveAccount(id);
 }

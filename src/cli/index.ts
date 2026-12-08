@@ -74,6 +74,14 @@ program.command('doctor <accountId>').alias('status')
     await showHealth(Number(accountId));
   });
 const archive = program.command('archive').description('Inspect and read preserved originals from private local storage');
+for (const [command, operation, description] of [
+  ['retention', 'state', 'Read local archive retention and collection state'],
+  ['disconnect', 'disconnect', 'Stop collection and remove stored OAuth credentials while retaining local mail'],
+  ['resume-collection', 'resume', 'Resume disconnected collection after renewing its credentials; retain local mail'],
+] as const) archive.command(`${command} <accountId>`).description(description)
+  .action(async (accountId: string) => {
+    const { retention } = await import('./commands/retention.js'); await retention(Number(accountId), operation);
+  });
 archive.command('preview <emailId>').description('Read sanitized, untrusted local mail as JSON without fetching remote resources or attachments')
   .action(async (emailId: string) => {
     const { previewMessage } = await import('./commands/preview.js'); await previewMessage(Number(emailId));

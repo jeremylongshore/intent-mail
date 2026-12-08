@@ -2,6 +2,7 @@ import { statfsSync } from 'node:fs';
 import { z } from 'zod';
 import { DB_PATH } from '../config.js';
 import { getDatabase } from '../storage/database.js';
+import { readArchiveRetention } from '../storage/services/archive-retention.js';
 import { guardAccount, guardStorageCapability } from '../security/storage-scope.js';
 import { FolderCursorSchema } from '../types/sync-state.js';
 import { ImapJobSchema } from '../storage/services/imap-state.js';
@@ -13,6 +14,7 @@ const MAX_STATE_BYTES = 8 * 1024 * 1024;
 const failureCodes = new Set(['THROTTLED', 'TRANSIENT', 'AUTH_REQUIRED', 'SECRET_UNAVAILABLE', 'CONFIGURATION', 'CONTENT_BLOCKED', 'FAILED']);
 const outcomes = new Set(['running', 'complete', 'partial', 'finished', 'failed', 'cancelled']);
 const actions = {
+  COLLECTION_DISCONNECTED: 'Local mail is retained. Renew credentials and explicitly resume collection when ready.',
   SYNC_NEVER_COMPLETED: 'Run the collector until its selected scope completes.',
   SYNC_STALE: 'Inspect collector scheduling and its most recent failure.',
   SYNC_INTERRUPTED: 'Run sync again to resume the saved checkpoint.',
@@ -154,14 +156,16 @@ export function accountHealth(accountId: number, options: HealthOptions = {}) {
   if (![now, ...Object.values(thresholds)].every(n => Number.isSafeInteger(n) && n > 0)) throw new Error('Invalid health thresholds');
   const db = getDatabase();
   return db.transaction(() => {
-    const schema = db.prepare("SELECT COUNT(*) count FROM sqlite_schema WHERE type='table' AND name IN ('sync_turn_health','recovery_health')").get() as { count: number };
-    if (schema.count !== 2) throw diagnosticError('HEALTH_SCHEMA_REQUIRED');
+    const schema = db.prepare("SELECT COUNT(*) count FROM sqlite_schema WHERE type='table' AND name IN ('sync_turn_health','recovery_health','archive_retention')").get() as { count: number };
+    if (schema.count !== 3) throw diagnosticError('HEALTH_SCHEMA_REQUIRED');
     const account = db.prepare(`SELECT backend,is_active,last_sync_at,token_expires_at,
       access_token IS NOT NULL has_access,refresh_token IS NOT NULL has_refresh FROM accounts WHERE id=?`).get(accountId) as {
       backend: string; is_active: number; last_sync_at: string | null; token_expires_at: string | null; has_access: number; has_refresh: number;
     } | undefined;
     if (!account?.is_active) throw new Error('Account unavailable');
     const codes = new Set<HealthCode>();
+    const retention = readArchiveRetention(accountId);
+    if (retention.disconnectedAt !== null) codes.add('COLLECTION_DISCONNECTED');
     const schedule = db.prepare('SELECT epoch,owner IS NOT NULL owned,expires_at,next_attempt_at,failure_code FROM sync_schedule WHERE account_id=?').get(accountId) as {
       epoch: number; owned: number; expires_at: number; next_attempt_at: number; failure_code: string | null;
     } | undefined;
@@ -180,7 +184,7 @@ export function accountHealth(accountId: number, options: HealthOptions = {}) {
     const failureCode = schedule?.failure_code && failureCodes.has(schedule.failure_code) ? schedule.failure_code : null;
     if (failureCode || lastAttempt?.outcome === 'failed') codes.add('SYNC_FAILED');
     const expiresAt = timestamp(account.token_expires_at);
-    const auth = failureCode === 'AUTH_REQUIRED' ? 'reauthorization-required' : account.backend === 'imap' ? 'not-probed'
+    const auth = retention.disconnectedAt !== null ? 'disconnected' : failureCode === 'AUTH_REQUIRED' ? 'reauthorization-required' : account.backend === 'imap' ? 'not-probed'
       : !account.has_access && !account.has_refresh ? 'missing' : expiresAt !== null && expiresAt <= now ? 'refresh-due' : 'not-probed';
     if (auth === 'reauthorization-required') codes.add('AUTH_REQUIRED');
     if (auth === 'refresh-due') codes.add('TOKEN_REFRESH_DUE');
@@ -220,7 +224,7 @@ export function accountHealth(accountId: number, options: HealthOptions = {}) {
       sync: { lastAttempt, lastDurableSuccessAt: lastSuccessAt, lagMs, failureCode, active,
         nextAttemptAt: schedule?.next_attempt_at || null }, coverage: covered,
       queue: { waitingTurns: queued.count, pendingMessages: covered.pendingMessages, retryItems: quarantined.retry, blockedItems: quarantined.blocked },
-      auth: { state: auth, tokenExpiresAt: expiresAt }, disk, backup, restore,
+      auth: { state: auth, tokenExpiresAt: expiresAt }, retention, disk, backup, restore,
       diagnostics: [...codes].map(code => ({ code, action: actions[code] })) };
   }).deferred();
 }

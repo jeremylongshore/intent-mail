@@ -12,6 +12,7 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
   DISCLOSURE_DENIED: 'Account disclosure policy denies this destination',
   ARCHIVE_KEY_UNAVAILABLE: 'Archive key is missing, unsafe or incorrect',
   SECRET_UNAVAILABLE: 'Secret source is missing, unsafe, revoked or invalid',
+  ACCOUNT_RECONNECT_REQUIRED: 'Renew provider consent or configure the IMAP profile before resuming collection',
   INVALID_QUERY: 'Invalid search query', INVALID_CURSOR: 'Invalid or expired search cursor',
   SEARCH_BUDGET_EXCEEDED: 'Search capacity exceeded',
   CAPABILITY_UNAVAILABLE: 'Provider capability is unavailable',

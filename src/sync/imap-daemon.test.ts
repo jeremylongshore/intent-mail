@@ -19,6 +19,7 @@ process.env.INTENTMAIL_DB_PATH = join(directory, 'mail.db'); process.env.INTENTM
 const { initDatabase, closeDatabase, getDatabase } = await import('../storage/database.js');
 const { runMigrations } = await import('../storage/migrations.js');
 const { createAccount, updateSyncState } = await import('../storage/services/account-storage.js');
+const { disconnectArchiveAccount, resumeArchiveCollection } = await import('../storage/services/archive-retention.js');
 const { saveImapProfile } = await import('../storage/services/imap-profile.js');
 const daemon = await import('./sync-daemon.js');
 let gmail: number; let graph: number; let imap: number; let disguised: number;
@@ -51,6 +52,40 @@ afterEach(async () => { await daemon.stopDaemon(); vi.useRealTimers(); });
 afterAll(() => { closeDatabase(); process.umask(mask); rmSync(directory, { recursive: true, force: true }); });
 
 describe('IMAP integration with the shared daemon', () => {
+  it('skips disconnected OAuth polling, watch renewal and push delivery even after credentials are replenished', async () => {
+    const ids: number[] = [];
+    const tokens = { accessToken: 'synthetic-access', refreshToken: 'synthetic-refresh', expiresAt: '2099-01-01' };
+    try {
+      for (const provider of [EmailProvider.GMAIL, EmailProvider.OUTLOOK]) {
+        const id = createAccount({ provider, email: `disconnected-${provider}@example.test`, tokens }).id;
+        ids.push(id); disconnectArchiveAccount(id);
+        // An explicit reauthorization can refresh credentials before the separate
+        // resume action. That must not silently opt the account back into polling.
+        getDatabase().prepare('UPDATE accounts SET access_token=?,refresh_token=?,push_enabled=1 WHERE id=?')
+          .run('renewed-synthetic-access', 'renewed-synthetic-refresh', id);
+      }
+      mocks.expiring.mockReturnValue(ids.map(id => ({ id, email: 'synthetic@example.test' })));
+      await daemon.pollNonPushAccounts(); await daemon.pollOutlookAccounts();
+      expect(mocks.client.mock.calls.every(([id]) => !ids.includes(id))).toBe(true);
+      expect(await daemon.renewExpiringWatches('synthetic-topic')).toMatchObject({ renewed: 0, failed: 0 });
+      expect(mocks.watch).not.toHaveBeenCalled();
+      expect(await daemon.processPushNotification('disconnected-gmail@example.test', 'synthetic-history')).toMatchObject({ success: false, emailsSynced: 0 });
+      expect(mocks.received).not.toHaveBeenCalled();
+    } finally {
+      for (const id of ids) getDatabase().prepare('UPDATE accounts SET is_active=0 WHERE id=?').run(id);
+    }
+  });
+  it('stops disconnected collectors and only restarts them after explicit resumption', async () => {
+    vi.useFakeTimers(); daemon.startDaemon({ autoRenewWatches: false, pollingInterval: 1000 });
+    const original = mocks.collector.mock.results[0].value;
+    try {
+      disconnectArchiveAccount(imap);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(original.stop).toHaveBeenCalledOnce(); expect(mocks.collector).toHaveBeenCalledOnce();
+      resumeArchiveCollection(imap); await vi.advanceTimersByTimeAsync(1000);
+      expect(mocks.collector).toHaveBeenCalledTimes(2); expect(mocks.collector.mock.calls[1][0]).toBe(imap);
+    } finally { await daemon.stopDaemon(); resumeArchiveCollection(imap); }
+  });
   it('starts each registered profile once and awaits stop before reporting shutdown', async () => {
     vi.useFakeTimers();
     let finish: () => void = () => undefined;
