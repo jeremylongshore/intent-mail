@@ -240,6 +240,13 @@ messages from Gmail or Outlook.
 
 ---
 
+### Shared archive search
+
+CLI, MCP, HTTP and Discord keyword search use the same Boolean filters and local
+message IDs. JSON searches return versioned metadata pages with grant-bound
+continuation cursors. See the [query and pagination guide](000-docs/282-DR-GUID-shared-archive-search.md)
+for exact-address semantics, timezone handling, limits and migration examples.
+
 ## Architecture
 
 ```

@@ -1,240 +1,85 @@
-/**
- * Gmail Query to SQL Conversion Tests
- *
- * Tests for converting parsed Gmail-style queries to SQL.
- */
-
-import { describe, it, expect } from 'vitest';
-import { parseQuery } from './query-parser.js';
-import { astToSql, SqlConversion } from './query-to-sql.js';
-
-function querySql(query: string): SqlConversion {
-  const result = parseQuery(query);
-  if (!result.success || !result.ast) {
-    throw new Error(`Parse failed: ${result.errors.map((e) => e.message).join(', ')}`);
-  }
-  return astToSql(result.ast);
-}
-
-describe('astToSql - basic text search', () => {
-  it('converts single word to FTS', () => {
-    const sql = querySql('hello');
-    expect(sql.useFts).toBe(true);
-    expect(sql.ftsQuery).toBe('hello');
-    expect(sql.whereClause).toContain('emails_fts MATCH');
-  });
-
-  it('converts multiple words to FTS with AND', () => {
-    const sql = querySql('hello world');
-    expect(sql.useFts).toBe(true);
-    expect(sql.ftsQuery).toBe('hello world');
-  });
-
-  it('converts quoted phrase to FTS phrase search', () => {
-    const sql = querySql('"hello world"');
-    expect(sql.useFts).toBe(true);
-    expect(sql.ftsQuery).toBe('"hello world"');
-  });
-
-  it('converts negated word to FTS NOT', () => {
-    const sql = querySql('-spam');
-    expect(sql.useFts).toBe(true);
-    expect(sql.ftsQuery).toBe('NOT spam');
-  });
+/** Query oracle tests execute real SQLite/FTS5, rather than comparing SQL spellings. */
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { parseAbsoluteDate, parseQuery, parseRelativeDate, parseSize } from './query-parser.js';
+import { astToSql, queryToSql } from './query-to-sql.js';
+const root = mkdtempSync(join(tmpdir(), 'intentmail-query-oracle-')); const mask = process.umask();
+process.env.INTENTMAIL_DB_PATH = join(root, 'archive.db');
+const { initDatabase, closeDatabase, getDatabase } = await import('../storage/database.js');
+const { runMigrations } = await import('../storage/migrations.js');
+const { searchEmails, searchEmailsWithGmailQuery } = await import('../storage/services/email-storage.js');
+const { withAccessToken, issueAccessGrant } = await import('../security/access.js');
+let token: string;
+beforeAll(async () => {
+  await initDatabase(); runMigrations();
+  getDatabase().exec(`INSERT INTO accounts(id,provider,backend,email) VALUES (1,'imap','imap','reader@example.invalid'),(2,'imap','imap','other@example.invalid');
+    INSERT INTO emails(id,account_id,provider_message_id,from_address,from_name,to_addresses,cc_addresses,bcc_addresses,subject,body_text,date,flags,labels,has_attachments,size_bytes) VALUES
+    (11,1,'one','alice@example.invalid',NULL,'[{"address":"team@example.invalid"}]',NULL,NULL,'alpha','red apple weekly report','2026-01-02T01:00:00Z','','["INBOX"]',1,2048),
+    (12,1,'two','bob@example.invalid','Alice','[{"address":"bob@example.invalid","name":"team@example.invalid"}]','[{"address":"review@example.invalid"}]','[{"address":"hidden@example.invalid"}]','beta','blue pear','2026-01-01T21:00:00-04:00','SEEN,FLAGGED','["INBOX-sub"]',1,4096),
+    (13,1,'three','not-alice@example.invalid','Carol','[]',NULL,NULL,'gamma Café 日本語','red pear café 日本語','2026-01-02T02:00:00Z','','["INBOX","IMPORTANT"]',0,0),
+    (14,1,'four','carol@example.invalid',NULL,'[]',NULL,NULL,'delta','blue apple youtube.com','2026-01-01T20:00:00Z','SEEN','["INBOX","MUTED"]',0,NULL),
+    (15,1,'five','ALICE@example.invalid',NULL,'[]',NULL,NULL,'100%_budget',NULL,'2026-02-28T12:00:00Z','','["Archive"]',0,100),
+    (21,2,'foreign','alice@example.invalid',NULL,'[{"address":"team@example.invalid"}]',NULL,NULL,'foreign','red apple weekly report','2026-03-01T00:00:00Z','','["INBOX"]',1,2048);
+    INSERT INTO attachments(email_id,filename,mime_type,size_bytes) VALUES
+    (11,'report.pdf','application/pdf',2048),(12,'report.docx','application/msword',4096);
+    INSERT INTO mail_folders(account_id,folder_id,display_name,role) VALUES (1,'inbox','INBOX','inbox'),(1,'work','工作','archive'),(2,'inbox','INBOX','inbox');
+    INSERT INTO message_sources(account_id,folder_id,epoch,remote_id,email_id,present) VALUES (1,'inbox','1','1',11,1),(1,'work','1','2',13,1),(1,'inbox','1','3',13,0),(2,'inbox','1','1',21,1);`);
+  token = issueAccessGrant({ label: 'query oracle', accountIds: [1] }).token;
 });
-
-describe('astToSql - field operators', () => {
-  it('converts from: to LIKE query', () => {
-    const sql = querySql('from:user@example.com');
-    expect(sql.whereClause).toContain('e.from_address');
-    expect(sql.whereClause).toContain('LIKE');
-    expect(sql.params).toContain('%user@example.com%');
+afterAll(() => { closeDatabase(); process.umask(mask); rmSync(root, { recursive: true, force: true }); });
+const cases: [string, number[]][] = [
+  ['', [11,12,13,14,15]], ['red', [11,13]], ['"weekly report"', [11]], ['café', [13]], ['日本語', [13]],
+  ['red OR blue', [11,12,13,14]], ['red apple', [11]], ['red OR blue from:bob@example.invalid', [11,12,13]],
+  ['(red OR blue) from:bob@example.invalid', [12]], ['red AND (apple OR pear)', [11,13]],
+  ['-(red OR blue)', [15]], ['-red -blue', [15]], ['NOT NOT red', [11,13]],
+  ['from:alice@example.invalid', [11,15]], ['-from:alice@example.invalid', [12,13,14]],
+  ['to:team@example.invalid', [11]], ['-to:team@example.invalid', [12,13,14,15]],
+  ['cc:review@example.invalid', [12]], ['-cc:review@example.invalid', [11,13,14,15]], ['bcc:hidden@example.invalid', [12]],
+  ['subject:alpha OR red', [11,13]], ['subject:"100%_budget"', [15]], ['subject:100_', []],
+  ['label:INBOX', [11,13,14]], ['-label:INBOX', [12,15]], ['in:inbox', [11,14]], ['folder:"工作"', [13]],
+  ['in:anywhere', [11,12,13,14,15]], ['-in:anywhere', []], ['-folder:inbox', [12,13,15]],
+  ['has:attachment', [11,12]], ['-has:attachment', [13,14,15]], ['filename:report.pdf', [11]], ['-filename:report.pdf', [12,13,14,15]],
+  ['has:document', [12]], ['has:drive', []], ['has:spreadsheet', []], ['has:presentation', []],
+  ['has:youtube', [14]], ['-has:youtube', [11,12,13,15]],
+  ['is:read', [12,14]], ['is:unread', [11,13,15]], ['-is:unread', [12,14]], ['is:starred', [12]], ['is:important', [13]], ['is:muted', [14]], ['is:snoozed', []],
+  ['larger:2K', [12]], ['-larger:2K', [11,13,14,15]], ['smaller:1K', [13,14,15]],
+  ['before:2026-01-02', [14]], ['after:2026-01-02T01:00:00Z', [13,15]], ['after:2026-01-01T21:00:00-04:00', [13,15]],
+  ['-before:2026-01-02', [11,12,13,15]], ['"red OR blue"', []], ['"say \\"hello\\""', []], ['"* {x}: [red]"', []],
+];
+describe('independent query result oracle', () => {
+  it.each(cases)('%s returns exactly the expected authorized IDs', async (query, expected) => {
+    await withAccessToken(token, () => {
+      const direct = searchEmails({ query, limit: 100, offset: 0 });
+      expect(direct.items.map(e => e.id).sort((a,b) => a-b)).toEqual(expected); expect(direct.total).toBe(expected.length);
+      expect(searchEmailsWithGmailQuery({ gmailQuery: query, limit: 100, offset: 0 })).toEqual(direct);
+    });
   });
-
-  it('converts to: to LIKE query', () => {
-    const sql = querySql('to:team@company.com');
-    expect(sql.whereClause).toContain('e.to_addresses');
-    expect(sql.whereClause).toContain('LIKE');
-    expect(sql.params).toContain('%team@company.com%');
+  it('combines exact structured filters with the Boolean query and sorts equal instants by local ID', async () => {
+    await withAccessToken(token, () => {
+      expect(searchEmails({ query: 'red OR blue', from: 'alice@example.invalid', folder: 'inbox', limit: 10, offset: 0 }).items.map(e => e.id)).toEqual([11]);
+      expect(searchEmails({ to: 'team@example.invalid', limit: 10, offset: 0 }).items.map(e => e.id)).toEqual([11]);
+      expect(searchEmails({ cc: 'review@example.invalid', bcc: 'hidden@example.invalid', limit: 10, offset: 0 }).items.map(e => e.id)).toEqual([12]);
+      expect(searchEmails({ excludeLabels: ['INBOX'], limit: 10, offset: 0 }).items.map(e => e.id)).toEqual([15,12]);
+      expect(searchEmails({ dateFrom: '2026-01-01T21:00:00-04:00', dateTo: '2026-01-02T01:00:00Z', limit: 10, offset: 0 }).items.map(e => e.id)).toEqual([12,11]);
+      expect(() => searchEmails({ accountId: 2, limit: 10, offset: 0 })).toThrow('Access denied');
+    });
   });
-
-  it('converts subject: to LIKE query', () => {
-    const sql = querySql('subject:meeting');
-    expect(sql.whereClause).toContain('e.subject');
-    expect(sql.whereClause).toContain('LIKE');
-    expect(sql.params).toContain('%meeting%');
+  it.each(['"unterminated', 'from:', 'has:invalid', 'unknown:x', 'red OR', 'OR red', 'red AND', '()', ')', '((red)', '(OR)', '-(OR)', 'after:2026-02-30', 'before:2026-01-01T12:00:00', 'larger:999999999999999999999G', 'x'.repeat(8193), '('.repeat(17)+'x'+')'.repeat(17), Array(257).fill('x').join(' '), '\u0000'])('rejects invalid/budgeted input without fallback: %s', async query => {
+    expect(parseQuery(query).success).toBe(false);
+    await withAccessToken(token, () => expect(() => searchEmailsWithGmailQuery({ gmailQuery: query, limit: 10, offset: 0 })).toThrow());
   });
-
-  it('converts label: to labels LIKE query', () => {
-    const sql = querySql('label:important');
-    expect(sql.whereClause).toContain('e.labels');
-    expect(sql.whereClause).toContain('LIKE');
-    expect(sql.params).toContain('%important%');
-  });
-
-  it('converts negated from: to NOT LIKE', () => {
-    const sql = querySql('-from:newsletter@spam.com');
-    expect(sql.whereClause).toContain('NOT LIKE');
-  });
-
-  it('converts filename: to attachments subquery', () => {
-    const sql = querySql('filename:report.pdf');
-    expect(sql.whereClause).toContain('attachments');
-    expect(sql.whereClause).toContain('a.filename');
-    expect(sql.params).toContain('%report.pdf%');
-  });
-
-  it('converts in: to labels query', () => {
-    const sql = querySql('in:inbox');
-    expect(sql.whereClause).toContain('e.labels');
-    expect(sql.params).toContain('%INBOX%');
-  });
-});
-
-describe('astToSql - has: operator', () => {
-  it('converts has:attachment', () => {
-    const sql = querySql('has:attachment');
-    expect(sql.whereClause).toBe('e.has_attachments = 1');
-    expect(sql.useFts).toBe(false);
-  });
-
-  it('converts -has:attachment', () => {
-    const sql = querySql('-has:attachment');
-    expect(sql.whereClause).toBe('e.has_attachments = 0');
-  });
-
-  it('converts has:document to MIME type check', () => {
-    const sql = querySql('has:document');
-    expect(sql.whereClause).toContain('attachments');
-    expect(sql.whereClause).toContain('a.mime_type');
-  });
-
-  it('converts has:youtube to body check', () => {
-    const sql = querySql('has:youtube');
-    expect(sql.whereClause).toContain('e.body_text');
-    // youtube.com is in params, not in the SQL template
-    expect(sql.params).toContain('%youtube.com%');
-    expect(sql.params).toContain('%youtu.be%');
-  });
-});
-
-describe('astToSql - is: operator', () => {
-  it('converts is:read to SEEN flag check', () => {
-    const sql = querySql('is:read');
-    expect(sql.whereClause).toContain('e.flags');
-    expect(sql.whereClause).toContain('SEEN');
-  });
-
-  it('converts is:unread to NOT SEEN flag check', () => {
-    const sql = querySql('is:unread');
-    expect(sql.whereClause).toContain('NOT');
-    expect(sql.whereClause).toContain('SEEN');
-  });
-
-  it('converts is:starred to FLAGGED flag check', () => {
-    const sql = querySql('is:starred');
-    expect(sql.whereClause).toContain('FLAGGED');
-  });
-
-  it('converts is:important to IMPORTANT label check', () => {
-    const sql = querySql('is:important');
-    expect(sql.whereClause).toContain('IMPORTANT');
-  });
-});
-
-describe('astToSql - size operators', () => {
-  it('converts larger: to size comparison', () => {
-    const sql = querySql('larger:5M');
-    expect(sql.whereClause).toBe('e.size_bytes > ?');
-    expect(sql.params).toContain(5 * 1024 * 1024);
-  });
-
-  it('converts smaller: to size comparison', () => {
-    const sql = querySql('smaller:10K');
-    expect(sql.whereClause).toBe('e.size_bytes < ?');
-    expect(sql.params).toContain(10 * 1024);
-  });
-});
-
-describe('astToSql - date operators', () => {
-  it('converts before: to date comparison', () => {
-    const sql = querySql('before:2025-01-01');
-    expect(sql.whereClause).toContain('date(e.date) < date(?)');
-    expect(sql.params).toContain('2025-01-01');
-  });
-
-  it('converts after: to date comparison', () => {
-    const sql = querySql('after:2024-06-01');
-    expect(sql.whereClause).toContain('date(e.date) > date(?)');
-    expect(sql.params).toContain('2024-06-01');
-  });
-
-  it('converts older_than: to date comparison', () => {
-    const sql = querySql('older_than:7d');
-    expect(sql.whereClause).toContain('date(e.date) < date(?)');
-    expect(sql.params.length).toBe(1);
-    expect(sql.params[0]).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-  });
-
-  it('converts newer_than: to date comparison', () => {
-    const sql = querySql('newer_than:1m');
-    expect(sql.whereClause).toContain('date(e.date) > date(?)');
-  });
-});
-
-describe('astToSql - OR expressions', () => {
-  it('converts OR to SQL OR', () => {
-    const sql = querySql('from:alice OR from:bob');
-    expect(sql.whereClause).toContain(' OR ');
-  });
-
-  it('wraps OR in parentheses', () => {
-    const sql = querySql('from:alice OR from:bob');
-    expect(sql.whereClause).toMatch(/\(.*OR.*\)/);
-  });
-});
-
-describe('astToSql - complex queries', () => {
-  it('combines multiple conditions with AND', () => {
-    const sql = querySql('from:boss has:attachment larger:1M');
-    expect(sql.whereClause).toContain(' AND ');
-    expect(sql.params.length).toBeGreaterThanOrEqual(2);
-  });
-
-  it('handles mixed FTS and non-FTS', () => {
-    const sql = querySql('from:boss urgent meeting');
-    expect(sql.useFts).toBe(true);
-    expect(sql.whereClause).toContain('from_address');
-    expect(sql.whereClause).toContain('emails_fts');
-  });
-
-  it('handles real-world query', () => {
-    const sql = querySql('from:newsletter@company.com has:attachment larger:5M after:2024-01-01');
-    expect(sql.whereClause).toContain('from_address');
-    expect(sql.whereClause).toContain('has_attachments');
-    expect(sql.whereClause).toContain('size_bytes');
-    expect(sql.whereClause).toContain('date(e.date)');
-    // from: adds 2 params (for from_address and from_name), larger: adds 1, after: adds 1 = 4
-    // has:attachment adds no params
-    expect(sql.params.length).toBe(4);
-  });
-
-  it('produces valid SQL with no conditions for empty query', () => {
-    const sql = querySql('');
-    expect(sql.whereClause).toBe('');
-    expect(sql.params).toHaveLength(0);
-    expect(sql.useFts).toBe(false);
-  });
-});
-
-describe('astToSql - parameter ordering', () => {
-  it('maintains parameter order matching placeholders', () => {
-    const sql = querySql('from:alice to:bob subject:meeting');
-    // Params should be in order of conditions
-    // from: generates 2 params (for from_address and from_name)
-    expect(sql.params[0]).toBe('%alice%');
-    expect(sql.params[1]).toBe('%alice%'); // Duplicate for from_name
-    expect(sql.params[2]).toBe('%bob%');
-    expect(sql.params[3]).toBe('%meeting%');
+  it('rejects invalid ASTs, limits and impossible dates without interpolation or calendar rollover', async () => {
+    expect(() => astToSql({ conditions: [{ type: 'bad' } as never], rawQuery: '' })).toThrow();
+    expect(await queryToSql('unknown:value')).toBeNull(); expect((await queryToSql('"hello"'))?.useFts).toBe(true);
+    expect(parseSize('9999999999999999999999')).toBeNull();
+    for (const date of ['2026-02-29', '02/30/2026', 'Feb 30 2026', 'Januaryy 1 2026', '2026-13-01', '2026-01-01T24:00:00Z']) expect(parseAbsoluteDate(date)).toBeNull();
+    expect(parseRelativeDate('1m', new Date('2024-03-31T12:00:00Z'))).toBe('2024-02-29');
+    expect(parseRelativeDate('1y', new Date('2024-02-29T12:00:00Z'))).toBe('2023-02-28');
+    expect(parseRelativeDate('999999999999y')).toBeNull();
+    for (const filter of [{ limit: 10001, offset: 0 }, { limit: 10, offset: -1 }, { dateFrom: 'yesterday', limit: 10, offset: 0 }]) {
+      await withAccessToken(token, () => expect(() => searchEmails(filter)).toThrow());
+    }
   });
 });

@@ -64,7 +64,13 @@ export async function route(req: ApiRequest): Promise<ApiResponse> {
 
   // Daily digest — the read surface for the daily-review.
   if (method === 'GET' && path === '/api/messages') {
-    return authorizeToolCall('mail_search', { accountId: num(req.query.accountId), query: req.query.query || undefined, limit: num(req.query.limit, 100) ?? 50 },
+    const { query, cursor, from, to, cc, bcc, folder, subject, dateFrom, dateTo, threadId } = req.query;
+    const list = (key: string): string[] | undefined => req.query[key] === undefined ? undefined : req.query[key].split(',');
+    const hasAttachments = req.query.hasAttachments === undefined ? undefined : z.enum(['true', 'false']).parse(req.query.hasAttachments) === 'true';
+    return authorizeToolCall('mail_search', Object.fromEntries(Object.entries({ accountId: num(req.query.accountId), query,
+      cursor, from, to, cc, bcc, folder, subject, dateFrom, dateTo, threadId, hasAttachments,
+      flags: list('flags'), excludeFlags: list('excludeFlags'), labels: list('labels'), excludeLabels: list('excludeLabels'),
+      limit: num(req.query.limit, 100) }).filter(([, value]) => value !== undefined)),
       async args => ({ status: 200, body: unwrapTool(await mailSearchTool.handler(args)) }));
   }
 

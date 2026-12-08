@@ -1,3 +1,6 @@
+import { EmailFlag } from '../../types/email.js';
+import { searchArchivePage } from '../../search/archive-search.js';
+import { formatSearchResults } from '../search-results.js';
 import { withDiscordInteraction } from '../access.js';
 /**
  * /inbox Slash Command
@@ -22,6 +25,7 @@ const EMAILS_PER_PAGE = 10;
 export const inboxCommand = new SlashCommandBuilder()
   .setName('inbox')
   .setDescription('View your email inbox')
+  .addStringOption(option => option.setName('cursor').setDescription('Continue the previous result page').setMaxLength(128))
   .addIntegerOption(option =>
     option
       .setName('page')
@@ -62,7 +66,7 @@ function truncate(text: string, maxLength: number): string {
 
 async function executeInboxCommandInternal(
   interaction: ChatInputCommandInteraction,
-  emailConnector: EmailConnector
+  _emailConnector: EmailConnector
 ): Promise<void> {
   const page = interaction.options.getInteger('page') ?? 1;
   const filter = interaction.options.getString('filter') ?? 'all';
@@ -70,18 +74,13 @@ async function executeInboxCommandInternal(
   await interaction.deferReply();
 
   try {
-    // Build search options based on filter
-    const searchOptions = {
-      query: '',
-      folder: 'inbox',
-      isRead: filter === 'unread' ? false : undefined,
-      isStarred: filter === 'starred' ? true : undefined,
-      limit: EMAILS_PER_PAGE,
-      offset: (page - 1) * EMAILS_PER_PAGE,
-    };
-
-    const results = await emailConnector.search(searchOptions);
-    const emails = results.map(r => r.email);
+    const cursor = interaction.options.getString('cursor');
+    if (cursor && (interaction.options.getString('filter') || interaction.options.getInteger('page'))) throw new Error('A cursor pins its filters');
+    const result = searchArchivePage(cursor ? { cursor } : {
+      query: filter === 'unread' ? 'is:unread' : filter === 'starred' ? 'is:starred' : undefined,
+      folder: 'inbox', limit: EMAILS_PER_PAGE, offset: (page - 1) * EMAILS_PER_PAGE,
+    });
+    const emails = result.emails;
 
     if (emails.length === 0) {
       const emptyEmbed = new EmbedBuilder()
@@ -94,22 +93,25 @@ async function executeInboxCommandInternal(
     }
 
     // Build email list
-    const emailList = emails.map((email, index) => {
-      const unreadIndicator = !email.isRead ? '**' : '';
-      const starIndicator = email.isStarred ? ' ⭐' : '';
-      const sender = truncate(email.from.name || email.from.email, 20);
+    const emailList = formatSearchResults(emails, (email, index) => {
+      if (!email.available) return `${index + 1}. Removed from the archive — ID: ${email.id}`;
+      const unreadIndicator = !email.flags?.includes(EmailFlag.SEEN) ? '**' : '';
+      const starIndicator = email.flags?.includes(EmailFlag.FLAGGED) ? ' ⭐' : '';
+      const sender = truncate(email.from?.name || email.from?.address || '', 20);
       const subject = truncate(email.subject || '(no subject)', 35);
-      const time = formatRelativeTime(email.date);
+      const time = formatRelativeTime(new Date(email.date!));
 
       return `${index + 1}. ${unreadIndicator}${sender}${unreadIndicator}${starIndicator}\n   ${subject} - ${time}\n   ID: ${email.id}`;
-    }).join('\n\n');
+    });
 
     const embed = new EmbedBuilder()
       .setTitle('📥 Inbox')
       .setDescription(emailList)
       .setColor(0x5865f2)
-      .setFooter({ text: `Page ${page}` })
+      .setFooter({ text: `${result.total} matches · captured ${result.snapshotAt}` })
       .setTimestamp();
+
+    if (result.nextCursor) embed.addFields({ name: 'Next page', value: `/inbox cursor:${result.nextCursor}` });
 
     // Create buttons for navigation
     const row = new ActionRowBuilder<ButtonBuilder>()

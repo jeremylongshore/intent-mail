@@ -7,6 +7,7 @@
  */
 
 import type { Digest, ActionResult, DigestAction } from '../types.js';
+import type { ArchiveSearchPage } from '../../search/archive-search.js';
 
 const API_BASE =
   (typeof import.meta !== 'undefined' && (import.meta as { env?: Record<string, string> }).env?.VITE_API_BASE) ||
@@ -52,8 +53,8 @@ export const api = {
     return request('/accounts');
   },
 
-  messages(accountId: number, query = ''): Promise<{ emails: Array<{ id: number; subject: string; from: { address: string }; snippet?: string; date: string }>; total: number }> {
-    return request(`/messages?${new URLSearchParams({ accountId: String(accountId), query })}`);
+  messages(accountId: number, query = '', cursor?: string): Promise<ArchiveSearchPage> {
+    return request(`/messages?${new URLSearchParams(cursor ? { accountId: String(accountId), cursor } : { accountId: String(accountId), query })}`);
   },
 
   digest(params: DigestParams = {}): Promise<Digest> {

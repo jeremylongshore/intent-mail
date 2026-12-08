@@ -61,10 +61,12 @@ program
   .command('inbox', { isDefault: true })
   .description('Open the account-scoped mail archive (default command)')
   .option('--account <id>', 'Select an authorized account ID', Number)
-  .option('--json', 'Print archived inbox messages as JSON')
-  .action(async (options: { account?: number; json?: boolean }) => {
+  .option('--json', 'Print versioned search metadata as JSON')
+  .option('--cursor <cursor>', 'Continue a stable search snapshot')
+  .option('--limit <count>', 'Page size (1–100)', Number)
+  .action(async (options: { account?: number; json?: boolean; cursor?: string; limit?: number }) => {
     const { runInboxCommand } = await import('./commands/inbox.js');
-    await runInboxCommand({ accountId: options.account, json: options.json });
+    await runInboxCommand({ accountId: options.account, json: options.json, cursor: options.cursor, limit: options.limit });
   });
 
 program
@@ -78,13 +80,15 @@ program
   });
 
 program
-  .command('search <query>')
+  .command('search [query]')
   .description('Search the local mail archive')
   .option('--account <id>', 'Select an authorized account ID', Number)
-  .option('--json', 'Print archived search results as JSON')
-  .action(async (query: string, options: { account?: number; json?: boolean }) => {
+  .option('--json', 'Print versioned search metadata as JSON')
+  .option('--cursor <cursor>', 'Continue a stable search snapshot')
+  .option('--limit <count>', 'Page size (1–100)', Number)
+  .action(async (query: string, options: { account?: number; json?: boolean; cursor?: string; limit?: number }) => {
     const { runSearchCommand } = await import('./commands/search.js');
-    await runSearchCommand(query, { accountId: options.account, json: options.json });
+    await runSearchCommand(query ?? '', { accountId: options.account, json: options.json, cursor: options.cursor, limit: options.limit });
   });
 
 program

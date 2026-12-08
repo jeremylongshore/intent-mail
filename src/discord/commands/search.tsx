@@ -1,3 +1,5 @@
+import { searchArchivePage } from '../../search/archive-search.js';
+import { formatSearchResults } from '../search-results.js';
 import { withDiscordInteraction } from '../access.js';
 /**
  * /search Slash Command
@@ -30,9 +32,10 @@ export const searchCommand = new SlashCommandBuilder()
       .addStringOption(option =>
         option
           .setName('query')
-          .setDescription('Search query')
-          .setRequired(true)
+          .setDescription('Shared Boolean archive query (omit when continuing a cursor)')
+          .setRequired(false)
       )
+      .addStringOption(option => option.setName('cursor').setDescription('Continue the previous result page').setMaxLength(128))
       .addIntegerOption(option =>
         option
           .setName('limit')
@@ -106,7 +109,7 @@ async function executeSearchCommandInternal(
           value: [
             '• Keyword search: Best for exact matches',
             '• Semantic search: Best for natural language queries',
-            '• Keyword queries search archived text; Gmail operators are not parsed',
+            '• Queries support exact from:/to:/folder: filters, AND, OR, NOT and parentheses',
           ].join('\n'),
           inline: false,
         },
@@ -119,7 +122,7 @@ async function executeSearchCommandInternal(
   await interaction.deferReply();
 
   try {
-    const query = interaction.options.getString('query', true);
+    const query = interaction.options.getString('query') ?? '';
     const limit = interaction.options.getInteger('limit') ?? RESULTS_PER_PAGE;
 
     if (subcommand === 'keyword') {
@@ -140,64 +143,22 @@ async function executeSearchCommandInternal(
 
 async function handleKeywordSearch(
   interaction: ChatInputCommandInteraction,
-  emailConnector: EmailConnector,
+  _emailConnector: EmailConnector,
   query: string,
   limit: number
 ): Promise<void> {
-  const results = await emailConnector.search({
-    query,
-    limit,
+  const cursor = interaction.options.getString('cursor');
+  if (cursor && query) throw new Error('A cursor pins its query');
+  const page = searchArchivePage(cursor ? { cursor, limit: interaction.options.getInteger('limit') ?? undefined } : { query, limit });
+  const resultList = formatSearchResults(page.emails, (email, index) => {
+    if (!email.available) return `**${page.offset + index + 1}.** Removed from the archive — ID: ${email.id}`;
+    return `**${page.offset + index + 1}.** ${truncate(email.from?.name || email.from?.address || '', 40)}\n${truncate(email.subject || '(no subject)', 40)}\n_${truncate(email.snippet || '', 60)}_\nID: ${email.id}`;
   });
-
-  if (results.length === 0) {
-    const noResultsEmbed = new EmbedBuilder()
-      .setTitle('🔍 No Results')
-      .setDescription(`No emails found matching "${query}"`)
-      .setColor(0xfee75c)
-      .addFields({
-        name: 'Suggestions',
-        value: [
-          '• Try different keywords',
-          '• Use broader terms',
-          '• Try semantic search for natural language',
-        ].join('\n'),
-        inline: false,
-      });
-
-    await interaction.editReply({ embeds: [noResultsEmbed] });
-    return;
-  }
-
-  const resultList = results.map((result, index) => {
-    const email = result.email;
-    const sender = email.from.name || email.from.email;
-    const subject = truncate(email.subject || '(no subject)', 40);
-    const snippet = truncate(result.snippet, 60);
-    const date = email.date.toLocaleDateString();
-
-    return `**${index + 1}.** ${sender}\n${subject}\n_${snippet}_ - ${date}\nID: ${email.id}`;
-  }).join('\n\n');
-
-  const embed = new EmbedBuilder()
-    .setTitle('🔍 Search Results')
-    .setDescription(resultList)
-    .setColor(0x5865f2)
-    .addFields(
-      { name: 'Query', value: `"${query}"`, inline: true },
-      { name: 'Type', value: 'Keyword', inline: true },
-      { name: 'Found', value: `${results.length} emails`, inline: true },
-    )
-    .setTimestamp();
-
-  const row = new ActionRowBuilder<ButtonBuilder>()
-    .addComponents(
-      new ButtonBuilder()
-        .setCustomId('search_new')
-        .setLabel('🔍 New Search')
-        .setStyle(ButtonStyle.Primary),
-    );
-
-  await interaction.editReply({ embeds: [embed], components: [row] });
+  const embed = new EmbedBuilder().setTitle('🔍 Archive Search').setColor(0x5865f2)
+    .setDescription(resultList || 'No matching messages.')
+    .setFooter({ text: `${page.total} matches · captured ${page.snapshotAt}` });
+  if (page.nextCursor) embed.addFields({ name: 'Next page', value: `/search keyword cursor:${page.nextCursor}` });
+  await interaction.editReply({ embeds: [embed] });
 }
 
 async function handleSemanticSearch(

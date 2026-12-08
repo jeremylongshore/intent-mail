@@ -112,9 +112,11 @@ simulated success. Generic IMAP writes remain unsupported. Provider write/draft
 and send-reconciliation qualification is tracked by `intent-mail-n9a`,
 `intent-mail-o2v` and `intent-mail-56e`.
 
-Keyword search currently treats its query as local text. Gmail-style operators
-are not a compatibility guarantee; structured query semantics are tracked by
-`intent-mail-nl5`. Use MCP's explicit filters where needed.
+Keyword search now uses the shared bounded Boolean grammar across clients.
+Address filters match whole addresses, and CLI JSON/MCP/HTTP expose versioned
+metadata snapshots with continuation cursors. See the
+[query and pagination guide](282-DR-GUID-shared-archive-search.md) for syntax,
+compatibility changes and limits. This is not full Gmail query-language emulation.
 
 `intentmail imap sync <accountId>` and `--watch` require `read,sync`. Watch mode
 rechecks the durable grant before subsequent work and stops on authorization

@@ -68,7 +68,7 @@ describe('account scope before data retrieval', () => {
     const page = searchEmails({ query: 'shared', limit: 1, offset: 0 });
     expect(page.total).toBe(2); expect(page.items.map(e => e.id)).toEqual([12]); expect(page.hasMore).toBe(true);
     expect(searchEmails({ query: 'shared', limit: 1, offset: 1 }).items.map(e => e.id)).toEqual([11]);
-    const parsed = searchEmailsWithGmailQuery({ gmailQuery: 'from:alpha OR from:hidden', limit: 10, offset: 0 });
+    const parsed = searchEmailsWithGmailQuery({ gmailQuery: 'from:alpha@example.invalid OR from:hidden@example.invalid', limit: 10, offset: 0 });
     expect(parsed.total).toBe(2); expect(parsed.items.every(e => e.accountId === 1)).toBe(true);
     expect(() => searchEmails({ accountId: 2, limit: 1, offset: 0 })).toThrow('Access denied');
   }));

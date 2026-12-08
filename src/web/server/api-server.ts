@@ -105,13 +105,20 @@ export function createApiServer(options: ApiServerOptions = {}): Server {
       });
       if (!res.destroyed) { res.writeHead(result.status); res.end(JSON.stringify(result.body)); }
     } catch (error) {
-      const status = error instanceof AccessDeniedError ? 401 : error instanceof HttpError ? error.status : error instanceof ZodError ? 400 : 500;
-      const message = error instanceof AccessDeniedError ? 'Access denied' : error instanceof HttpError ? error.message : status === 400 ? 'Invalid request' : 'Request failed';
+      const searchErrors = {
+        INVALID_QUERY: { status: 400, message: 'Invalid search query. Check operators, quotes and limits.' },
+        INVALID_CURSOR: { status: 400, message: 'Invalid or expired search cursor. Run your search again.' },
+        SEARCH_BUDGET_EXCEEDED: { status: 429, message: 'Search capacity exceeded. Narrow your query or retry after results expire.' },
+      };
+      const code = error instanceof Error && 'code' in error ? String(error.code) : '';
+      const searchError = Object.hasOwn(searchErrors, code) ? searchErrors[code as keyof typeof searchErrors] : undefined;
+      const status = error instanceof AccessDeniedError ? 401 : error instanceof HttpError ? error.status : error instanceof ZodError ? 400 : searchError?.status ?? 500;
+      const message = error instanceof AccessDeniedError ? 'Access denied' : error instanceof HttpError ? error.message : searchError?.message ?? (status === 400 ? 'Invalid request' : 'Request failed');
       if (!res.destroyed) {
         if (status === 429) res.setHeader('Retry-After', '60');
         if (status === 401) res.setHeader('WWW-Authenticate', 'Bearer');
         res.setHeader('Connection', 'close');
-        res.writeHead(status); res.end(JSON.stringify({ error: message }));
+        res.writeHead(status); res.end(JSON.stringify({ error: message, ...(searchError ? { code } : {}) }));
       }
       req.resume();
     } finally { if (admitted) active--; }

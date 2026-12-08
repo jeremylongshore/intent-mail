@@ -15,7 +15,7 @@ import {
   EmailSearchFilters,
   EmailUpsertInput,
 } from '../../types/email.js';
-import { parseQuery, astToSql } from '../../search/index.js';
+import { compileSearch } from '../../search/filter-to-sql.js';
 
 /**
  * Convert database row to domain object
@@ -223,112 +223,17 @@ export function getEmailByProviderMessageId(
  */
 export function searchEmails(filters: EmailSearchFilters): SearchResult<Email> {
   const db = getDatabase();
-
-  const conditions: string[] = [];
-  filters = { ...filters, accountId: storageAccountId(filters.accountId) };
-  const params: unknown[] = [];
-
-  // Account filter
-  if (filters.accountId !== undefined) {
-    conditions.push('e.account_id = ?');
-    params.push(filters.accountId);
-  }
-
-  // Full-text search (FTS5)
-  if (filters.query) {
-    conditions.push(`e.id IN (
-      SELECT rowid FROM emails_fts WHERE emails_fts MATCH ?
-    )`);
-    params.push(filters.query);
-  }
-
-  // From filter
-  if (filters.from) {
-    conditions.push('e.from_address LIKE ?');
-    params.push(`%${filters.from}%`);
-  }
-
-  // Recipient address filter
-  if (filters.to) {
-    conditions.push("EXISTS (SELECT 1 FROM json_each(e.to_addresses) recipient WHERE json_extract(recipient.value, '$.address') LIKE ?)");
-    params.push(`%${filters.to}%`);
-  }
-
-  // Subject filter
-  if (filters.subject) {
-    conditions.push('e.subject LIKE ?');
-    params.push(`%${filters.subject}%`);
-  }
-
-  // Attachments filter
-  if (filters.hasAttachments !== undefined) {
-    conditions.push('e.has_attachments = ?');
-    params.push(filters.hasAttachments ? 1 : 0);
-  }
-
-  // Flags filter
-  if (filters.flags && filters.flags.length > 0) {
-    const flagConditions = filters.flags.map(() => 'e.flags LIKE ?');
-    conditions.push(`(${flagConditions.join(' AND ')})`);
-    filters.flags.forEach((flag) => params.push(`%${flag}%`));
-  }
-
-  // Exact negative flag filters (for unread/unstarred archive views).
-  for (const flag of filters.excludeFlags ?? []) {
-    conditions.push("(',' || COALESCE(e.flags, '') || ',') NOT LIKE ?");
-    params.push(`%,${flag},%`);
-  }
-
-  // Labels filter
-  if (filters.labels && filters.labels.length > 0) {
-    const labelConditions = filters.labels.map(() => 'e.labels LIKE ?');
-    conditions.push(`(${labelConditions.join(' AND ')})`);
-    filters.labels.forEach((label) => params.push(`%${label}%`));
-  }
-
-  // Thread ID filter
-  if (filters.threadId) {
-    conditions.push('e.thread_id = ?');
-    params.push(filters.threadId);
-  }
-
-  // Date range filters
-  if (filters.dateFrom) {
-    conditions.push('e.date >= ?');
-    params.push(filters.dateFrom);
-  }
-  if (filters.dateTo) {
-    conditions.push('e.date <= ?');
-    params.push(filters.dateTo);
-  }
-
-  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-
-  // Count total matches
-  const countQuery = `SELECT COUNT(*) as total FROM emails e ${whereClause}`;
-  const countStmt = db.prepare(countQuery);
-  const countResult = countStmt.get(...params) as { total: number };
-  const total = countResult.total;
-
-  // Fetch paginated results
-  const query = `
-    SELECT * FROM emails e
-    ${whereClause}
-    ORDER BY e.date DESC
-    LIMIT ? OFFSET ?
-  `;
-
-  const stmt = db.prepare(query);
-  const rows = stmt.all(...params, filters.limit, filters.offset) as EmailRow[];
-
-  const items = rows.map(rowToEmail);
-  const hasMore = filters.offset + items.length < total;
-
-  return {
-    items,
-    total,
-    hasMore,
-  };
+  const compiled = compileSearch({ ...filters, accountId: storageAccountId(filters.accountId) });
+  // Count and page share the same SQLite read snapshot. A later request should
+  // use the cursor API when membership must survive concurrent archive changes.
+  return db.transaction(() => {
+    const { total } = db.prepare(`SELECT COUNT(*) AS total FROM emails e WHERE ${compiled.whereClause}`)
+      .get(...compiled.params) as { total: number };
+    const rows = db.prepare(`SELECT e.* FROM emails e WHERE ${compiled.whereClause}
+      ORDER BY julianday(e.date) DESC, e.id DESC LIMIT ? OFFSET ?`)
+      .all(...compiled.params, compiled.filters.limit, compiled.filters.offset) as EmailRow[];
+    return { items: rows.map(rowToEmail), total, hasMore: compiled.filters.offset + rows.length < total };
+  })();
 }
 
 /**
@@ -354,69 +259,8 @@ export interface GmailQuerySearchFilters {
  *   "exact phrase"          -exclude
  *   term1 OR term2          label:important
  */
-export function searchEmailsWithGmailQuery(
-  filters: GmailQuerySearchFilters
-): SearchResult<Email> {
-  const db = getDatabase();
-
-  // Parse the Gmail query
-  const parseResult = parseQuery(filters.gmailQuery);
-  if (!parseResult.success || !parseResult.ast) {
-    // If parsing fails, fall back to basic FTS search
-    return searchEmails({
-      query: filters.gmailQuery,
-      accountId: filters.accountId,
-      limit: filters.limit,
-      offset: filters.offset,
-    });
-  }
-
-  // Convert AST to SQL
-  const sqlConversion = astToSql(parseResult.ast);
-
-  const conditions: string[] = [];
-  filters = { ...filters, accountId: storageAccountId(filters.accountId) };
-  const params: unknown[] = [];
-
-  // Add account filter
-  if (filters.accountId !== undefined) {
-    conditions.push('e.account_id = ?');
-    params.push(filters.accountId);
-  }
-
-  // Add parsed query conditions
-  if (sqlConversion.whereClause) {
-    conditions.push(sqlConversion.whereClause);
-    params.push(...sqlConversion.params);
-  }
-
-  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-
-  // Count total matches
-  const countQuery = `SELECT COUNT(*) as total FROM emails e ${whereClause}`;
-  const countStmt = db.prepare(countQuery);
-  const countResult = countStmt.get(...params) as { total: number };
-  const total = countResult.total;
-
-  // Fetch paginated results
-  const query = `
-    SELECT * FROM emails e
-    ${whereClause}
-    ORDER BY e.date DESC
-    LIMIT ? OFFSET ?
-  `;
-
-  const stmt = db.prepare(query);
-  const rows = stmt.all(...params, filters.limit, filters.offset) as EmailRow[];
-
-  const items = rows.map(rowToEmail);
-  const hasMore = filters.offset + items.length < total;
-
-  return {
-    items,
-    total,
-    hasMore,
-  };
+export function searchEmailsWithGmailQuery(filters: GmailQuerySearchFilters): SearchResult<Email> {
+  return searchEmails({ ...filters, query: filters.gmailQuery });
 }
 
 /**

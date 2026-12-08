@@ -1,32 +1,49 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { DailyReview } from './components/daily-review/DailyReview.js';
 import { api, setAccessToken } from './api/client.js';
 
 function ArchiveList({ accountId }: { accountId: number }) {
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');
+  const [searchVersion, setSearchVersion] = useState(0);
   const [result, setResult] = useState<Awaited<ReturnType<typeof api.messages>> | null>(null);
   const [error, setError] = useState('');
+  const [loadingMore, setLoadingMore] = useState(false);
+  const generation = useRef(0);
   useEffect(() => {
+    generation.current++;
     let cancelled = false;
-    setResult(null); setError('');
+    setResult(null); setError(''); setLoadingMore(false);
     void api.messages(accountId, search).then(value => { if (!cancelled) setResult(value); })
-      .catch(() => { if (!cancelled) setError('Unable to read this account. Check your credential or sign in again.'); });
-    return () => { cancelled = true; };
-  }, [accountId, search]);
+      .catch((cause: unknown) => { if (!cancelled) setError(cause instanceof Error ? cause.message : 'Unable to read this account. Try again.'); });
+    return () => { cancelled = true; generation.current++; };
+  }, [accountId, search, searchVersion]);
+  async function loadMore() {
+    if (!result?.nextCursor || loadingMore) return;
+    const cursor = result.nextCursor; const snapshot = result.snapshotId; const requestGeneration = generation.current;
+    setLoadingMore(true); setError('');
+    try {
+      const page = await api.messages(accountId, '', cursor);
+      if (requestGeneration === generation.current) setResult(current => current?.snapshotId === snapshot && current.nextCursor === cursor
+        ? { ...page, emails: [...current.emails, ...page.emails] } : current);
+    } catch { if (requestGeneration === generation.current) setError('These results expired or became unavailable. Run your search again.'); }
+    finally { if (requestGeneration === generation.current) setLoadingMore(false); }
+  }
   return <section className="im-wrap" aria-label="Mail archive">
-    <form onSubmit={event => { event.preventDefault(); setSearch(query); }}>
+    <form onSubmit={event => { event.preventDefault(); setSearch(query); setSearchVersion(version => version + 1); }}>
       <label>Search mail <input value={query} onChange={event => setQuery(event.target.value)} /></label>
       <button type="submit">Search</button>
     </form>
     {error && <p role="alert">{error}</p>}
     {!result && !error && <p role="status">Loading mail…</p>}
     {result && <p>Showing {result.emails.length} of {result.total} messages.</p>}
+    {result && <p>Results captured {new Date(result.snapshotAt).toLocaleString()}. Last sync: {result.freshness.lastSyncAt ? new Date(result.freshness.lastSyncAt).toLocaleString() : 'not recorded'}.</p>}
     {result?.emails.map(email => <article className="im-row" key={email.id}>
-      <h2>{email.subject || '(no subject)'}</h2>
-      <p>{email.from.address} · {new Date(email.date).toLocaleString()}</p>
+      <h2>{email.available ? email.subject || '(no subject)' : 'Removed from the archive'}</h2>
+      <p>{email.from?.address} {email.date ? `· ${new Date(email.date).toLocaleString()}` : ''}</p>
       <p>{email.snippet}</p>
     </article>)}
+    {result?.nextCursor && <button type="button" disabled={loadingMore} onClick={() => { void loadMore(); }}>{loadingMore ? 'Loading…' : 'Load more'}</button>}
   </section>;
 }
 

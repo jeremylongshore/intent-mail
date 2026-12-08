@@ -168,19 +168,23 @@ export interface EmailRow {
  */
 export const EmailSearchFiltersSchema = z.object({
   accountId: z.number().int().positive().optional(),
-  query: z.string().optional(),  // FTS5 full-text search
-  from: z.string().optional(),
-  to: z.string().optional(),
-  subject: z.string().optional(),
+  query: z.string().max(8192).optional(),
+  from: z.string().min(1).max(1024).optional(),
+  to: z.string().min(1).max(1024).optional(),
+  cc: z.string().min(1).max(1024).optional(),
+  bcc: z.string().min(1).max(1024).optional(),
+  subject: z.string().min(1).max(1024).optional(),
+  folder: z.string().min(1).max(1024).optional(),
   hasAttachments: z.boolean().optional(),
-  flags: z.array(z.nativeEnum(EmailFlag)).optional(),
-  excludeFlags: z.array(z.nativeEnum(EmailFlag)).optional(),
-  labels: z.array(z.string()).optional(),
-  threadId: z.string().optional(),
+  flags: z.array(z.nativeEnum(EmailFlag)).max(5).optional(),
+  excludeFlags: z.array(z.nativeEnum(EmailFlag)).max(5).optional(),
+  labels: z.array(z.string().min(1).max(1024)).max(32).optional(),
+  excludeLabels: z.array(z.string().min(1).max(1024)).max(32).optional(),
+  threadId: z.string().max(1024).optional(),
   dateFrom: z.string().optional(),  // ISO 8601
   dateTo: z.string().optional(),    // ISO 8601
-  limit: z.number().int().positive().default(50),
-  offset: z.number().int().nonnegative().default(0),
+  limit: z.number().int().min(1).max(10000).default(50),
+  offset: z.number().int().min(0).max(1000000).default(0),
 });
 
 export type EmailSearchFilters = z.infer<typeof EmailSearchFiltersSchema>;

@@ -17,7 +17,8 @@ export type FieldOperator =
   | 'subject'
   | 'label'
   | 'filename'
-  | 'in';
+  | 'in'
+  | 'folder';
 
 /**
  * Has operators (has:attachment, has:drive, etc.)
@@ -36,6 +37,7 @@ export interface SizeCondition {
   type: 'size';
   operator: 'larger' | 'smaller';
   bytes: number;
+  negated: boolean;
 }
 
 /**
@@ -45,6 +47,7 @@ export interface DateCondition {
   type: 'date';
   operator: 'before' | 'after';
   date: string; // ISO 8601 date
+  negated: boolean;
 }
 
 /**
@@ -54,6 +57,7 @@ export interface RelativeDateCondition {
   type: 'relative_date';
   operator: 'older_than' | 'newer_than';
   date: string; // Computed ISO 8601 date
+  negated: boolean;
 }
 
 /**

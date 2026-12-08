@@ -50,10 +50,10 @@ export class ArchiveEmailConnector implements EmailConnector {
       const flags: EmailFlag[] = []; const excludeFlags: EmailFlag[] = [];
       if (options.isRead !== undefined) (options.isRead ? flags : excludeFlags).push(EmailFlag.SEEN);
       if (options.isStarred !== undefined) (options.isStarred ? flags : excludeFlags).push(EmailFlag.FLAGGED);
-      const labels = [...(options.labels ?? []), ...(options.folder ? [options.folder] : [])];
+      const labels = options.labels ?? [];
       return searchEmails({ accountId: this.session.accountId, query: options.query || undefined, from: options.from,
         to: options.to, subject: options.subject, hasAttachments: options.hasAttachment,
-        flags, excludeFlags, labels, dateFrom: options.after?.toISOString(), dateTo: options.before?.toISOString(), limit, offset,
+        flags, excludeFlags, labels, folder: options.folder, dateFrom: options.after?.toISOString(), dateTo: options.before?.toISOString(), limit, offset,
       }).items.map(e => ({ email: asEmail(e), score: 1, snippet: e.snippet ?? '', matchedFields: [] }));
     });
   }

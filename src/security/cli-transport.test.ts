@@ -51,10 +51,10 @@ describe('CLI authorization and archive parity', () => {
   it('uses the same account and local IDs as MCP and preserves an honestly empty mailbox', async () => {
     const grant = credential([1]);
     const inbox = await cli(['inbox', '--json'], grant.file);
-    expect(inbox.code).toBe(0); expect(JSON.parse(inbox.stdout).emails.map((e: { id: string }) => e.id)).toEqual(['11']);
+    expect(inbox.code).toBe(0); expect(JSON.parse(inbox.stdout).emails.map((e: { id: number }) => e.id)).toEqual([11]);
     const search = await cli(['search', 'needle', '--json'], grant.file); expect(search.code).toBe(0);
     const mcp = JSON.parse((await withAccessToken(grant.token, () => mailSearchTool.handler({ query: 'needle' }))).content[0].text);
-    expect(JSON.parse(search.stdout).results.map((r: { email: { id: string } }) => Number(r.email.id))).toEqual(mcp.emails.map((e: { id: number }) => e.id));
+    expect(JSON.parse(search.stdout).emails.map((r: { id: number }) => r.id)).toEqual(mcp.emails.map((e: { id: number }) => e.id));
     const web = await withAccessToken(grant.token, () => route({ method: 'GET', path: '/api/messages', query: { query: 'needle' }, body: {} }));
     expect(web.body).toMatchObject({ emails: [{ id: 11 }] });
     const bindings = join(root, 'discord.json'); process.env.INTENTMAIL_DISCORD_BINDINGS_FILE = bindings;
@@ -66,13 +66,43 @@ describe('CLI authorization and archive parity', () => {
     expect(chat).toContain('ID: 11'); expect(chat).not.toContain('ID: 21'); expect(chat).not.toContain('needle second');
     delete process.env.INTENTMAIL_DISCORD_BINDINGS_FILE;
     expect(inbox.stdout + search.stdout).not.toContain('second'); expect(inbox.stderr + search.stderr).not.toContain(grant.token);
-    const empty = await cli(['inbox', '--json'], credential([3]).file); expect(JSON.parse(empty.stdout)).toEqual({ emails: [] });
+    const empty = await cli(['inbox', '--json'], credential([3]).file); expect(JSON.parse(empty.stdout)).toMatchObject({ emails: [], total: 0, schemaVersion: 1 });
   }, 30_000);
+  it('continues the same snapshot across CLI processes, MCP, HTTP and Discord', async () => {
+    const db = getDatabase();
+    db.exec(`INSERT INTO emails(id,account_id,provider_message_id,from_address,to_addresses,subject,date,labels)
+      VALUES(12,1,'cursor-fixture','first@example.invalid','[]','needle newer','2026-01-03','["INBOX"]')`);
+    const grant = credential([1]);
+    const first = await cli(['search', 'needle OR subject:absent', '--json', '--limit', '1'], grant.file);
+    expect(first.code).toBe(0);
+    const page = JSON.parse(first.stdout); expect(page.emails.map((e: { id: number }) => e.id)).toEqual([12]);
+    db.exec("UPDATE emails SET subject='updated after capture' WHERE id=11");
+    const second = await cli(['search', '--json', '--cursor', page.nextCursor], grant.file);
+    expect(second.code).toBe(0); const continued = JSON.parse(second.stdout);
+    expect(continued).toMatchObject({ snapshotId: page.snapshotId, total: 2, hasMore: false, emails: [{ id: 11, subject: 'needle first' }] });
+    const mcp = JSON.parse((await withAccessToken(grant.token, () => mailSearchTool.handler({ cursor: page.nextCursor }))).content[0].text);
+    expect(mcp.emails).toEqual(continued.emails);
+    const web = await withAccessToken(grant.token, () => route({ method: 'GET', path: '/api/messages', query: { cursor: page.nextCursor } }));
+    expect(web.body).toMatchObject({ emails: continued.emails, snapshotId: page.snapshotId });
+    const bindings = join(root, 'discord-cursor.json'); process.env.INTENTMAIL_DISCORD_BINDINGS_FILE = bindings;
+    writeFileSync(bindings, JSON.stringify({ users: { '111111111111111111': { accountId: 1, credentialFile: grant.file } } }), { mode: 0o600 });
+    let chat = '';
+    await executeInboxCommand({ user: { id: '111111111111111111' }, options: { getInteger: () => null, getString: (key: string) => key === 'cursor' ? page.nextCursor : null },
+      deferReply: async () => undefined, editReply: async (payload: unknown) => { chat = JSON.stringify(payload); },
+    } as unknown as ChatInputCommandInteraction);
+    expect(chat).toContain('ID: 11'); expect(chat).toContain('needle first'); expect(chat).not.toContain('updated after capture');
+    delete process.env.INTENTMAIL_DISCORD_BINDINGS_FILE;
+    const foreign = await cli(['search', '--json', '--cursor', page.nextCursor], credential([1]).file);
+    expect(foreign.code).toBe(1); expect(foreign.stdout).toBe('');
+    revokeAccessGrant(grant.grant.id);
+    expect((await cli(['search', '--json', '--cursor', page.nextCursor], grant.file)).code).toBe(1);
+    db.exec("DELETE FROM emails WHERE id=12; UPDATE emails SET subject='needle first' WHERE id=11");
+  }, 40_000);
   it('requires explicit multi-account selection and rejects foreign, revoked, disabled or insufficient grants', async () => {
     const both = credential([1, 2]);
     expect((await cli(['inbox', '--json'], both.file)).code).toBe(1);
     const selected = await cli(['inbox', '--json', '--account', '2'], both.file);
-    expect(selected.code).toBe(0); expect(selected.stdout).toContain('second body'); expect(selected.stdout).not.toContain('first body');
+    expect(selected.code).toBe(0); expect(selected.stdout).toContain('needle second'); expect(selected.stdout).not.toContain('first body');
     const first = credential([1]);
     for (const args of [['inbox', '--json', '--account', '2'], ['compose'], ['compose', '--ai'], ['imap', 'sync', '1']]) {
       const denied = await cli(args, first.file); expect(denied.code).toBe(1); expect(denied.stdout).toBe('');

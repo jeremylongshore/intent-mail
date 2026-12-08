@@ -119,6 +119,27 @@ describe('HTTP authorization at transport and direct-router boundaries', () => {
     expect(() => createApiServer({ corsOrigin: '*' })).toThrow();
     expect(server.headersTimeout).toBe(10_000); expect(server.requestTimeout).toBe(15_000);
   });
+  it('validates shared filters and continues an immutable snapshot over authenticated HTTP', async () => {
+    const db = getDatabase();
+    db.exec(`INSERT INTO emails(id,account_id,provider_message_id,from_address,to_addresses,subject,date,flags,labels,has_attachments)
+      VALUES(31,1,'http-page','allowed@example.invalid','[]','pagination fixture','2026-01-02','FLAGGED','["work"]',1)`);
+    const grant = issueAccessGrant({ label: 'HTTP query fixture', accountIds: [1] });
+    const first = await request('GET', '/api/messages?limit=1', { token: grant.token });
+    expect(first.status).toBe(200); expect(first.body).toMatchObject({ total: 2, emails: [{ id: 31 }] });
+    const cursor = (first.body as { nextCursor: string }).nextCursor;
+    db.exec("UPDATE emails SET subject='changed later' WHERE id=11");
+    const next = await request('GET', `/api/messages?cursor=${cursor}`, { token: grant.token });
+    expect(next.status).toBe(200); expect(next.body).toMatchObject({ total: 2, emails: [{ id: 11, subject: 'allowed message' }], hasMore: false });
+    const filtered = await request('GET', '/api/messages?flags=FLAGGED&labels=work&hasAttachments=true&from=allowed%40example.invalid', { token: grant.token });
+    expect(filtered.body).toMatchObject({ total: 1, emails: [{ id: 31 }] });
+    for (const path of ['/api/messages?query=unknown%3Asecret', `/api/messages?cursor=${cursor}&query=fixture`, '/api/messages?hasAttachments=maybe']) {
+      const bad = await request('GET', path, { token: grant.token }); expect(bad.status).toBe(400);
+      expect(JSON.stringify(bad.body)).not.toContain('secret');
+    }
+    expect((await request('GET', `/api/messages?cursor=${cursor}`, { token })).status).toBe(400);
+    expect(outbound).not.toHaveBeenCalled();
+    revokeAccessGrant(grant.grant.id); db.exec('DELETE FROM emails WHERE id=31');
+  });
   it('limits requests per credential while other credentials remain usable', async () => {
     const grant = issueAccessGrant({ label: 'rate fixture', accountIds: [1] });
     for (let i = 0; i < 120; i++) expect((await request('GET', '/api/health', { token: grant.token })).status).toBe(200);

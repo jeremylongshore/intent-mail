@@ -528,8 +528,9 @@ describe('email storage search E2E', () => {
     expect(all.total).toBeGreaterThan(0);
     expect(all.items.length).toBeGreaterThan(0);
 
-    const byFrom = searchEmails({ accountId, from: 'newsletters@', limit: 50, offset: 0 });
+    const byFrom = searchEmails({ accountId, from: 'newsletters@shop.com', limit: 50, offset: 0 });
     expect(byFrom.total).toBeGreaterThanOrEqual(1);
-    expect(byFrom.items.every((e) => e.from.address.includes('newsletters@'))).toBe(true);
+    expect(byFrom.items.every((e) => e.from.address === 'newsletters@shop.com')).toBe(true);
+    expect(searchEmails({ accountId, from: 'newsletters@', limit: 50, offset: 0 }).total).toBe(0);
   });
 });

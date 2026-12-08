@@ -509,8 +509,10 @@ describe('parseQuery - complex queries', () => {
   it('parses real-world query 3', () => {
     const result = parseQuery('is:unread from:boss OR from:ceo subject:urgent');
     expect(result.success).toBe(true);
-    // is:unread, (from:boss OR from:ceo), subject:urgent
-    expect(result.ast?.conditions).toHaveLength(3);
+    // Conventional precedence: (is:unread AND from:boss) OR (from:ceo AND subject:urgent).
+    expect(result.ast?.conditions).toHaveLength(1);
+    const disjunction = result.ast?.conditions[0] as OrGroup;
+    expect(disjunction.conditions.map(branch => (branch as ParenGroup).conditions.length)).toEqual([2, 2]);
   });
 
   it('parses real-world query 4', () => {

@@ -190,6 +190,56 @@ CREATE INDEX IF NOT EXISTS idx_digest_cache_email ON digest_cache(email_id);
     );`,
     checksum: '',
   },
+  {
+    version: 10,
+    name: 'stable_archive_search_snapshots',
+    up: `DROP TRIGGER emails_fts_update;
+    DROP TRIGGER emails_fts_delete;
+    CREATE TRIGGER emails_fts_update AFTER UPDATE ON emails BEGIN
+      INSERT INTO emails_fts(emails_fts,rowid,subject,body_text,from_name,from_address)
+      VALUES('delete',old.id,old.subject,old.body_text,old.from_name,old.from_address);
+      INSERT INTO emails_fts(rowid,subject,body_text,from_name,from_address)
+      VALUES(new.id,new.subject,new.body_text,new.from_name,new.from_address);
+    END;
+    CREATE TRIGGER emails_fts_delete AFTER DELETE ON emails BEGIN
+      INSERT INTO emails_fts(emails_fts,rowid,subject,body_text,from_name,from_address)
+      VALUES('delete',old.id,old.subject,old.body_text,old.from_name,old.from_address);
+    END;
+    INSERT INTO emails_fts(emails_fts) VALUES('rebuild');
+    CREATE TABLE archive_identity (
+      singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+      archive_id TEXT NOT NULL UNIQUE
+    );
+    INSERT INTO archive_identity VALUES(1, lower(hex(randomblob(16))));
+    CREATE TABLE search_snapshots (
+      id TEXT PRIMARY KEY,
+      grant_id TEXT NOT NULL REFERENCES access_grants(id) ON DELETE CASCADE,
+      account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+      secret TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL,
+      page_size INTEGER NOT NULL,
+      total INTEGER NOT NULL DEFAULT 0,
+      bytes INTEGER NOT NULL DEFAULT 0,
+      freshness TEXT NOT NULL CHECK(json_valid(freshness))
+    );
+    CREATE INDEX idx_search_snapshots_expiry ON search_snapshots(expires_at);
+    CREATE TABLE search_snapshot_items (
+      snapshot_id TEXT NOT NULL REFERENCES search_snapshots(id) ON DELETE CASCADE,
+      position INTEGER NOT NULL,
+      email_id INTEGER NOT NULL,
+      payload TEXT CHECK(payload IS NULL OR json_valid(payload)),
+      PRIMARY KEY(snapshot_id,position)
+    );
+    CREATE INDEX idx_search_snapshot_email ON search_snapshot_items(email_id);
+    CREATE TRIGGER redact_deleted_search_item AFTER DELETE ON emails BEGIN
+      UPDATE search_snapshot_items SET payload=NULL WHERE email_id=old.id;
+    END;
+    CREATE TRIGGER redact_transferred_search_item AFTER UPDATE OF account_id ON emails WHEN new.account_id<>old.account_id BEGIN
+      UPDATE search_snapshot_items SET payload=NULL WHERE email_id=old.id;
+    END;`,
+    checksum: '',
+  },
 ];
 
 // Calculate checksums for all migrations

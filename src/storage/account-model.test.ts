@@ -44,6 +44,10 @@ beforeAll(async () => {
   `);
   legacyChecksums = getMigrationHistory().map((m) => m.checksum);
   expect(getCurrentVersion()).toBe(6);
+  // The historical UPDATE trigger leaves old FTS terms behind. Upgrade must
+  // rebuild the index as well as replace the triggers, without rewriting v1.
+  db.exec("UPDATE emails SET subject='replacementsubject' WHERE id=1");
+  expect(db.prepare("SELECT rowid FROM emails_fts WHERE emails_fts MATCH 'Keep'").all()).toEqual([{ rowid: 1 }]);
   runMigrations();
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -53,8 +57,11 @@ describe('v0.5.1 account migration', () => {
   it('preserves tokens, mail, references, custom objects, counters and historical checksums', () => {
     runMigrations();
     const db = getDatabase();
-    expect(getCurrentVersion()).toBe(9);
+    expect(getCurrentVersion()).toBe(10);
     expect(getMigrationHistory().slice(0, 6).map((m) => m.checksum)).toEqual(legacyChecksums);
+    expect(db.prepare("SELECT rowid FROM emails_fts WHERE emails_fts MATCH 'Keep'").all()).toEqual([]);
+    expect(db.prepare("SELECT rowid FROM emails_fts WHERE emails_fts MATCH 'replacementsubject'").all()).toEqual([{ rowid: 1 }]);
+    expect(() => db.exec("INSERT INTO emails_fts(emails_fts,rank) VALUES('integrity-check',1)")).not.toThrow();
     expect(getAccountById(1, true)).toMatchObject({ backend: AccountBackend.GMAIL_API, tokens: { accessToken: 'synthetic-access' }, syncState: { lastHistoryId: '123' } });
     expect(db.prepare('SELECT access_token FROM accounts WHERE id=1').get()).toEqual({ access_token: tokenCiphertext });
     expect(getAccountById(2)).toMatchObject({ backend: AccountBackend.MICROSOFT_GRAPH, syncState: { deltaToken: 'legacy-delta' } });

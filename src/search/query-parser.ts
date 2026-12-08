@@ -1,564 +1,168 @@
-/**
- * Gmail Query Syntax Parser
- *
- * Tokenizes and parses Gmail-style search queries into an AST.
- *
- * Supported syntax:
- *   from:user@example.com    to:team@company.com   cc:manager@
- *   subject:meeting          has:attachment        label:important
- *   is:read / is:unread      is:starred
- *   larger:5M / smaller:10K  before:2025-01-01     after:2024-06-01
- *   older_than:7d            newer_than:1m         newer_than:1y
- *   filename:report.pdf      "exact phrase"        -exclude
- *   term1 OR term2           (grouping)
- */
-
-import type {
-  QueryCondition,
-  ParseResult,
-  ParseError,
-  FieldOperator,
-  HasOperator,
-  IsOperator,
-} from './query-ast.js';
-
-/**
- * Token types produced by the lexer
- */
-type TokenType =
-  | 'OPERATOR'    // from:, to:, subject:, etc.
-  | 'VALUE'       // The value after an operator
-  | 'QUOTED'      // "quoted string"
-  | 'WORD'        // Plain word
-  | 'OR'          // OR keyword
-  | 'LPAREN'      // (
-  | 'RPAREN'      // )
-  | 'MINUS'       // - (negation)
-  | 'EOF';
-
-interface Token {
-  type: TokenType;
-  value: string;
-  position: number;
+/** Bounded shared grammar: NOT/minus > explicit or implicit AND > OR. */
+import type { QueryCondition, ParseResult, FieldOperator, HasOperator, IsOperator } from './query-ast.js';
+export const QUERY_LIMITS = Object.freeze({ bytes: 8192, tokens: 256, depth: 16, value: 1024 });
+type Kind = 'word' | 'quoted' | 'field' | 'and' | 'or' | 'not' | '(' | ')' | 'end';
+interface Token { kind: Kind; value: string; position: number; field?: string }
+class QuerySyntaxError extends Error {
+  constructor(message: string, readonly position: number) { super(message); }
 }
-
-/**
- * Field operators that take a value
- */
-const FIELD_OPERATORS: Set<string> = new Set([
-  'from', 'to', 'cc', 'bcc', 'subject', 'label', 'filename', 'in',
-]);
-
-
-/**
- * Valid 'has' values
- */
-const HAS_VALUES: Set<string> = new Set([
-  'attachment', 'drive', 'document', 'spreadsheet', 'presentation', 'youtube',
-]);
-
-/**
- * Valid 'is' values
- */
-const IS_VALUES: Set<string> = new Set([
-  'read', 'unread', 'starred', 'important', 'snoozed', 'muted',
-]);
-
-/**
- * Lexer: tokenize input string
- */
+const fields = new Set(['from', 'to', 'cc', 'bcc', 'subject', 'label', 'filename', 'in', 'folder']);
+const hasValues = new Set(['attachment', 'drive', 'document', 'spreadsheet', 'presentation', 'youtube']);
+const isValues = new Set(['read', 'unread', 'starred', 'important', 'snoozed', 'muted']);
 function tokenize(input: string): Token[] {
-  const tokens: Token[] = [];
-  let pos = 0;
-
-  while (pos < input.length) {
-    // Skip whitespace
-    if (/\s/.test(input[pos])) {
-      pos++;
-      continue;
+  const tokens: Token[] = []; let pos = 0;
+  const fail = (message: string): never => { throw new QuerySyntaxError(message, pos); };
+  const quoted = (): string => {
+    pos++; let value = '';
+    while (pos < input.length && input[pos] !== '"') {
+      if (input[pos] === '\\') { pos++; if (pos === input.length) fail('Unterminated escape'); }
+      value += input[pos++];
     }
-
-    // Check for parentheses
-    if (input[pos] === '(') {
-      tokens.push({ type: 'LPAREN', value: '(', position: pos });
-      pos++;
-      continue;
-    }
-
-    if (input[pos] === ')') {
-      tokens.push({ type: 'RPAREN', value: ')', position: pos });
-      pos++;
-      continue;
-    }
-
-    // Check for minus (negation)
-    if (input[pos] === '-' && (pos === 0 || /\s/.test(input[pos - 1]))) {
-      tokens.push({ type: 'MINUS', value: '-', position: pos });
-      pos++;
-      continue;
-    }
-
-    // Check for quoted string
-    if (input[pos] === '"') {
-      const start = pos;
-      pos++; // Skip opening quote
-      let value = '';
-      while (pos < input.length && input[pos] !== '"') {
-        if (input[pos] === '\\' && pos + 1 < input.length) {
-          // Handle escaped characters
-          pos++;
-          value += input[pos];
-        } else {
-          value += input[pos];
-        }
-        pos++;
-      }
-      pos++; // Skip closing quote
-      tokens.push({ type: 'QUOTED', value, position: start });
-      continue;
-    }
-
-    // Check for operator:value pattern
-    const operatorMatch = input.slice(pos).match(/^([a-z_]+):/i);
-    if (operatorMatch) {
-      const operator = operatorMatch[1].toLowerCase();
-      const operatorPos = pos;
-      pos += operatorMatch[0].length;
-
-      // Now read the value (could be quoted or unquoted)
-      let value = '';
-      if (input[pos] === '"') {
-        // Quoted value
-        pos++; // Skip opening quote
-        while (pos < input.length && input[pos] !== '"') {
-          if (input[pos] === '\\' && pos + 1 < input.length) {
-            pos++;
-            value += input[pos];
-          } else {
-            value += input[pos];
-          }
-          pos++;
-        }
-        pos++; // Skip closing quote
-      } else {
-        // Unquoted value - read until whitespace or special char
-        while (pos < input.length && !/[\s()]/.test(input[pos])) {
-          value += input[pos];
-          pos++;
-        }
-      }
-
-      tokens.push({ type: 'OPERATOR', value: operator, position: operatorPos });
-      tokens.push({ type: 'VALUE', value, position: operatorPos + operatorMatch[0].length });
-      continue;
-    }
-
-    // Check for OR keyword
-    if (input.slice(pos, pos + 2).toUpperCase() === 'OR' &&
-        (pos + 2 >= input.length || /[\s()]/.test(input[pos + 2]))) {
-      tokens.push({ type: 'OR', value: 'OR', position: pos });
-      pos += 2;
-      continue;
-    }
-
-    // Regular word
-    let word = '';
-    const wordStart = pos;
-    while (pos < input.length && !/[\s()"]/.test(input[pos])) {
-      word += input[pos];
-      pos++;
-    }
-    if (word) {
-      tokens.push({ type: 'WORD', value: word, position: wordStart });
-    }
-  }
-
-  tokens.push({ type: 'EOF', value: '', position: pos });
-  return tokens;
-}
-
-/**
- * Parse size value with units (5M, 10K, 1024)
- */
-export function parseSize(value: string): number | null {
-  const match = value.match(/^(\d+(?:\.\d+)?)\s*([kmgKMG])?[bB]?$/i);
-  if (!match) return null;
-
-  const num = parseFloat(match[1]);
-  const unit = (match[2] || '').toUpperCase();
-
-  switch (unit) {
-    case 'K':
-      return Math.floor(num * 1024);
-    case 'M':
-      return Math.floor(num * 1024 * 1024);
-    case 'G':
-      return Math.floor(num * 1024 * 1024 * 1024);
-    default:
-      return Math.floor(num);
-  }
-}
-
-/**
- * Parse relative date (7d, 1m, 1y) to ISO date
- */
-export function parseRelativeDate(value: string): string | null {
-  const match = value.match(/^(\d+)\s*([dDwWmMyY])$/);
-  if (!match) return null;
-
-  const num = parseInt(match[1], 10);
-  const unit = match[2].toLowerCase();
-  const now = new Date();
-
-  switch (unit) {
-    case 'd':
-      now.setDate(now.getDate() - num);
-      break;
-    case 'w':
-      now.setDate(now.getDate() - num * 7);
-      break;
-    case 'm':
-      now.setMonth(now.getMonth() - num);
-      break;
-    case 'y':
-      now.setFullYear(now.getFullYear() - num);
-      break;
-    default:
-      return null;
-  }
-
-  return now.toISOString().split('T')[0];
-}
-
-/**
- * Parse absolute date (2025-01-01, 01/01/2025, Jan 1 2025)
- */
-export function parseAbsoluteDate(value: string): string | null {
-  // ISO format: 2025-01-01
-  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    const date = new Date(value);
-    if (!isNaN(date.getTime())) {
-      return value;
-    }
-  }
-
-  // US format: 01/01/2025 or 1/1/2025
-  const usMatch = value.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
-  if (usMatch) {
-    const month = usMatch[1].padStart(2, '0');
-    const day = usMatch[2].padStart(2, '0');
-    const year = usMatch[3];
-    const isoDate = `${year}-${month}-${day}`;
-    const date = new Date(isoDate);
-    if (!isNaN(date.getTime())) {
-      return isoDate;
-    }
-  }
-
-  // Month name formats: Jan 1 2025, January 1, 2025
-  const months: Record<string, string> = {
-    jan: '01', january: '01',
-    feb: '02', february: '02',
-    mar: '03', march: '03',
-    apr: '04', april: '04',
-    may: '05',
-    jun: '06', june: '06',
-    jul: '07', july: '07',
-    aug: '08', august: '08',
-    sep: '09', september: '09',
-    oct: '10', october: '10',
-    nov: '11', november: '11',
-    dec: '12', december: '12',
+    if (input[pos] !== '"') fail('Unterminated quoted value');
+    pos++; return value;
   };
-
-  const monthMatch = value.match(/^([a-z]+)\s+(\d{1,2}),?\s*(\d{4})$/i);
-  if (monthMatch) {
-    const monthNum = months[monthMatch[1].toLowerCase()];
-    if (monthNum) {
-      const day = monthMatch[2].padStart(2, '0');
-      const year = monthMatch[3];
-      return `${year}-${monthNum}-${day}`;
+  while (pos < input.length) {
+    if (/\s/u.test(input[pos])) { pos++; continue; }
+    const start = pos; const character = input[pos];
+    if (character === '(' || character === ')') tokens.push({ kind: character, value: character, position: pos++ });
+    else if (character === '-') tokens.push({ kind: 'not', value: '-', position: pos++ });
+    else if (character === '"') tokens.push({ kind: 'quoted', value: quoted(), position: start });
+    else {
+      const field = input.slice(pos).match(/^([a-z_]+):/i);
+      if (field) {
+        pos += field[0].length; let value = '';
+        if (input[pos] === '"') value = quoted();
+        else while (pos < input.length && !/[\s()]/u.test(input[pos])) value += input[pos++];
+        tokens.push({ kind: 'field', field: field[1].toLowerCase(), value, position: start });
+      } else {
+        let value = '';
+        while (pos < input.length && !/[\s()"]/.test(input[pos])) value += input[pos++];
+        const keyword = value.toLowerCase();
+        tokens.push({ kind: ['and', 'or', 'not'].includes(keyword) ? keyword as Kind : 'word', value, position: start });
+      }
     }
+    if (tokens.length > QUERY_LIMITS.tokens) fail('Query token budget exceeded');
+    const last = tokens[tokens.length - 1];
+    if (!last.value || last.value.length > QUERY_LIMITS.value) fail('Query value is empty or too long');
   }
-
+  tokens.push({ kind: 'end', value: '', position: pos }); return tokens;
+}
+export function parseSize(value: string): number | null {
+  const match = /^(\d+(?:\.\d+)?)\s*([kmg])?b?$/i.exec(value);
+  if (!match) return null;
+  const units: Record<string, number> = { k: 1024, m: 1024 ** 2, g: 1024 ** 3 };
+  const bytes = Math.floor(Number(match[1]) * (units[match[2]?.toLowerCase() ?? ''] ?? 1));
+  return Number.isSafeInteger(bytes) && bytes >= 0 ? bytes : null;
+}
+function validDay(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+/** Date-only values mean UTC midnight; timestamps require an explicit timezone. */
+export function parseAbsoluteDate(value: string): string | null {
+  if (validDay(value)) return value;
+  if (/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(value) && validDay(value.slice(0, 10))) {
+    const date = new Date(value);
+    return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+  }
+  const us = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(value);
+  if (us) { const iso = `${us[3]}-${us[1].padStart(2, '0')}-${us[2].padStart(2, '0')}`; return validDay(iso) ? iso : null; }
+  const months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+  const names = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+  const named = /^([a-z]+)\s+(\d{1,2}),?\s+(\d{4})$/i.exec(value);
+  if (named) {
+    const month = Math.max(months.indexOf(named[1].toLowerCase()), names.indexOf(named[1].toLowerCase()));
+    const iso = `${named[3]}-${String(month + 1).padStart(2, '0')}-${named[2].padStart(2, '0')}`;
+    return month >= 0 && validDay(iso) ? iso : null;
+  }
   return null;
 }
-
-/**
- * Parser class
- */
+/** UTC calendar arithmetic, clamped at month/year boundaries. */
+export function parseRelativeDate(value: string, reference = new Date()): string | null {
+  const match = /^(\d+)\s*([dwmy])$/i.exec(value);
+  if (!match || !Number.isFinite(reference.getTime())) return null;
+  const amount = Number(match[1]); if (!Number.isSafeInteger(amount) || amount > 365_000) return null;
+  const date = new Date(reference); const unit = match[2].toLowerCase();
+  if (unit === 'd' || unit === 'w') date.setUTCDate(date.getUTCDate() - amount * (unit === 'w' ? 7 : 1));
+  else {
+    const day = date.getUTCDate(); date.setUTCDate(1);
+    date.setUTCMonth(date.getUTCMonth() - amount * (unit === 'y' ? 12 : 1));
+    const last = new Date(date); last.setUTCMonth(last.getUTCMonth() + 1); last.setUTCDate(0);
+    date.setUTCDate(Math.min(day, last.getUTCDate()));
+  }
+  return Number.isFinite(date.getTime()) && date.getUTCFullYear() >= 0 && date.getUTCFullYear() <= 9999 ? date.toISOString().slice(0, 10) : null;
+}
 class Parser {
-  private tokens: Token[];
-  private pos: number = 0;
-  private errors: ParseError[] = [];
-
-  constructor(tokens: Token[]) {
-    this.tokens = tokens;
-  }
-
-  private current(): Token {
-    return this.tokens[this.pos] || { type: 'EOF', value: '', position: 0 };
-  }
-
-  private advance(): Token {
-    const token = this.current();
-    if (token.type !== 'EOF') {
-      this.pos++;
+  private pos = 0;
+  constructor(private tokens: Token[], private reference: Date) {}
+  private current() { return this.tokens[this.pos]; }
+  private fail(message: string): never { throw new QuerySyntaxError(message, this.current().position); }
+  private primary(depth: number): QueryCondition {
+    if (depth > QUERY_LIMITS.depth) this.fail('Query nesting budget exceeded');
+    const token = this.current(); this.pos++;
+    if (token.kind === 'not') {
+      const child = this.primary(depth + 1);
+      // Keep negation on the leaf, including dates and sizes; wrap disjunctions.
+      return child.type === 'or' ? { type: 'group', conditions: [child], negated: true } : { ...child, negated: !child.negated };
     }
-    return token;
+    if (token.kind === '(') {
+      const conditions = this.expression(depth + 1);
+      if (this.current().kind !== ')') this.fail('Missing closing parenthesis');
+      this.pos++; return { type: 'group', conditions, negated: false };
+    }
+    if (token.kind === 'word' || token.kind === 'quoted') return { type: 'text', value: token.value, exact: token.kind === 'quoted', negated: false };
+    if (token.kind !== 'field') { this.pos--; this.fail('Expected a search term'); }
+    const field = token.field!; const value = token.value;
+    if (fields.has(field)) return { type: 'field', field: field as FieldOperator, value, negated: false };
+    if (field === 'has' && hasValues.has(value.toLowerCase())) return { type: 'has', what: value.toLowerCase() as HasOperator, negated: false };
+    if (field === 'is' && isValues.has(value.toLowerCase())) return { type: 'is', state: value.toLowerCase() as IsOperator, negated: false };
+    if (field === 'larger' || field === 'smaller') {
+      const bytes = parseSize(value); if (bytes !== null) return { type: 'size', operator: field, bytes, negated: false };
+      throw new QuerySyntaxError('Invalid size value', token.position);
+    }
+    if (field === 'before' || field === 'after') {
+      const date = parseAbsoluteDate(value); if (date) return { type: 'date', operator: field, date, negated: false };
+      throw new QuerySyntaxError('Invalid date value', token.position);
+    }
+    if (field === 'older_than' || field === 'newer_than') {
+      const date = parseRelativeDate(value, this.reference); if (date) return { type: 'relative_date', operator: field, date, negated: false };
+      throw new QuerySyntaxError('Invalid relative date value', token.position);
+    }
+    throw new QuerySyntaxError(field === 'has' || field === 'is' ? `Invalid ${field}: value` : 'Unknown query operator', token.position);
   }
-
-  private error(message: string, token: Token): void {
-    this.errors.push({
-      message,
-      position: token.position,
-      length: token.value.length || 1,
+  private and(depth: number): QueryCondition[] {
+    const terms = [this.primary(depth)];
+    while (!['end', ')', 'or'].includes(this.current().kind)) {
+      if (this.current().kind === 'and') this.pos++;
+      terms.push(this.primary(depth));
+    }
+    return terms;
+  }
+  private expression(depth: number): QueryCondition[] {
+    const first = this.and(depth); if (this.current().kind !== 'or') return first;
+    const pack = (terms: QueryCondition[]): QueryCondition => terms.length === 1 ? terms[0] : { type: 'group', conditions: terms, negated: false };
+    const branches = [pack(first)];
+    while (this.current().kind === 'or') { this.pos++; branches.push(pack(this.and(depth))); }
+    return [{ type: 'or', conditions: branches }];
+  }
+  parse(): QueryCondition[] {
+    if (this.current().kind === 'end') return [];
+    const terms = this.expression(0); if (this.current().kind !== 'end') this.fail('Unexpected closing parenthesis');
+    return terms;
+  }
+}
+export function parseQuery(query: string, reference = new Date()): ParseResult {
+  try {
+    const hasControl = (text: string): boolean => Array.from(text).some(character => {
+      const code = character.charCodeAt(0);
+      return (code < 32 && code !== 9 && code !== 10 && code !== 13) || code === 127;
     });
-  }
-
-  /**
-   * Parse a single condition
-   */
-  private parseCondition(negated: boolean = false): QueryCondition | null {
-    const token = this.current();
-
-    // Handle negation
-    if (token.type === 'MINUS') {
-      this.advance();
-      return this.parseCondition(true);
-    }
-
-    // Handle parenthesized group
-    if (token.type === 'LPAREN') {
-      this.advance();
-      const conditions: QueryCondition[] = [];
-      while (this.current().type !== 'RPAREN' && this.current().type !== 'EOF') {
-        const cond = this.parseOrExpression();
-        if (cond) {
-          conditions.push(cond);
-        }
-      }
-      if (this.current().type === 'RPAREN') {
-        this.advance();
-      } else {
-        this.error('Missing closing parenthesis', token);
-      }
-      return { type: 'group', conditions, negated };
-    }
-
-    // Handle operator:value
-    if (token.type === 'OPERATOR') {
-      const operator = token.value.toLowerCase();
-      this.advance();
-      const valueToken = this.current();
-
-      if (valueToken.type !== 'VALUE') {
-        this.error(`Expected value after ${operator}:`, token);
-        return null;
-      }
-      this.advance();
-      const value = valueToken.value;
-
-      // Field operators
-      if (FIELD_OPERATORS.has(operator)) {
-        return {
-          type: 'field',
-          field: operator as FieldOperator,
-          value,
-          negated,
-        };
-      }
-
-      // Has operator
-      if (operator === 'has') {
-        if (HAS_VALUES.has(value.toLowerCase())) {
-          return {
-            type: 'has',
-            what: value.toLowerCase() as HasOperator,
-            negated,
-          };
-        }
-        this.error(`Invalid has: value "${value}"`, valueToken);
-        return null;
-      }
-
-      // Is operator
-      if (operator === 'is') {
-        if (IS_VALUES.has(value.toLowerCase())) {
-          return {
-            type: 'is',
-            state: value.toLowerCase() as IsOperator,
-            negated,
-          };
-        }
-        this.error(`Invalid is: value "${value}"`, valueToken);
-        return null;
-      }
-
-      // Size operators
-      if (operator === 'larger' || operator === 'smaller') {
-        const bytes = parseSize(value);
-        if (bytes !== null) {
-          return {
-            type: 'size',
-            operator,
-            bytes,
-          };
-        }
-        this.error(`Invalid size value "${value}"`, valueToken);
-        return null;
-      }
-
-      // Date operators
-      if (operator === 'before' || operator === 'after') {
-        const date = parseAbsoluteDate(value);
-        if (date) {
-          return {
-            type: 'date',
-            operator,
-            date,
-          };
-        }
-        this.error(`Invalid date "${value}"`, valueToken);
-        return null;
-      }
-
-      // Relative date operators
-      if (operator === 'older_than' || operator === 'newer_than') {
-        const date = parseRelativeDate(value);
-        if (date) {
-          return {
-            type: 'relative_date',
-            operator,
-            date,
-          };
-        }
-        this.error(`Invalid relative date "${value}"`, valueToken);
-        return null;
-      }
-
-      // Unknown operator - treat as field search
-      return {
-        type: 'field',
-        field: 'subject' as FieldOperator, // Default to subject
-        value: `${operator}:${value}`,
-        negated,
-      };
-    }
-
-    // Handle quoted string
-    if (token.type === 'QUOTED') {
-      this.advance();
-      return {
-        type: 'text',
-        value: token.value,
-        exact: true,
-        negated,
-      };
-    }
-
-    // Handle plain word
-    if (token.type === 'WORD') {
-      this.advance();
-      return {
-        type: 'text',
-        value: token.value,
-        exact: false,
-        negated,
-      };
-    }
-
-    return null;
-  }
-
-  /**
-   * Parse OR expressions: term OR term OR term
-   */
-  private parseOrExpression(): QueryCondition | null {
-    const left = this.parseCondition();
-    if (!left) return null;
-
-    // Check for OR
-    if (this.current().type === 'OR') {
-      const orConditions: QueryCondition[] = [left];
-
-      while (this.current().type === 'OR') {
-        this.advance(); // Skip OR
-        const right = this.parseCondition();
-        if (right) {
-          orConditions.push(right);
-        }
-      }
-
-      if (orConditions.length > 1) {
-        return { type: 'or', conditions: orConditions };
-      }
-    }
-
-    return left;
-  }
-
-  /**
-   * Parse entire query
-   */
-  parse(): ParseResult {
-    const conditions: QueryCondition[] = [];
-
-    while (this.current().type !== 'EOF') {
-      const condition = this.parseOrExpression();
-      if (condition) {
-        conditions.push(condition);
-      } else if (this.current().type !== 'EOF') {
-        // Skip unrecognized token
-        this.advance();
-      }
-    }
-
-    if (this.errors.length > 0) {
-      return {
-        success: false,
-        errors: this.errors,
-      };
-    }
-
-    return {
-      success: true,
-      ast: {
-        conditions,
-        rawQuery: '',
-      },
-      errors: [],
-    };
+    if (typeof query !== 'string' || Buffer.byteLength(query, 'utf8') > QUERY_LIMITS.bytes || hasControl(query)) throw new QuerySyntaxError('Invalid query or query byte budget exceeded', 0);
+    return { success: true, ast: { conditions: new Parser(tokenize(query), reference).parse(), rawQuery: query }, errors: [] };
+  } catch (error) {
+    if (!(error instanceof QuerySyntaxError)) throw error;
+    return { success: false, errors: [{ message: error.message, position: error.position, length: 1 }] };
   }
 }
-
-/**
- * Parse a Gmail-style query string into an AST
- */
-export function parseQuery(query: string): ParseResult {
-  if (!query || query.trim().length === 0) {
-    return {
-      success: true,
-      ast: { conditions: [], rawQuery: query },
-      errors: [],
-    };
-  }
-
-  const tokens = tokenize(query.trim());
-  const parser = new Parser(tokens);
-  const result = parser.parse();
-
-  if (result.ast) {
-    result.ast.rawQuery = query;
-  }
-
-  return result;
-}
-
-/**
- * Validate a query string without fully parsing
- */
-export function validateQuery(query: string): ParseError[] {
-  const result = parseQuery(query);
-  return result.errors;
-}
+export function validateQuery(query: string) { return parseQuery(query).errors; }
