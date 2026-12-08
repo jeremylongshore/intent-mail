@@ -11,6 +11,7 @@ import {
   fetchWithRetry,
   RetryPolicy,
   DEFAULT_RETRY_POLICY,
+  parseRetryAfter,
 } from '../shared/retry.js';
 
 /**
@@ -27,7 +28,7 @@ const MESSAGE_SELECT_FIELDS =
 
 export class GraphRequestError extends Error {
   readonly code = 'GRAPH_REQUEST_FAILED';
-  constructor(readonly status: number, readonly graphCode?: string) { super(`Graph request failed (${status})`); }
+  constructor(readonly status: number, readonly graphCode?: string, readonly retryAt?: number) { super(`Graph request failed (${status})`); }
 }
 export class GraphLinkError extends Error {
   readonly code = 'GRAPH_CONTINUATION_INVALID';
@@ -288,12 +289,17 @@ export class OutlookClient {
    */
   private async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
     const url = validateGraphLink(endpoint.startsWith('http') ? endpoint : `${GRAPH_API_BASE}${endpoint}`);
+    const method = (options.method ?? 'GET').toUpperCase();
+    // Cursor reads may replay; an ambiguous send/move/write response must not double-apply a mutation.
+    const replayable = ['GET', 'HEAD'].includes(method) || (method === 'POST' && new URL(url).pathname === '/v1.0/me/translateExchangeIds');
+    const retryPolicy = replayable ? this.retryPolicy : { ...this.retryPolicy, maxRetries: 0 };
 
-    const doFetch = (): Promise<Response> => {
+    const doFetch = (signal: AbortSignal): Promise<Response> => {
       guardProviderRequest('outlook', url, options.method ?? 'GET');
       const accessToken = this.oauth.getAccessToken();
       return fetch(url, {
         ...options,
+        signal: options.signal ? AbortSignal.any([signal, options.signal]) : signal,
         redirect: 'error',
         headers: {
           Authorization: `Bearer ${accessToken}`,
@@ -304,12 +310,15 @@ export class OutlookClient {
       });
     };
 
-    let response = await fetchWithRetry(doFetch, this.retryPolicy);
+    let response = await fetchWithRetry(doFetch, retryPolicy, { signal: options.signal ?? undefined });
 
     // Single 401 -> refresh -> retry.
     if (response.status === 401) {
+      await response.body?.cancel().catch(() => undefined);
+      options.signal?.throwIfAborted();
       await this.refreshTokens();
-      response = await fetchWithRetry(doFetch, this.retryPolicy);
+      options.signal?.throwIfAborted();
+      response = await fetchWithRetry(doFetch, retryPolicy, { signal: options.signal ?? undefined });
     }
 
     if (!response.ok) {
@@ -319,7 +328,9 @@ export class OutlookClient {
         const code = body.error?.code?.toLowerCase();
         if (['syncstatenotfound', 'errorinvalidsyncstatedata', 'invaliddeltatoken', 'resyncrequired'].includes(code ?? '')) graphCode = code;
       } catch { /* Never reflect arbitrary provider response text. */ }
-      throw new GraphRequestError(response.status, graphCode);
+      const retryAfter = replayable ? parseRetryAfter(response.headers.get('retry-after')) : undefined;
+      throw new GraphRequestError(response.status, graphCode,
+        retryAfter === undefined ? undefined : Math.min(Number.MAX_SAFE_INTEGER, Date.now() + retryAfter));
     }
 
     return parseGraphBody<T>(response);

@@ -7,6 +7,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { OutlookClient, resolveWellKnownFolder } from './client.js';
 import { OutlookOAuth } from './oauth.js';
+import { DEFAULT_RETRY_POLICY } from '../shared/retry.js';
 
 const GRAPH_BASE = 'https://graph.microsoft.com/v1.0';
 
@@ -114,6 +115,39 @@ describe('OutlookClient empty-body tolerance', () => {
         toRecipients: [{ emailAddress: { address: 'a@b.com' } }],
       })
     ).resolves.toBeUndefined();
+  });
+
+  it('does not replay a send after an ambiguous transient failure', async () => {
+    fetchMock.mockResolvedValue(resp(503, { error: { code: 'Unavailable' } }));
+    const client = new OutlookClient(makeOAuth(), { retryPolicy: { ...DEFAULT_RETRY_POLICY, baseDelayMs: 0, maxDelayMs: 0 } });
+    await expect(client.sendMessage({ subject: 'synthetic', body: { contentType: 'Text', content: 'fixture' },
+      toRecipients: [{ emailAddress: { address: 'fixture@example.invalid' } }] })).rejects.toMatchObject({ status: 503 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    fetchMock.mockClear(); fetchMock.mockRejectedValue(new TypeError('synthetic socket closed'));
+    await expect(client.moveMessage('message', 'archive')).rejects.toThrow('synthetic socket closed');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('aborts the actual Graph fetch signal when its bounded dispatch budget expires', async () => {
+    let observed: AbortSignal | undefined;
+    fetchMock.mockImplementation((_url, init: RequestInit) => {
+      observed = init.signal!;
+      return new Promise((_resolve, reject) => observed!.addEventListener('abort', () => reject(observed!.reason), { once: true }));
+    });
+    const client = new OutlookClient(makeOAuth(), { retryPolicy: { ...DEFAULT_RETRY_POLICY, maxElapsedMs: 10 } });
+    await expect(client.listMessages({})).rejects.toMatchObject({ name: 'TimeoutError' });
+    expect(observed?.aborted).toBe(true); expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('retains the final read throttle deadline after exhausting local retries', async () => {
+    fetchMock.mockResolvedValue(resp(429, { error: { code: 'Throttled' } }, { 'retry-after': '120' }));
+    const before = Date.now();
+    const client = new OutlookClient(makeOAuth(), { retryPolicy: { ...DEFAULT_RETRY_POLICY, maxRetries: 0 } });
+    let failure: unknown;
+    try { await client.listMessages({}); } catch (error) { failure = error; }
+    expect(failure).toMatchObject({ status: 429, retryAt: expect.any(Number) });
+    expect((failure as { retryAt: number }).retryAt).toBeGreaterThanOrEqual(before + 120000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
 

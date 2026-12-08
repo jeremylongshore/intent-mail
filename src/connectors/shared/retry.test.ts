@@ -9,7 +9,12 @@ import {
   fetchWithRetry,
   DEFAULT_RETRY_POLICY,
   RetryPolicy,
+  RetryDeferredError,
 } from './retry.js';
+import { AccessDeniedError } from '../../security/access.js';
+import { DisclosureDeniedError } from '../../security/content-policy.js';
+import { SecretUnavailableError } from '../../security/secret-source.js';
+import { ConsentError } from '../../security/oauth-consent.js';
 
 /** Build a minimal Response-like object for the retry loop. */
 function makeResponse(
@@ -50,6 +55,17 @@ describe('parseRetryAfter', () => {
     expect(parseRetryAfter(null)).toBeUndefined();
     expect(parseRetryAfter(undefined)).toBeUndefined();
     expect(parseRetryAfter('soon')).toBeUndefined();
+    expect(parseRetryAfter('-1')).toBeUndefined();
+    expect(parseRetryAfter('1.5')).toBeUndefined();
+    expect(parseRetryAfter('2026-01-01')).toBeUndefined();
+  });
+  it('accepts obsolete HTTP dates in GMT and refuses durations that overflow timer arithmetic', () => {
+    const now = Date.parse('2026-01-01T00:00:00Z');
+    expect(parseRetryAfter('Thursday, 01-Jan-26 00:00:30 GMT', now)).toBe(30000);
+    expect(parseRetryAfter('Thu Jan  1 00:00:30 2026', now)).toBe(30000);
+    expect(parseRetryAfter('Tuesday, 01-Jan-69 00:00:00 GMT', now)).toBe(Date.parse('2069-01-01T00:00:00Z') - now);
+    expect(parseRetryAfter('Thursday, 01-Jan-99 00:00:00 GMT', now)).toBe(0);
+    expect(() => parseRetryAfter('9'.repeat(400))).toThrow(RangeError);
   });
 });
 
@@ -136,5 +152,77 @@ describe('fetchWithRetry', () => {
     const res = await fetchWithRetry(doFetch, DEFAULT_RETRY_POLICY, NO_SLEEP);
     expect(res.status).toBe(200);
     expect(doFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('releases a long throttle response and defers without shortening Retry-After or occupying a sleeping worker', async () => {
+    const cancel = vi.fn();
+    const response = new Response(new ReadableStream({ cancel }), { status: 429, headers: { 'retry-after': '3600' } });
+    const doFetch = vi.fn(async () => response); const sleepFn = vi.fn(async () => {});
+    await expect(fetchWithRetry(doFetch, DEFAULT_RETRY_POLICY, { ...NO_SLEEP, now: () => 1000, sleepFn }))
+      .rejects.toMatchObject({ code: 'HTTP_RETRY_DEFERRED', status: 429, retryAt: 3601000 });
+    expect(doFetch).toHaveBeenCalledTimes(1); expect(sleepFn).not.toHaveBeenCalled(); expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('defers a short server throttle when it exceeds the remaining total budget', async () => {
+    let now = 0; const doFetch = vi.fn(async () => { now = 900; return makeResponse(503, { retryAfter: '1' }); });
+    await expect(fetchWithRetry(doFetch, { ...DEFAULT_RETRY_POLICY, maxElapsedMs: 1000 }, { ...NO_SLEEP, now: () => now }))
+      .rejects.toBeInstanceOf(RetryDeferredError);
+    expect(doFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancels backoff immediately without issuing a second provider request', async () => {
+    const controller = new AbortController();
+    const doFetch = vi.fn(async () => makeResponse(503, { retryAfter: '20' }));
+    const task = fetchWithRetry(doFetch, DEFAULT_RETRY_POLICY, { signal: controller.signal,
+      onRetry: () => { setTimeout(() => controller.abort(), 5); } });
+    await expect(task).rejects.toMatchObject({ name: 'AbortError' }); expect(doFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not dispatch after cancellation, including a cancellation from the retry observer', async () => {
+    const controller = new AbortController(); controller.abort(); const doFetch = vi.fn(async () => makeResponse(200));
+    await expect(fetchWithRetry(doFetch, DEFAULT_RETRY_POLICY, { signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' });
+    expect(doFetch).not.toHaveBeenCalled();
+    const second = new AbortController(); const sleepFn = vi.fn(async () => {});
+    await expect(fetchWithRetry(async () => makeResponse(503), DEFAULT_RETRY_POLICY, {
+      signal: second.signal, sleepFn, onRetry: () => second.abort() })).rejects.toMatchObject({ name: 'AbortError' });
+    expect(sleepFn).not.toHaveBeenCalled();
+  });
+
+  it('bounds a hung dispatch and passes an aborted signal to its transport', async () => {
+    let signal: AbortSignal | undefined;
+    const request = vi.fn((value: AbortSignal) => { signal = value; return new Promise<Response>(() => {}); });
+    await expect(fetchWithRetry(request, { ...DEFAULT_RETRY_POLICY, maxElapsedMs: 10 })).rejects.toMatchObject({ name: 'TimeoutError' });
+    expect(signal?.aborted).toBe(true); expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancels a late response body from a transport that ignored cancellation', async () => {
+    let finish!: (value: Response) => void; const cancel = vi.fn();
+    const result = fetchWithRetry(() => new Promise<Response>(resolve => { finish = resolve; }), { ...DEFAULT_RETRY_POLICY, maxElapsedMs: 10 });
+    await expect(result).rejects.toMatchObject({ name: 'TimeoutError' });
+    finish(new Response(new ReadableStream({ cancel })));
+    await Promise.resolve(); expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([new AccessDeniedError(), new DisclosureDeniedError(), new SecretUnavailableError(),
+    new ConsentError('OAUTH_REAUTHORIZE_REQUIRED'), new ConsentError('OAUTH_CONSENT_DENIED')])('never retries a durable permission or secret denial (%s)', async error => {
+    const request = vi.fn(async () => { throw error; });
+    await expect(fetchWithRetry(request, DEFAULT_RETRY_POLICY, NO_SLEEP)).rejects.toBe(error);
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not reinterpret backoff or observer failures as network errors', async () => {
+    const failure = new Error('backoff unavailable'); const request = vi.fn(async () => makeResponse(503));
+    await expect(fetchWithRetry(request, DEFAULT_RETRY_POLICY, { ...NO_SLEEP, sleepFn: async () => { throw failure; } })).rejects.toBe(failure);
+    expect(request).toHaveBeenCalledTimes(1); request.mockClear();
+    await expect(fetchWithRetry(request, DEFAULT_RETRY_POLICY, { ...NO_SLEEP, onRetry: () => { throw failure; } })).rejects.toBe(failure);
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects invalid or unbounded configuration before dispatch', async () => {
+    const request = vi.fn(async () => makeResponse(200));
+    for (const config of [{ maxRetries: Infinity }, { maxRetries: 1.5 }, { maxDelayMs: 2 ** 32 }, { maxElapsedMs: 0 }]) {
+      await expect(fetchWithRetry(request, { ...DEFAULT_RETRY_POLICY, ...config })).rejects.toThrow(RangeError);
+    }
+    expect(request).not.toHaveBeenCalled();
   });
 });
