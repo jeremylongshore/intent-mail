@@ -36,4 +36,45 @@ describe('ImapEmailConnector.getEmails', () => {
     });
     expect(release).toHaveBeenCalledOnce();
   });
+
+  it('keeps search and message reads read-only and releases their locks', async () => {
+    const release = vi.fn();
+    const message = { uid: 7, flags: new Set(['\\Seen']), envelope: {
+      from: [{ name: 'Synthetic Sender', address: 'sender@example.test' }],
+      to: [{ address: 'recipient@example.test' }], cc: [], subject: 'Fixture subject',
+      date: new Date('2026-01-01T00:00:00Z'),
+    }, source: Buffer.from('Synthetic body') };
+    const client = {
+      getMailboxLock: vi.fn().mockResolvedValue({ release }),
+      search: vi.fn().mockResolvedValue([7]),
+      fetch: vi.fn().mockImplementation(async function* () { yield message; }),
+    };
+    const connector = new ImapEmailConnector();
+    Object.assign(connector, { client });
+    const results = await connector.search({ folder: 'Sent', query: 'Fixture', from: 'sender@example.test',
+      to: 'recipient@example.test', subject: 'Fixture subject', isRead: true,
+      after: new Date('2025-01-01'), before: new Date('2027-01-01') });
+    expect(results.map(r => r.email.id)).toEqual(['7']);
+    expect(results[0].email).toMatchObject({ subject: 'Fixture subject', isRead: true, isStarred: false });
+    expect(await connector.getEmail('7')).toMatchObject({ id: '7', from: { email: 'sender@example.test' } });
+    expect(client.getMailboxLock.mock.calls).toEqual([
+      ['Sent', { readOnly: true }], ['INBOX', { readOnly: true }],
+    ]);
+    expect(release).toHaveBeenCalledTimes(2);
+  });
+
+  it('denies every mailbox mutation before calling an IMAP or SMTP method', async () => {
+    const connector = new ImapEmailConnector();
+    const draft = { to: [{ email: 'synthetic@example.test' }], subject: 'Synthetic', body: 'Fixture' };
+    const mutations = [
+      () => connector.applyLabel(['7'], 'Test'), () => connector.removeLabel(['7'], 'Test'),
+      () => connector.createLabel('Test'), () => connector.deleteLabel('Test'),
+      () => connector.createDraft(draft), () => connector.updateDraft('7', draft),
+      () => connector.deleteDraft('7'), () => connector.send(draft),
+      () => connector.markAsRead(['7']), () => connector.markAsUnread(['7']),
+      () => connector.star(['7']), () => connector.unstar(['7']),
+      () => connector.trash(['7']), () => connector.archive(['7']),
+    ];
+    for (const mutation of mutations) await expect(mutation()).rejects.toMatchObject({ code: 'CAPABILITY_UNAVAILABLE' });
+  });
 });

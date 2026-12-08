@@ -1,0 +1,79 @@
+# Generic IMAP configuration
+
+**Existing:** `ImapEmailConnector` accepts a generic server and secret reference.
+This establishes a connection and reads folders/messages. Durable incremental
+archive synchronization is separate work (`intent-mail-e23.7`); a successful
+login does not mean the mailbox has been archived.
+
+Set these non-secret values in the service environment:
+
+```dotenv
+IMAP_HOST=imap.example.com
+IMAP_PORT=993
+IMAP_TLS=implicit
+IMAP_USER=mailbox@example.com
+IMAP_PASSWORD_SOPS_FILE=/absolute/private/path/mail.sops.json
+IMAP_PASSWORD_SOPS_KEY=IMAP_PASSWORD
+```
+
+`IMAP_TLS=implicit` defaults to port 993. `IMAP_TLS=starttls` defaults to port
+143 and requires the server to upgrade before authentication. Cleartext and
+untrusted certificates are rejected. See the [ImapFlow TLS options](https://imapflow.com/docs/api/imapflow-client/).
+Programmatic configurations can provide a custom CA certificate without
+disabling certificate verification.
+
+The SOPS document must contain the selected top-level string key. JSON, YAML
+and dotenv files are supported. The installed `sops` executable and its
+decryption identity must be available to the runtime user. Decryption uses a
+bounded subprocess with no shell; its output stays in memory, and error output
+is not forwarded to callers or logs. See [SOPS extraction](https://getsops.io/docs/usage/advanced/).
+Do not use the provider's administrative API key as a mailbox password.
+
+An alternative is `IMAP_PASSWORD_ENV=MAILBOX_PASSWORD`, with that secret
+injected into the named process environment variable, or a directly injected
+`IMAP_PASSWORD`. Configure exactly one source. Do not copy a password into a
+repository, sample file or command-line argument. Environment secrets remain
+visible to processes with sufficient operating-system privileges; SOPS does
+not eliminate the need for runtime ownership and credential lifecycle controls.
+
+For a per-account connection, pass a validated `ImapConfig` to
+`new ImapEmailConnector(config)`. Its `password` field is a reference such as
+`{ kind: 'sops', path: '/private/mail.sops.json', key: 'IMAP_PASSWORD' }`, never
+the password itself. Registration and persisted secret-reference management
+are distinct from this connection interface.
+
+## Provider selection and write limits
+
+Any explicit `IMAP_*` setting selects the generic configuration path, even if
+the configuration is incomplete. Failure stops `initEmailConnector()`; it
+does not switch to Gmail or fabricate mail. Generic configuration takes
+precedence over stale Gmail environment variables. The older unconfigured
+Gmail/mock selection path still exists and is tracked by `intent-mail-obn`.
+
+With no `IMAP_*` settings, `GMAIL_USER_EMAIL` plus `GMAIL_APP_PASSWORD` selects
+the optional Gmail preset. Both presets default to read-only access. Read
+operations open mailboxes read-only. Every mutation checks the connection's
+write capability before contacting the provider.
+
+Generic IMAP connections do not initialize SMTP and do not support provider
+writes, even if `readOnly` is set to false. Provider-specific draft/move/send
+qualification remains in `intent-mail-n9a`, `intent-mail-o2v` and
+`intent-mail-56e`. The legacy Gmail implementation can only enable its existing
+write methods through an explicit programmatic Gmail configuration with
+`readOnly: false`; this is not an approval or least-privilege authorization
+system. Those controls are tracked separately by `intent-mail-e9i`.
+
+## Verification
+
+`src/agents/imap-connection.test.ts` runs a real local IMAP protocol server
+over trusted implicit TLS and STARTTLS. It checks folder listing, rejected
+certificates, downgrade refusal before credentials, malicious authentication
+responses, failed provider selection and connection cleanup.
+`src/connectors/imap-config.test.ts` covers ambiguous settings, secret
+references and suppressed subprocess errors. Connector tests verify read-only
+mailbox selection and denial of every mutation.
+
+A live MXroute verification uses only TLS login, folder listing and logout.
+Its account-specific evidence and encrypted credential reference remain
+outside Git. It does not fetch messages, append Sent copies, change flags,
+start a collector or prove archive completeness.

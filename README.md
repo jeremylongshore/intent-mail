@@ -76,6 +76,10 @@ provider key, then ask Claude to "check my inbox".
 
 ## Quick Start (Development)
 
+For a generic IMAP server such as MXroute, use the [IMAP configuration guide](000-docs/277-DR-GUID-generic-imap-configuration.md).
+The connector supports trusted TLS, SOPS secret references and read-only access.
+Durable IMAP archive synchronization is still in development; connecting does not populate the local archive.
+
 ### Prerequisites
 
 ```bash

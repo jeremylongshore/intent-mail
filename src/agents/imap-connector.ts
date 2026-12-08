@@ -1,12 +1,13 @@
 /**
  * IMAP Email Connector
  *
- * Uses imapflow directly for Gmail IMAP access with app password.
+ * Uses imapflow with explicit TLS and secret-reference configuration.
  */
 
 import 'dotenv/config';
 import { ImapFlow } from 'imapflow';
 import { createTransport, Transporter } from 'nodemailer';
+import { imapConfigFromEnv, resolveImapSecret, validateImapConfig, type ImapConfig } from '../connectors/imap-config.js';
 import type {
   EmailConnector,
   Email,
@@ -25,54 +26,71 @@ export class ImapEmailConnector implements EmailConnector {
   private client: ImapFlow | null = null;
   private smtp: Transporter | null = null;
   private userEmail: string = '';
+  private config: ImapConfig | null = null;
+  private connecting = false;
+
+  constructor(private readonly configured?: ImapConfig) {}
 
   async isConnected(): Promise<boolean> {
     return this.client !== null && this.client.usable;
   }
 
   async connect(): Promise<void> {
-    const email = process.env.GMAIL_USER_EMAIL;
-    const password = process.env.GMAIL_APP_PASSWORD;
-
-    if (!email || !password) {
-      throw new Error(
-        'GMAIL_USER_EMAIL and GMAIL_APP_PASSWORD environment variables are required.'
-      );
+    if (this.connecting) throw new Error('IMAP connection is already in progress');
+    if (this.client?.usable) return;
+    this.connecting = true;
+    let client: ImapFlow | null = null;
+    try {
+      const config = this.configured ? validateImapConfig(this.configured) : imapConfigFromEnv();
+      const password = await resolveImapSecret(config.password);
+      this.config = config;
+      this.userEmail = config.user;
+      client = new ImapFlow({
+        host: config.host, port: config.port, secure: config.tls === 'implicit',
+        doSTARTTLS: config.tls === 'starttls' ? true : undefined,
+        tls: { rejectUnauthorized: true, minVersion: 'TLSv1.2', ca: config.ca },
+        auth: { user: config.user, pass: password },
+        logger: false, logRaw: false, disableAutoIdle: true,
+        connectionTimeout: 15_000, greetingTimeout: 15_000, socketTimeout: 30_000,
+      });
+      // An unhandled EventEmitter error can expose the server's response and crash the process.
+      client.on('error', () => { console.error('[imap] Connection error'); client?.close(); });
+      await client.connect();
+      if (!client.secureConnection) throw new Error('IMAP TLS was not established');
+      this.client = client;
+      if (config.preset === 'gmail' && !config.readOnly) {
+        this.smtp = createTransport({ host: 'smtp.gmail.com', port: 587, secure: false,
+          requireTLS: true, auth: { user: config.user, pass: password } });
+      }
+      console.error('[imap] Connected over TLS');
+    } catch {
+      client?.close();
+      this.client = null;
+      this.smtp?.close();
+      this.smtp = null;
+      // Never propagate library errors: they can contain credentials or server-controlled text.
+      throw new Error('IMAP connection failed; check configuration, credentials and TLS trust');
+    } finally {
+      if (client?.options.auth && 'pass' in client.options.auth) client.options.auth.pass = undefined;
+      this.connecting = false;
     }
-
-    this.userEmail = email;
-
-    // Create IMAP connection
-    this.client = new ImapFlow({
-      host: 'imap.gmail.com',
-      port: 993,
-      secure: true,
-      auth: { user: email, pass: password },
-      logger: false, // Disable verbose logging
-    });
-
-    await this.client.connect();
-
-    // Create SMTP transport
-    this.smtp = createTransport({
-      host: 'smtp.gmail.com',
-      port: 587,
-      secure: false,
-      auth: { user: email, pass: password },
-    });
-
-    console.error(`[imap] Connected as ${email}`);
   }
 
   async disconnect(): Promise<void> {
-    if (this.client) {
-      await this.client.logout();
-    }
-    if (this.smtp) {
-      this.smtp.close();
-    }
+    const client = this.client;
     this.client = null;
-    this.smtp = null;
+    try { if (client?.usable) await client.logout(); }
+    catch { throw new Error('IMAP logout failed; connection closed'); }
+    finally { client?.close(); this.smtp?.close(); this.smtp = null; }
+  }
+
+  private requireWrite(): void {
+    // Generic writes need provider folder mapping and separate qualification (o2v/n9a/56e).
+    if (!this.config || this.config.readOnly || this.config.preset !== 'gmail') {
+      const error = new Error('IMAP write capability is unavailable for this connection');
+      Object.assign(error, { code: 'CAPABILITY_UNAVAILABLE' });
+      throw error;
+    }
   }
 
   // ---- Email Operations ----
@@ -81,7 +99,7 @@ export class ImapEmailConnector implements EmailConnector {
     if (!this.client) throw new Error('Not connected');
 
     const folder = options.folder === 'inbox' ? 'INBOX' : (options.folder || 'INBOX');
-    const lock = await this.client.getMailboxLock(folder);
+    const lock = await this.client.getMailboxLock(folder, { readOnly: true });
 
     try {
       // Build IMAP search criteria
@@ -126,7 +144,7 @@ export class ImapEmailConnector implements EmailConnector {
   async getEmail(emailId: string): Promise<Email | null> {
     if (!this.client) throw new Error('Not connected');
 
-    const lock = await this.client.getMailboxLock('INBOX');
+    const lock = await this.client.getMailboxLock('INBOX', { readOnly: true });
     try {
       for await (const msg of this.client.fetch(emailId, {
         envelope: true,
@@ -162,7 +180,7 @@ export class ImapEmailConnector implements EmailConnector {
     if (!this.client) throw new Error('Not connected');
 
     const mailboxFolder = folder.toLowerCase() === 'inbox' ? 'INBOX' : folder;
-    const lock = await this.client.getMailboxLock(mailboxFolder);
+    const lock = await this.client.getMailboxLock(mailboxFolder, { readOnly: true });
 
     try {
       const status = await this.client.status(mailboxFolder, { messages: true });
@@ -189,13 +207,16 @@ export class ImapEmailConnector implements EmailConnector {
   async getFolders(): Promise<string[]> {
     if (!this.client) throw new Error('Not connected');
 
-    const mailboxes = await this.client.list();
-    return mailboxes.map(m => m.path);
+    try {
+      const mailboxes = await this.client.list();
+      return mailboxes.map(m => m.path);
+    } catch { throw new Error('IMAP folder listing failed'); }
   }
 
   // ---- Label Operations ----
 
   async applyLabel(emailIds: string[], label: string): Promise<void> {
+    this.requireWrite();
     if (!this.client) throw new Error('Not connected');
 
     const lock = await this.client.getMailboxLock('INBOX');
@@ -209,16 +230,19 @@ export class ImapEmailConnector implements EmailConnector {
   }
 
   async removeLabel(emailIds: string[], _label: string): Promise<void> {
+    this.requireWrite();
     // IMAP: cannot remove labels, only flags
     console.error(`[imap] removeLabel not fully supported, ${emailIds.length} messages`);
   }
 
   async createLabel(label: string): Promise<void> {
+    this.requireWrite();
     if (!this.client) throw new Error('Not connected');
     await this.client.mailboxCreate(label);
   }
 
   async deleteLabel(label: string): Promise<void> {
+    this.requireWrite();
     if (!this.client) throw new Error('Not connected');
     await this.client.mailboxDelete(label);
   }
@@ -226,6 +250,7 @@ export class ImapEmailConnector implements EmailConnector {
   // ---- Draft & Send Operations ----
 
   async createDraft(draft: EmailDraft): Promise<string> {
+    this.requireWrite();
     if (!this.client) throw new Error('Not connected');
 
     const raw = this.buildRawEmail(draft);
@@ -238,11 +263,13 @@ export class ImapEmailConnector implements EmailConnector {
   }
 
   async updateDraft(draftId: string, draft: EmailDraft): Promise<void> {
+    this.requireWrite();
     await this.deleteDraft(draftId);
     await this.createDraft(draft);
   }
 
   async deleteDraft(draftId: string): Promise<void> {
+    this.requireWrite();
     if (!this.client) throw new Error('Not connected');
 
     const lock = await this.client.getMailboxLock('[Gmail]/Drafts');
@@ -254,6 +281,7 @@ export class ImapEmailConnector implements EmailConnector {
   }
 
   async send(draft: EmailDraft): Promise<string> {
+    this.requireWrite();
     if (!this.smtp) throw new Error('SMTP not connected');
 
     const info = await this.smtp.sendMail({
@@ -273,6 +301,7 @@ export class ImapEmailConnector implements EmailConnector {
   // ---- Modification Operations ----
 
   async markAsRead(emailIds: string[]): Promise<void> {
+    this.requireWrite();
     if (!this.client) throw new Error('Not connected');
 
     const lock = await this.client.getMailboxLock('INBOX');
@@ -286,6 +315,7 @@ export class ImapEmailConnector implements EmailConnector {
   }
 
   async markAsUnread(emailIds: string[]): Promise<void> {
+    this.requireWrite();
     if (!this.client) throw new Error('Not connected');
 
     const lock = await this.client.getMailboxLock('INBOX');
@@ -299,6 +329,7 @@ export class ImapEmailConnector implements EmailConnector {
   }
 
   async star(emailIds: string[]): Promise<void> {
+    this.requireWrite();
     if (!this.client) throw new Error('Not connected');
 
     const lock = await this.client.getMailboxLock('INBOX');
@@ -312,6 +343,7 @@ export class ImapEmailConnector implements EmailConnector {
   }
 
   async unstar(emailIds: string[]): Promise<void> {
+    this.requireWrite();
     if (!this.client) throw new Error('Not connected');
 
     const lock = await this.client.getMailboxLock('INBOX');
@@ -325,6 +357,7 @@ export class ImapEmailConnector implements EmailConnector {
   }
 
   async trash(emailIds: string[]): Promise<void> {
+    this.requireWrite();
     if (!this.client) throw new Error('Not connected');
 
     const lock = await this.client.getMailboxLock('INBOX');
@@ -338,6 +371,7 @@ export class ImapEmailConnector implements EmailConnector {
   }
 
   async archive(emailIds: string[]): Promise<void> {
+    this.requireWrite();
     if (!this.client) throw new Error('Not connected');
 
     const lock = await this.client.getMailboxLock('INBOX');
@@ -402,6 +436,6 @@ export class ImapEmailConnector implements EmailConnector {
 /**
  * Create IMAP connector instance
  */
-export function createImapConnector(): ImapEmailConnector {
-  return new ImapEmailConnector();
+export function createImapConnector(config?: ImapConfig): ImapEmailConnector {
+  return new ImapEmailConnector(config);
 }

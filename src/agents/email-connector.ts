@@ -5,10 +5,9 @@
  * Implementations will handle provider-specific APIs
  */
 
+import { hasImapConfiguration } from '../connectors/imap-config.js';
+
 // Type declarations for Node.js globals
-declare const process: {
-  env: Record<string, string | undefined>;
-};
 declare const console: {
   log: (...args: unknown[]) => void;
   error: (...args: unknown[]) => void;
@@ -512,6 +511,7 @@ let activeConnector: EmailConnector | null = null;
  */
 export function getEmailConnector(): EmailConnector {
   if (!activeConnector) {
+    if (hasImapConfiguration()) throw new Error('Configured IMAP connector has not connected');
     // Default to mock connector - use initEmailConnector() to set Gmail
     activeConnector = new MockEmailConnector();
   }
@@ -526,21 +526,18 @@ export function setEmailConnector(connector: EmailConnector): void {
 }
 
 /**
- * Initialize email connector - tries IMAP first, then Gmail API, falls back to Mock
+ * Initialize email connector. Configured IMAP fails closed; the legacy unconfigured path uses Gmail/mock.
  */
 export async function initEmailConnector(): Promise<EmailConnector> {
-  // Try IMAP first (app password based)
-  if (process.env.GMAIL_APP_PASSWORD) {
-    try {
-      const { ImapEmailConnector } = await import('./imap-connector.js');
-      const imap = new ImapEmailConnector();
-      await imap.connect();
-      activeConnector = imap;
-      console.error('[email] Using IMAP connector');
-      return activeConnector;
-    } catch (error) {
-      console.error('[email] IMAP not available:', (error as Error).message);
-    }
+  // Explicit IMAP configuration is authoritative; failure must not switch accounts or show mock mail.
+  if (hasImapConfiguration()) {
+    const { ImapEmailConnector } = await import('./imap-connector.js');
+    const imap = new ImapEmailConnector();
+    activeConnector = null;
+    await imap.connect();
+    activeConnector = imap;
+    console.error('[email] Using IMAP connector');
+    return activeConnector;
   }
 
   // Try Gmail API (service account)
