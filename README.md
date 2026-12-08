@@ -78,6 +78,12 @@ an account-scoped credential; AI, sync and mailbox writes require separate
 capabilities. CLI reads use the local archive; Discord additionally requires a
 private binding from each Discord user to an account and credential file.
 
+Arbitrary analytics SQL requires Linux, `bubblewrap`, and `util-linux` with working
+user namespaces. It runs in a separate worker with no host network or archive/key
+mounts and fails closed if isolation is unavailable. Build the worker with
+`npm run build` (tests build it automatically). See the
+[analytics isolation guide](000-docs/284-DR-GUID-analytics-os-isolation.md).
+
 ---
 
 ## Quick Start (Development)

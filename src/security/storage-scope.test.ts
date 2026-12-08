@@ -2,8 +2,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { fileURLToPath } from 'node:url';
+import { runAnalyticsSandbox } from '../analytics/sandbox.js';
 
 const root = mkdtempSync(join(tmpdir(), 'intentmail-scope-'));
 const oldMask = process.umask();
@@ -174,20 +174,11 @@ describe('isolated analytics SQL', () => {
     ]) await expect(queryAccountAnalytics(sql)).rejects.toThrow();
     expect(await queryAccountAnalytics('SELECT count(*) AS n FROM emails_analytics')).toEqual([{ n: '2' }]);
   }), 30_000);
-  it('makes no outbound requests and applies file restrictions in the actual engine', async () => scoped(async () => {
-    let requests = 0;
-    const server = createServer((_req, res) => { requests++; res.end('private\nvalue\n'); });
-    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-    try {
-      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mail.csv`;
-      for (let attempt = 0; attempt < 20; attempt++) {
-        await expect(queryAccountAnalytics(`SELECT * FROM read_csv('${url}')`)).rejects.toThrow();
-        expect(requests).toBe(0);
-      }
-      const file = join(root, 'real-blocked-file'); writeFileSync(file, 'synthetic private contents', { mode: 0o600 });
-      await expect(queryAccountAnalytics(`SELECT * FROM read_text('${file}')`)).rejects.toThrow(/disabled|permission|not allowed/i);
-    } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
-  }));
+  it('makes no outbound requests in a private fixture namespace and applies actual engine file restrictions', async () => scoped(async () => {
+    const fixture = fileURLToPath(new URL('../../tests/helpers/analytics-network.mjs', import.meta.url));
+    const result = JSON.parse(await runAnalyticsSandbox('{}', fixture));
+    expect(result).toEqual({ positiveControl: 1, connectionsAfterQueries: 1, rejected: 20, fileDenied: true });
+  }), 30_000);
   it('bounds output size and interrupts expensive queries without poisoning later requests', async () => scoped(async () => {
     await expect(queryAccountAnalytics("SELECT repeat('x', 2097153) AS huge")).rejects.toThrow('result budget');
     await expect(queryAccountAnalytics('SELECT sum(a.i * b.i) FROM range(100000000) a(i), range(100000000) b(i)')).rejects.toThrow(/out of memory/i);
@@ -200,4 +191,17 @@ describe('isolated analytics SQL', () => {
     revokeAccessGrant(grant.grant.id);
     await expect(withAccessToken(grant.token, () => queryAccountAnalytics('SELECT 1'))).rejects.toThrow('Access denied');
   }));
+  it('withholds a completed worker result after revocation and bounds concurrent workers', async () => {
+    const grant = issueAccessGrant({ label: 'revoked during native work', accountIds: [1] });
+    const pending = withAccessToken(grant.token, () => withAccount(1, () => queryAccountAnalytics('SELECT subject FROM emails_analytics')));
+    revokeAccessGrant(grant.grant.id);
+    await expect(pending).rejects.toThrow('Access denied');
+    await scoped(async () => {
+      const first = queryAccountAnalytics('SELECT 1 AS n');
+      const second = queryAccountAnalytics('SELECT 2 AS n');
+      await expect(queryAccountAnalytics('SELECT 3')).rejects.toThrow('capacity');
+      expect(await Promise.all([first, second])).toEqual([[{ n: 1 }], [{ n: 2 }]]);
+      expect(await queryAccountAnalytics('SELECT 4 AS n')).toEqual([{ n: 4 }]);
+    });
+  });
 });

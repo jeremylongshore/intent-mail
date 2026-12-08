@@ -209,16 +209,22 @@ for migrations, administrative code and collectors. Therefore the public handler
 integration is essential; these storage changes alone do not authenticate callers.
 
 `queryAccountAnalytics()` requires an authenticated account and creates a fresh
-in-memory DuckDB database containing only that account's analytics metadata.
+in-memory DuckDB database in an OS-isolated worker containing only that account's analytics metadata.
 It excludes message bodies, raw headers, provider credentials and access grants.
 The engine disables filesystem/network access and extension loading; configuration
 is locked before running caller SQL. The parser requires exactly one SELECT
 statement without parameters. Account filtering never depends on SQL text matching.
+The engine settings are defense in depth, not the security boundary: the Linux
+worker has its own network/process namespaces and cannot mount the host archive
+or key files. No environment secrets are inherited. See
+[guide 284](284-DR-GUID-analytics-os-isolation.md) for prerequisites and limits.
 
 The service permits two concurrent queries, caps snapshot input at 64 MiB, gives
 the engine 128 MB without disk spill, limits query text to 20,000 bytes, limits
 results to 1,000 rows and 2 MiB, and interrupts queries after five seconds. Snapshot
-loading has a separate five-second budget. Exceeding a budget fails the request;
+extraction has a separate five-second budget. The parent also kills workers after
+12 seconds total; OS limits bound address space, CPU, files and processes.
+Exceeding a budget fails the request;
 it does not silently truncate source data or return partial aggregates. Raw query
 64-bit integers serialize as decimal strings. Predefined summary DTOs instead
 convert safe integers to JSON numbers and reject integers outside the safe range.

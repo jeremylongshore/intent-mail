@@ -15,6 +15,15 @@ Multi-surface Node/TypeScript project (UNION):
 
 Test framework: **vitest 5**. Tests are co-located as `src/**/*.test.ts`.
 
+The native synthetic suite requires Linux, bubblewrap, util-linux and glibc's
+`ldd`. `npm test` and `npm run test:cov` build the analytics worker before running
+Vitest. The engine network fixture executes alongside the production engine in
+that worker's private namespace: a successful HTTP control is followed by 20
+denied queries, with every incoming request counted. Host discovery probes cannot
+reach that listener. Other tests retain their normal host environment. No host
+security policy is weakened to run nested namespaces. See
+[guide 284](../000-docs/284-DR-GUID-analytics-os-isolation.md).
+
 ## Thresholds
 
 Coverage floor (enforced by `npm run test:cov` via `vitest.config.ts`), pinned

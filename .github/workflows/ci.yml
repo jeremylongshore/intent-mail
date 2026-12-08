@@ -24,6 +24,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Install analytics isolation runtime
+        run: sudo apt-get update && sudo apt-get install -y bubblewrap util-linux
+
       - name: Lint
         run: npm run lint
 

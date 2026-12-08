@@ -8,6 +8,7 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
   INVALID_QUERY: 'Invalid search query', INVALID_CURSOR: 'Invalid or expired search cursor',
   SEARCH_BUDGET_EXCEEDED: 'Search capacity exceeded',
   CAPABILITY_UNAVAILABLE: 'Provider capability is unavailable',
+  ANALYTICS_ISOLATION_UNAVAILABLE: 'Analytics isolation unavailable; Linux bubblewrap and user namespaces are required',
   IMAP_CONFIGURATION_INVALID: 'Invalid IMAP configuration',
   UNSAFE_STATE_PATH: 'Private storage path, ownership, permissions or symlink is unsafe',
   MOVE_DESTINATION_REQUIRED: 'move requires a destination',
