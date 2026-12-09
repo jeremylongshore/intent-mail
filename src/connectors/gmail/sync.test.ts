@@ -93,6 +93,19 @@ beforeAll(async () => { vi.stubGlobal('fetch', vi.fn(async () => { throw new Err
 afterAll(() => { closeDatabase(); vi.restoreAllMocks(); vi.unstubAllGlobals(); process.umask(mask); rmSync(root, { recursive: true, force: true }); });
 
 describe('durable read-only Gmail sync through the real SDK client', () => {
+  it('keeps purged mail excluded after a cursor reset without deleting provider mail or refetching its body', async () => {
+    const { purgeFixtureArchive } = await import('../../../tests/helpers/archive-purge.js');
+    const f = fixture([message('purged'), message('retained')]); await f.run();
+    const count = f.state.calls.length;
+    await purgeFixtureArchive(f.account.id, { emailIds: [f.email('purged')!.id] });
+    expect(f.state.calls).toHaveLength(count); expect(f.state.messages.has('purged')).toBe(true);
+    getDatabase().prepare('DELETE FROM sync_cursors WHERE account_id=?').run(f.account.id);
+    expect(await f.run()).toMatchObject({ caughtUp: true, messagesAdded: 0, messagesDeleted: 0 });
+    expect(f.email('purged')).toBeNull(); expect(f.email('retained')).not.toBeNull();
+    expect(f.state.calls.slice(count).some(c => c.path.endsWith('/messages/purged'))).toBe(false);
+    expect(listSourceArchives(f.account.id).items.map(s => s.remoteId)).toEqual(['retained']);
+    expect(listSyncFailures(f.account.id).items).toEqual([]);
+  });
   it('backfills a pre-preservation ready cursor in bounded pages without duplicating normalized mail', async () => {
     const f = fixture([message('one'), message('two')]); await f.run();
     getDatabase().prepare('DELETE FROM archive_sources WHERE account_id=?').run(f.account.id);

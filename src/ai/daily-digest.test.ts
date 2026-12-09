@@ -40,6 +40,9 @@ vi.mock('../storage/services/email-storage.js', () => ({
   getEmailsByThreadId: vi.fn((threadId: string) => emails.filter((e) => e.threadId === threadId)),
 }));
 
+vi.mock('../storage/purge-state.js', () => ({ archiveContentEpoch: () => 0 }));
+vi.mock('../storage/database.js', () => ({ getDatabase: () => ({ transaction: (operation: () => unknown) => operation }) }));
+
 // --- AI mocks ------------------------------------------------------------
 const triageById: Record<number, { priority: string; actionType: string }> = {
   1: { priority: 'P1', actionType: 'reply-needed' },

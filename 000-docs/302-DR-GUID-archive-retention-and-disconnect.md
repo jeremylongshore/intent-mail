@@ -1,8 +1,8 @@
-# Archive retention and account disconnect
+# Archive retention, account disconnect and recoverable purge
 
-Status: Account disconnect implemented; recoverable purge remains in development
-under `intent-mail-th4`. This document does not declare the whole retention bead
-complete. Publication and qualification receipts belong to that Bead.
+Status: Implemented in source under `intent-mail-th4`; publication and qualification
+receipts belong to that Bead. This guide does not claim a live deployment, production
+soak or independently verified backup expiry.
 
 ## Collection and local archive lifetime
 
@@ -63,12 +63,84 @@ cascade-delete the archive.
 
 ## Purge boundary
 
-Disconnect is not permanent erasure. The legacy staged message-deletion tool still
-exists; it is not yet a reference-safe, recoverable purge of all archive artifacts.
-The remainder of `intent-mail-th4` must bind purge to an authorized preview, handle
-original and attachment references, recover from interruption, remove derived
-content, and report retained backup/export copies and their expiry honestly.
-Account disconnect alone is not evidence for those acceptance criteria.
+Schema 25 adds durable preview/cleanup jobs, source suppression and account content
+revisions. Migrations 1–24 remain unchanged. Purge requires account-scoped `read`
+and the separate `purge` capability; ordinary `write`, `sync` or `manage-accounts`
+authority is insufficient. Existing credentials do not acquire the new capability
+automatically. Use the scoped credential issuance workflow to create a dedicated
+purge credential and keep it in a private `INTENTMAIL_ACCESS_TOKEN_FILE`.
+
+Preview explicit message IDs or unbound original-source IDs. The response lists
+all affected messages, source versions and attachment IDs, object counts and
+retained-copy limits. A bound source requires selecting its message too; removing
+a Graph canonical copy requires selecting its historical dependents. Shared
+objects can remain because another message or account still references them.
+
+```sh
+intentmail archive purge-preview 1 --emails 42,43
+intentmail archive purge-preview 1 --sources 99
+intentmail archive purge-commit 1 PLAN_ID --confirm PREVIEW_FINGERPRINT --limit 100
+intentmail archive purge-status 1 PLAN_ID
+```
+
+The preview expires after ten minutes. Confirmation must match its fingerprint;
+changed messages, attachments or source metadata require a fresh preview. The
+first commit transaction removes the selected local rows and records cleanup
+assets durably before unlinking any files. It also fences active collection leases
+and records identities excluded from future local collection. SQLite must use
+`synchronous=FULL` or stronger; weakened durability fails before deletion.
+
+Gmail and Graph suppression follows the account's provider message identity across
+folders. IMAP suppression follows folder, UIDVALIDITY and UID. A new UIDVALIDITY,
+delivery, copy or reimport with a different identity can represent new mail and is
+not a content-wide ban. Retained Graph canonical messages remain collectible when
+only an old historical copy is purged. Purge does not delete provider mail or revoke
+provider access. `deleteFromProvider=true` is rejected.
+
+Cleanup removes unreferenced originals/parts and recognized managed attachment
+cache files, checking global live references under the SQLite writer lock. It
+removes SQLite FTS and persistent DuckDB rows, redacts retained search-page
+payloads and selected Graph recovery metadata, and invalidates account digest
+summaries. The digest revision fence rejects an AI result computed across a purge
+and prevents late cache publication. Redacted Graph recovery evidence has its own
+verified hash and purge receipt; the original plan hash remains an identifier.
+
+The receipt deliberately retains content-free IDs, hashes, counts and source
+suppression identities. Logical removal does not promise forensic disk erasure:
+database free pages, WAL, filesystem snapshots and external copies can retain old
+bytes. Staging backups and attachment exports remain, with known-copy counts and
+`expiry: null`. Other exports/backups are `untracked`; there is no invented expiry
+date or claim that copies held by an AI provider were recalled.
+
+## Recovering interrupted cleanup
+
+Each resume processes at most 500 queued assets (default 100). A job stays
+`purging` until its indexes and all queued assets are handled. Discover interrupted
+jobs after a lost terminal or process crash:
+
+```sh
+intentmail archive purge-list 1
+intentmail archive purge-resume 1 PLAN_ID --limit 100
+intentmail archive purge-status 1 PLAN_ID
+```
+
+Repeat resume until the response is `complete`. Repeating a completed commit or
+resume is idempotent. A replacement authorized purge credential can resume a job
+after the original credential is revoked. List supports `--state`, `--limit`
+(1–100, default 20) and `--after-id` using the returned `nextAfterId`.
+
+`doctor` reports `ARCHIVE_PURGE_PENDING` with the account's pending-job count.
+Managed analytics refuses access while any cleanup remains pending in the shared
+archive; resume reconciles the mirror before reopening it. Unsafe paths fail
+closed and leave the journal resumable. Fix the underlying owned-path problem
+before retrying; never replace a live lock file to unblock cleanup.
+
+The MCP `mail_commit_deletions` tool exposes `preview`, `commit`, `resume`, `status`
+and `list` phases with the same authority and fingerprint rules. The old boolean
+`confirm` request and direct internal deletion entry points cannot bypass preview.
+Preview accepts at most 100 email IDs and 100 source IDs, with bounded expansion
+to 5,000 related rows/assets and a 16 MiB fingerprint input; split oversized work
+into smaller selections while keeping required historical dependents together.
 
 ## Concurrent archive operations
 
@@ -101,10 +173,10 @@ callback cannot be reused later. Attachment-cache writers re-read their row
 after asynchronous preparation and publish their bytes and pointer under the
 same writer lock, so a deleted attachment cannot receive a late cache write.
 
-These barriers are prerequisites for purge, not a purge implementation. Durable
-deletion jobs, preview binding, shared-reference checks, index reconciliation and
-retained-copy reporting remain required. No migration beyond schema 24 or live
-mail deletion is part of this foundation.
+Purge uses these same barriers. A writer can stage bytes concurrently, but object
+publication and reference registration cannot interleave with reference checking
+and unlinking. File deletion fsyncs its parent before committing the asset receipt;
+a crash between unlink and receipt safely retries the missing-file operation.
 
 ## Verification
 
@@ -114,6 +186,22 @@ retained FTS results and local reads, credential/session cleanup, repeated
 disconnect, explicit resumption, late collector fencing and actual CLI subprocess
 restart persistence. Existing OAuth, migration, health and scheduling suites cover
 adjacent regressions. No live account or provider operation is used for these tests.
+
+`src/storage/archive-purge.test.ts` exercises real SQLite/DuckDB, MCP and CLI
+operations, scoped preview confirmation, stale plans, durability refusal, shared
+objects, unsafe paths, and SIGKILL both after durable selection and after unlink
+before receipt. Cross-process publication tests cover both sides of cleanup.
+Native connector suites prove rescan suppression without provider deletion;
+`purge-derived.test.ts` delays a real digest operation across purge and verifies
+that neither its old response nor cache is published. These fixtures are synthetic
+and do not operate on live mailboxes.
+
+Full purge qualification passed 1,023 tests with 9 skipped across 78 files,
+including two opt-in suites skipped in the default run. Coverage passed unchanged
+thresholds at 83.57% statements, 77.49% branches, 86.65% functions and 85.41% lines.
+The separate pinned Dovecot run passed all six tests. Lint reported zero errors
+and 20 existing warnings; type checking and server/web builds passed. These local
+results are distinct from the exact-source remote CI receipts recorded in Beads.
 
 Local qualification on 2026-12-08 passed 995 tests with 9 skipped. Coverage passed
 unchanged thresholds at 82.77% statements, 76.93% branches, 85.87% functions and

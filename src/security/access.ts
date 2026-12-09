@@ -8,7 +8,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { getDatabase } from '../storage/database.js';
 import { requireClientDisclosure, requireExportPolicy, type ClientAudience } from './content-policy.js';
 
-export const CAPABILITIES = ['read', 'draft', 'write', 'send', 'sync', 'export', 'ai', 'contexts', 'manage-accounts', 'manage-rules'] as const;
+export const CAPABILITIES = ['read', 'draft', 'write', 'send', 'sync', 'export', 'ai', 'contexts', 'manage-accounts', 'manage-rules', 'purge'] as const;
 export type Capability = typeof CAPABILITIES[number];
 export interface AccessGrant {
   readonly id: string;

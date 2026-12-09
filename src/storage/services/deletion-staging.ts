@@ -7,7 +7,7 @@ import { guardStorageCapability, accountScopeSql, guardAccount, guardResource, s
  * 1. Stage emails for deletion (mark, don't delete)
  * 2. Review staged emails during retention period
  * 3. Unstage to restore emails to normal state
- * 4. Commit to permanently delete from provider
+ * 4. Confirm a separate local archive purge; provider mail is unchanged
  *
  * All deletions are logged for audit trail.
  */
@@ -69,7 +69,10 @@ export interface DeletionLogEntry {
 /**
  * Stage emails for deletion
  */
-export function stageForDeletion(
+export function stageForDeletion(emailIds: number[], options: Parameters<typeof stageForDeletionLocked>[1] = {}) {
+  return getDatabase().transaction(() => stageForDeletionLocked(emailIds, options)).immediate();
+}
+function stageForDeletionLocked(
   emailIds: number[],
   options: {
     retentionDays?: number;
@@ -382,56 +385,11 @@ export function unstageEmails(
 /**
  * Commit staged deletions (permanent delete)
  */
-export function commitDeletions(
-  emailIds: number[],
-  committedBy: string = 'system'
-): { deleted: number; errors: Array<{ emailId: number; error: string }> } {
-  guardStorageCapability('write');
+/** @deprecated Use an explicitly confirmed archive purge plan. */
+export function commitDeletions(emailIds: number[], _committedBy = 'system'): never {
+  guardStorageCapability('purge');
   for (const id of emailIds) guardResource('email', id);
-
-  const db = getDatabase();
-  const deleted: number[] = [];
-  const errors: Array<{ emailId: number; error: string }> = [];
-  const committedAt = new Date().toISOString();
-
-  for (const emailId of emailIds) {
-    try {
-      // Check if email is staged
-      const email = db.prepare('SELECT deletion_staged_at FROM emails WHERE id = ?')
-        .get(emailId) as { deletion_staged_at: string | null } | undefined;
-
-      if (!email) {
-        errors.push({ emailId, error: 'Email not found' });
-        continue;
-      }
-
-      if (!email.deletion_staged_at) {
-        errors.push({ emailId, error: 'Email not staged for deletion' });
-        continue;
-      }
-
-      // Update deletion log
-      db.prepare(`
-        UPDATE deletion_log
-        SET committed_at = ?,
-            committed_by = ?
-        WHERE email_id = ? AND committed_at IS NULL
-      `).run(committedAt, committedBy, emailId);
-
-      // Delete the email from database
-      // Note: This does NOT delete from provider - that should be done separately
-      db.prepare('DELETE FROM emails WHERE id = ?').run(emailId);
-
-      deleted.push(emailId);
-    } catch (error) {
-      errors.push({
-        emailId,
-        error: safeDiagnostic(error),
-      });
-    }
-  }
-
-  return { deleted: deleted.length, errors };
+  throw new StorageError('Create and confirm an archive purge preview', 'PURGE_PREVIEW_REQUIRED');
 }
 
 /**

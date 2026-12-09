@@ -14,6 +14,7 @@ const MAX_STATE_BYTES = 8 * 1024 * 1024;
 const failureCodes = new Set(['THROTTLED', 'TRANSIENT', 'AUTH_REQUIRED', 'SECRET_UNAVAILABLE', 'CONFIGURATION', 'CONTENT_BLOCKED', 'FAILED']);
 const outcomes = new Set(['running', 'complete', 'partial', 'finished', 'failed', 'cancelled']);
 const actions = {
+  ARCHIVE_PURGE_PENDING: 'Run archive purge-list for this account and resume its interrupted purge jobs with a purge credential.',
   COLLECTION_DISCONNECTED: 'Local mail is retained. Renew credentials and explicitly resume collection when ready.',
   SYNC_NEVER_COMPLETED: 'Run the collector until its selected scope completes.',
   SYNC_STALE: 'Inspect collector scheduling and its most recent failure.',
@@ -156,8 +157,8 @@ export function accountHealth(accountId: number, options: HealthOptions = {}) {
   if (![now, ...Object.values(thresholds)].every(n => Number.isSafeInteger(n) && n > 0)) throw new Error('Invalid health thresholds');
   const db = getDatabase();
   return db.transaction(() => {
-    const schema = db.prepare("SELECT COUNT(*) count FROM sqlite_schema WHERE type='table' AND name IN ('sync_turn_health','recovery_health','archive_retention')").get() as { count: number };
-    if (schema.count !== 3) throw diagnosticError('HEALTH_SCHEMA_REQUIRED');
+    const schema = db.prepare("SELECT COUNT(*) count FROM sqlite_schema WHERE type='table' AND name IN ('sync_turn_health','recovery_health','archive_retention','archive_purge_jobs')").get() as { count: number };
+    if (schema.count !== 4) throw diagnosticError('HEALTH_SCHEMA_REQUIRED');
     const account = db.prepare(`SELECT backend,is_active,last_sync_at,token_expires_at,
       access_token IS NOT NULL has_access,refresh_token IS NOT NULL has_refresh FROM accounts WHERE id=?`).get(accountId) as {
       backend: string; is_active: number; last_sync_at: string | null; token_expires_at: string | null; has_access: number; has_refresh: number;
@@ -165,6 +166,8 @@ export function accountHealth(accountId: number, options: HealthOptions = {}) {
     if (!account?.is_active) throw new Error('Account unavailable');
     const codes = new Set<HealthCode>();
     const retention = readArchiveRetention(accountId);
+    const pendingPurges = (db.prepare("SELECT COUNT(*) count FROM archive_purge_jobs WHERE account_id=? AND state='purging'").get(accountId) as { count: number }).count;
+    if (pendingPurges) codes.add('ARCHIVE_PURGE_PENDING');
     if (retention.disconnectedAt !== null) codes.add('COLLECTION_DISCONNECTED');
     const schedule = db.prepare('SELECT epoch,owner IS NOT NULL owned,expires_at,next_attempt_at,failure_code FROM sync_schedule WHERE account_id=?').get(accountId) as {
       epoch: number; owned: number; expires_at: number; next_attempt_at: number; failure_code: string | null;
@@ -224,7 +227,7 @@ export function accountHealth(accountId: number, options: HealthOptions = {}) {
       sync: { lastAttempt, lastDurableSuccessAt: lastSuccessAt, lagMs, failureCode, active,
         nextAttemptAt: schedule?.next_attempt_at || null }, coverage: covered,
       queue: { waitingTurns: queued.count, pendingMessages: covered.pendingMessages, retryItems: quarantined.retry, blockedItems: quarantined.blocked },
-      auth: { state: auth, tokenExpiresAt: expiresAt }, retention, disk, backup, restore,
+      auth: { state: auth, tokenExpiresAt: expiresAt }, retention, purge: { pendingJobs: pendingPurges }, disk, backup, restore,
       diagnostics: [...codes].map(code => ({ code, action: actions[code] })) };
   }).deferred();
 }

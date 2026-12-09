@@ -13,6 +13,7 @@
  */
 
 import { getDatabase } from '../storage/database.js';
+import { archiveContentEpoch } from '../storage/purge-state.js';
 import {
   searchEmails,
   getThreadSize,
@@ -154,13 +155,14 @@ function readCache(emailId: number, updatedAt: string): CachedEntry | null {
   }
 }
 
-function writeCache(emailId: number, updatedAt: string, entry: CachedEntry): void {
+function writeCache(emailId: number, accountId: number, epoch: number, updatedAt: string, entry: CachedEntry): void {
   // Drop any stale rows for this email (different updated_at) to bound growth.
   const db = getDatabase();
-  db.prepare('DELETE FROM digest_cache WHERE email_id = ?').run(emailId);
-  db.prepare(
-    'INSERT INTO digest_cache (email_id, updated_at, payload) VALUES (?, ?, ?)'
-  ).run(emailId, updatedAt, JSON.stringify(entry));
+  db.transaction(() => {
+    if (archiveContentEpoch(accountId) !== epoch || !db.prepare('SELECT 1 FROM emails WHERE id=? AND account_id=? AND updated_at=?').get(emailId, accountId, updatedAt)) return;
+    db.prepare('DELETE FROM digest_cache WHERE email_id = ?').run(emailId);
+    db.prepare('INSERT INTO digest_cache (email_id, updated_at, payload) VALUES (?, ?, ?)').run(emailId, updatedAt, JSON.stringify(entry));
+  }).immediate();
 }
 
 /** Representative email of a thread within the window. */
@@ -282,18 +284,15 @@ export async function buildDailyDigest(options: DailyDigestOptions = {}): Promis
     ? new Date(Date.now() - options.sinceHours * 3_600_000).toISOString()
     : undefined;
 
-  const { items } = searchEmails({
-    accountId: options.accountId,
-    limit,
-    offset: 0,
-    dateFrom,
-  });
-
-  const windowEmails = options.unreadOnly
-    ? items.filter((e) => !e.flags.includes(EmailFlag.SEEN))
-    : items;
-
-  const reps = collapseThreads(windowEmails);
+  // Read mail and purge epochs from one SQLite snapshot. Otherwise a purge
+  // between the two reads could make stale content appear to have a new epoch.
+  const { reps, epochs } = getDatabase().transaction(() => {
+    const { items } = searchEmails({ accountId: options.accountId, limit, offset: 0, dateFrom });
+    const windowEmails = options.unreadOnly ? items.filter(e => !e.flags.includes(EmailFlag.SEEN)) : items;
+    const reps = collapseThreads(windowEmails);
+    const epochs = new Map(reps.map(rep => [rep.email.accountId, archiveContentEpoch(rep.email.accountId)]));
+    return { reps, epochs };
+  })();
 
   // Resolve each representative from cache or compute it.
   const entries: DigestEmailEntry[] = [];
@@ -302,11 +301,15 @@ export async function buildDailyDigest(options: DailyDigestOptions = {}): Promis
       const cached = useCache ? readCache(rep.email.id, rep.email.updatedAt) : null;
       const unit = cached ?? (await computeEntry(rep));
       if (!cached && useCache) {
-        writeCache(rep.email.id, rep.email.updatedAt, unit);
+        writeCache(rep.email.id, rep.email.accountId, epochs.get(rep.email.accountId)!, rep.email.updatedAt, unit);
       }
       entries.push(toEntry(rep, unit));
     })
   );
+
+  for (const [accountId, epoch] of epochs) if (archiveContentEpoch(accountId) !== epoch) {
+    throw Object.assign(new Error('Archive changed while computing digest; retry'), { code: 'ARCHIVE_CHANGED' });
+  }
 
   // Group by category, order groups by best priority then size.
   const groupMap = new Map<EmailCategory, DigestEmailEntry[]>();

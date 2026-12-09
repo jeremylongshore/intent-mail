@@ -18,6 +18,7 @@ import { recordSyncTurnFailure, assertSyncLease, currentSyncSignal, runAccountSy
 import { rebuildMessageEvidence } from '../storage/services/message-groups.js';
 import { SecretUnavailableError } from '../security/secret-source.js';
 import { captureOriginal, captureArchivePart, commitSourceArchive, markArchiveParseFailure } from '../storage/services/source-archive.js';
+import { isSourcePurged } from '../storage/purge-state.js';
 
 type ImapCursor = Extract<FolderCursor, { kind: 'imap' }>;
 export interface ImapSyncResult {
@@ -169,7 +170,11 @@ async function folderPage(client: ImapFlow, profile: ImapProfile, job: Versioned
   let done = false;
   const resolved: Array<{ item: SyncItem; resolution: 'absent' | 'superseded' }> = [];
   let pageBytes = 0;
-  const readBody = async (uid: number, retry = false) => readSyncItem({ accountId, folderId, epoch, remoteId: String(uid) }, async () => {
+  const suppressed: number[] = [];
+  const readBody = async (uid: number, retry = false) => {
+    active(accountId, signal);
+    if (isSourcePurged({ accountId, folderId, epoch, remoteId: String(uid) })) { suppressed.push(uid); return true; }
+    return readSyncItem({ accountId, folderId, epoch, remoteId: String(uid) }, async () => {
     active(accountId, signal);
     const message = await client.fetchOne(String(uid), { uid: true, flags: true, internalDate: true, size: true,
       source: { start: 0, maxLength: profile.options.maxMessageBytes + 1 } }, { uid: true });
@@ -181,7 +186,8 @@ async function folderPage(client: ImapFlow, profile: ImapProfile, job: Versioned
     catch (error) { if (error instanceof ImapSyncError) throw error; fail('INVALID_MESSAGE_STRUCTURE'); }
     pageBytes += message.source!.length;
     return true;
-  }, error => error instanceof ImapSyncError ? error.code : undefined);
+    }, error => error instanceof ImapSyncError ? error.code : undefined);
+  };
   const retries = pendingSyncRetries(accountId, folderId, undefined, limit);
   if (retries.length) {
     for (const item of retries) {
@@ -198,7 +204,8 @@ async function folderPage(client: ImapFlow, profile: ImapProfile, job: Versioned
     if (matches.some(uid => !Number.isInteger(uid) || uid <= cursor.lastUid || uid > end)) fail('INVALID_SEARCH_UID');
     const ids = [...new Set(matches)].sort((a, b) => a - b).slice(0, limit);
     for (const uid of ids) if (!await readBody(uid)) break;
-    cursor.lastUid = parsed.length < matches.length ? parsed.at(-1)!.uid : end;
+    const processed = [...parsed.map(record => record.uid), ...suppressed];
+    cursor.lastUid = processed.length < matches.length ? Math.max(cursor.lastUid, ...processed) : end;
     if (cursor.backfill && cursor.lastUid >= cursor.backfill.untilUid) delete cursor.backfill;
     if (!cursor.backfill && cursor.lastUid >= scan.untilUid) { scan.phase = 'reconcile'; done = scan.untilId === 0; }
   } else {
@@ -229,12 +236,13 @@ async function folderPage(client: ImapFlow, profile: ImapProfile, job: Versioned
   active(accountId, signal);
   if (!client.mailbox || client.mailbox.uidValidity.toString() !== epoch) fail('UIDVALIDITY_CHANGED');
   const next = advance(job.state, done);
-  const counts = { messagesAdded: 0, messagesDeleted: 0, flagsChanged: 0, messagesProcessed: parsed.length + metadata.length + resolved.length };
+  const counts = { messagesAdded: 0, messagesDeleted: 0, flagsChanged: 0, messagesProcessed: parsed.length + metadata.length + resolved.length + suppressed.length };
   commitFolderPage(accountId, folderId, stored?.revision ?? 0, cursor, () => {
     active(accountId, signal); writeImapJob(accountId, job.revision, next);
     if (reset) db.prepare('UPDATE message_sources SET present=0 WHERE account_id=? AND folder_id=? AND epoch<>?').run(accountId, folderId, epoch);
     for (const { item, resolution } of resolved) resolveSyncItem(item, resolution);
     for (const record of parsed) {
+      if (isSourcePurged({ accountId, folderId, epoch, remoteId: String(record.uid) })) continue;
       resolveSyncItem({ accountId, folderId, epoch, remoteId: String(record.uid) }, 'stored');
       const old = getEmailByProviderMessageId(accountId, record.email.providerMessageId);
       const email = upsertEmail(record.email);
@@ -243,6 +251,7 @@ async function folderPage(client: ImapFlow, profile: ImapProfile, job: Versioned
       upsertMessageSource({ accountId, folderId, epoch, remoteId: String(record.uid), emailId: email.id, present: true, providerFlags: record.providerFlags });
     }
     for (const record of metadata) {
+      if (isSourcePurged({ accountId, folderId, epoch, remoteId: String(record.uid) })) continue;
       const old = db.prepare('SELECT present,provider_flags FROM message_sources WHERE account_id=? AND folder_id=? AND epoch=? AND remote_id=?')
         .get(accountId, folderId, epoch, String(record.uid)) as { present: number; provider_flags: string | null };
       if (!record.present && old.present) counts.messagesDeleted++;

@@ -55,6 +55,8 @@ export async function initDatabase(): Promise<void> {
 
     // Enable WAL mode for better concurrency (readers don't block writers)
     opened.pragma('journal_mode = WAL');
+    // Purge must durably commit reference removal before unlinking archive bytes.
+    opened.pragma('synchronous = FULL');
     // Keep sorting/index intermediates out of public temporary directories.
     opened.pragma('temp_store = MEMORY');
     for (const suffix of ['', '-wal', '-shm', '-journal']) assertPrivateStatePath(databasePath + suffix);

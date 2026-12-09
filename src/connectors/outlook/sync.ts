@@ -13,11 +13,12 @@ import { OutlookClient, GraphRequestError, graphDeltaUrl, graphFolderUrl, valida
 import { assertSyncLease, runAccountSync, type SyncTurnOptions } from '../../sync/account-lease.js';
 import { rebuildMessageEvidence } from '../../storage/services/message-groups.js';
 import { captureOriginal, captureArchivePart, commitSourceArchive, markArchiveParseFailure, markArchivePartUnavailable } from '../../storage/services/source-archive.js';
+import { isSourcePurged } from '../../storage/purge-state.js';
 import { BlobError, MAX_ARCHIVE_BYTES } from '../../storage/blob-store.js';
 
 type GraphCursor = Extract<FolderCursor, { kind: 'graph' }>;
 type Attachment = Omit<AttachmentInsertInput, 'emailId'>;
-interface Fetched { id: string; email?: EmailUpsertInput; attachments?: Attachment[]; deleted?: boolean; archiveId?: number }
+interface Fetched { id: string; email?: EmailUpsertInput; attachments?: Attachment[]; deleted?: boolean; archiveId?: number; suppressed?: boolean }
 export class GraphSyncError extends Error {
   readonly code: string;
   constructor(readonly reason: string) { super(`Graph sync failed (${reason})`); this.code = reason === 'LEGACY_ID_CONFLICT' ? 'GRAPH_LEGACY_ID_CONFLICT' : 'GRAPH_SYNC_INCOMPLETE'; }
@@ -159,6 +160,9 @@ export class OutlookSync {
   private async fetch(ids: string[], folderId: string): Promise<Fetched[]> {
     const records: Fetched[] = [];
     for (const id of ids) {
+      if (isSourcePurged({ accountId: this.accountId, folderId, epoch: 'immutable', remoteId: id })) {
+        records.push({ id, suppressed: true }); continue;
+      }
       records.push(await readSyncItem({ accountId: this.accountId, folderId, epoch: 'immutable', remoteId: id }, async (): Promise<Fetched> => {
         this.active(); let message: GraphMessage;
         try { message = await this.client.getMessage(id); }
@@ -212,6 +216,7 @@ export class OutlookSync {
       this.active(); writeGraphJob(this.accountId, job.revision, state);
       const db = getDatabase();
       for (const record of records) {
+        if (record.suppressed || isSourcePurged({ accountId: this.accountId, folderId, epoch: 'immutable', remoteId: record.id })) continue;
         resolveSyncItem({ accountId: this.accountId, folderId, epoch: 'immutable', remoteId: record.id }, record.email ? 'stored' : 'absent');
         const old = getEmailByProviderMessageId(this.accountId, record.id);
         if (!record.email) {

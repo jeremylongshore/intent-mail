@@ -47,6 +47,34 @@ function emails(accountId: number) {
 }
 
 describe('read-only incremental IMAP archive', () => {
+  it('advances over a purged UID after cursor reset while retaining the provider copy and unrelated mail', async () => {
+    const { purgeFixtureArchive } = await import('../../tests/helpers/archive-purge.js');
+    const { server, account } = await setup(); server.append('INBOX', 'purged'); server.append('INBOX', 'retained');
+    await syncImapAccount(account.id);
+    const selected = getDatabase().prepare("SELECT id FROM emails WHERE account_id=? AND subject='purged'").get(account.id) as { id: number };
+    const count = server.commands.length; await purgeFixtureArchive(account.id, { emailIds: [selected.id] });
+    expect(server.commands).toHaveLength(count);
+    getDatabase().prepare('DELETE FROM sync_cursors WHERE account_id=?').run(account.id);
+    getDatabase().prepare('DELETE FROM imap_sync_jobs WHERE account_id=?').run(account.id);
+    expect(await syncImapAccount(account.id)).toMatchObject({ caughtUp: true, messagesAdded: 0, messagesDeleted: 0 });
+    expect(emails(account.id).map(e => (e as { subject: string }).subject)).toEqual(['retained']);
+    expect(getFolderCursor(account.id, 'INBOX')!.cursor).toMatchObject({ lastUid: 2 });
+    expect(listSourceArchives(account.id).items).toHaveLength(1); expect(listSyncFailures(account.id).items).toEqual([]);
+    expect(server.commands.slice(count).some(c => c.verb === 'FETCH' && /^1\s/.test(c.args))).toBe(false);
+  });
+
+  it('can purge a failed unbound MIME source and continue beyond its blocked UID', async () => {
+    const { purgeFixtureArchive } = await import('../../tests/helpers/archive-purge.js');
+    const { server, account } = await setup(); server.append('INBOX', 'failed original');
+    const parser = await import('mailparser'); vi.mocked(parser.simpleParser).mockRejectedValueOnce(new Error('synthetic parse failure'));
+    expect((await syncImapAccount(account.id)).caughtUp).toBe(false);
+    const source = listSourceArchives(account.id).items[0]; expect(source.parseStatus).toBe('failed');
+    await purgeFixtureArchive(account.id, { sourceIds: [source.id] });
+    expect(await syncImapAccount(account.id)).toMatchObject({ caughtUp: true, messagesAdded: 0, messagesDeleted: 0 });
+    expect(emails(account.id)).toEqual([]); expect(listSourceArchives(account.id).items).toEqual([]);
+    expect(listSyncFailures(account.id).items).toEqual([]);
+    expect(getFolderCursor(account.id, 'INBOX')!.cursor).toMatchObject({ lastUid: 1 });
+  });
   it('fills pre-preservation rows during bounded reconciliation without moving the UID anchor or duplicating mail', async () => {
     const { server, account } = await setup(); server.append('INBOX', 'one'); server.append('INBOX', 'two');
     await syncImapAccount(account.id); const before = getFolderCursor(account.id, 'INBOX')!;

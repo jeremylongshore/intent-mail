@@ -74,6 +74,28 @@ program.command('doctor <accountId>').alias('status')
     await showHealth(Number(accountId));
   });
 const archive = program.command('archive').description('Inspect and read preserved originals from private local storage');
+archive.command('purge-list <accountId>').description('Find interrupted purge jobs after restart; defaults to purging state')
+  .option('--state <state>', 'preview, purging, or complete', 'purging').option('--after-id <id>', 'Continue after this plan ID')
+  .option('--limit <count>', 'Plans to list, 1–100', '20')
+  .action(async (accountId: string, options: { state: 'preview' | 'purging' | 'complete'; afterId?: string; limit: string }) => {
+    const { purge } = await import('./commands/purge.js'); await purge(Number(accountId), 'list', options);
+  });
+archive.command('purge-preview <accountId>').description('Preview explicit local archive erasure and retained copies')
+  .option('--emails <ids>', 'Comma-separated local email IDs').option('--sources <ids>', 'Comma-separated unbound source IDs')
+  .action(async (accountId: string, options: { emails?: string; sources?: string }) => {
+    const { purge } = await import('./commands/purge.js'); await purge(Number(accountId), 'preview', options);
+  });
+archive.command('purge-commit <accountId> <planId>').description('Begin the exact previewed local purge and perform bounded cleanup')
+  .requiredOption('--confirm <fingerprint>', 'Exact fingerprint returned by preview').option('--limit <count>', 'Cleanup files this turn, 1–500', '100')
+  .action(async (accountId: string, planId: string, options: { confirm: string; limit: string }) => {
+    const { purge } = await import('./commands/purge.js'); await purge(Number(accountId), 'commit', { planId, fingerprint: options.confirm, limit: options.limit });
+  });
+for (const operation of ['resume', 'status'] as const) archive.command(`purge-${operation} <accountId> <planId>`)
+  .description(operation === 'resume' ? 'Resume bounded cleanup of an already confirmed local purge' : 'Inspect a purge journal and retained-copy report')
+  .option('--limit <count>', 'Cleanup files this turn, 1–500', '100')
+  .action(async (accountId: string, planId: string, options: { limit: string }) => {
+    const { purge } = await import('./commands/purge.js'); await purge(Number(accountId), operation, { planId, limit: options.limit });
+  });
 for (const [command, operation, description] of [
   ['retention', 'state', 'Read local archive retention and collection state'],
   ['disconnect', 'disconnect', 'Stop collection and remove stored OAuth credentials while retaining local mail'],

@@ -13,6 +13,7 @@ import { GmailMessageFormat, type GmailMessage, type GmailSyncResult } from './t
 import { assertSyncLease, runAccountSync, type SyncTurnOptions } from '../../sync/account-lease.js';
 import { rebuildMessageEvidence } from '../../storage/services/message-groups.js';
 import { captureOriginal, captureArchivePart, commitSourceArchive, markArchiveParseFailure } from '../../storage/services/source-archive.js';
+import { isSourcePurged } from '../../storage/purge-state.js';
 import { MAX_ARCHIVE_BYTES } from '../../storage/blob-store.js';
 
 export const GMAIL_MAILBOX_FOLDER = 'gmail:mailbox';
@@ -111,7 +112,7 @@ async function parseMessage(message: GmailMessage, accountId: number) {
   return { id: message.id, email, attachments };
 }
 type Parsed = Awaited<ReturnType<typeof parseMessage>>;
-type Fetched = (Parsed & { archiveId: number }) | { id: string; absent: 'deleted' | 'excluded' };
+type Fetched = (Parsed & { archiveId: number }) | { id: string; absent: 'deleted' | 'excluded' } | { id: string; suppressed: true };
 
 /** Durable Gmail backfill, reconciliation and history replay; all provider operations are reads. */
 export class GmailSync {
@@ -135,6 +136,7 @@ export class GmailSync {
       this.active();
       const db = getDatabase();
       for (const record of records) {
+        if ('suppressed' in record || isSourcePurged({ accountId: this.accountId, folderId: GMAIL_MAILBOX_FOLDER, epoch: '', remoteId: record.id })) continue;
         resolveSyncItem({ accountId: this.accountId, folderId: GMAIL_MAILBOX_FOLDER, epoch: '', remoteId: record.id }, 'absent' in record ? 'absent' : 'stored');
         const old = getEmailByProviderMessageId(this.accountId, record.id);
         if ('absent' in record) {
@@ -204,6 +206,9 @@ export class GmailSync {
   private async fetch(ids: string[], includeSpamTrash: boolean): Promise<Fetched[]> {
     const records: Fetched[] = [];
     for (const id of ids) {
+      if (isSourcePurged({ accountId: this.accountId, folderId: GMAIL_MAILBOX_FOLDER, epoch: '', remoteId: id })) {
+        records.push({ id, suppressed: true }); continue;
+      }
       records.push(await readSyncItem({ accountId: this.accountId, folderId: GMAIL_MAILBOX_FOLDER, epoch: '', remoteId: id }, async (): Promise<Fetched> => {
         this.active();
         let message: GmailMessage;

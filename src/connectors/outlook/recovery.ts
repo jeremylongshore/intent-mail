@@ -139,12 +139,15 @@ export async function recoverGraphCollision(accountId: number, input: GraphRecov
 export function readGraphRecovery(accountId: number, planHash: string) {
   guardAccount(accountId); guardStorageCapability('read');
   if (!/^[0-9a-f]{64}$/.test(planHash)) throw invalid();
-  const row = getDatabase().prepare('SELECT evidence_json,resolved_at FROM graph_recovery_events WHERE account_id=? AND plan_hash=?')
-    .get(accountId, planHash) as { evidence_json: string; resolved_at: string } | undefined;
+  const row = getDatabase().prepare('SELECT evidence_json,resolved_at,redacted_hash,redacted_by_purge FROM graph_recovery_events WHERE account_id=? AND plan_hash=?')
+    .get(accountId, planHash) as { evidence_json: string; resolved_at: string; redacted_hash: string | null; redacted_by_purge: string | null } | undefined;
   if (!row) throw invalid();
-  const evidence = JSON.parse(row.evidence_json) as { before: Snapshot; mappings: Array<{ type: string; source: string; emailId: number; localId: number; target: string }>; immutableId: string };
-  if (hash(evidence) !== planHash || evidence.before.accountId !== accountId) throw invalid();
+  const evidence = JSON.parse(row.evidence_json) as { before: Snapshot; mappings: Array<{ type: string; source: string; emailId: number; localId: number; target: string }>; immutableId: string; purgedEmailIds?: number[] };
+  if (row.redacted_hash !== null && (!row.redacted_by_purge || !getDatabase().prepare(
+    "SELECT 1 FROM archive_purge_jobs WHERE id=? AND account_id=? AND state IN ('purging','complete')").get(row.redacted_by_purge, accountId))) throw invalid();
+  if (hash(evidence) !== (row.redacted_hash ?? planHash) || evidence.before.accountId !== accountId) throw invalid();
   return { accountId, planHash, resolvedAt: row.resolved_at, canonicalEmailId: evidence.before.canonicalEmailId,
+    ...(row.redacted_hash === null ? {} : { evidenceState: 'redacted', evidenceHash: row.redacted_hash, redactedByPurge: row.redacted_by_purge, purgedEmailIds: evidence.purgedEmailIds }),
     immutableId: evidence.immutableId, jobRevision: evidence.before.job.revision,
     copies: evidence.before.rows.map(r => ({ emailId: r.id, providerMessageId: r.provider_message_id, currentSourceId: r.current_source_id })),
     sources: evidence.before.sources, aliases: evidence.mappings };

@@ -135,6 +135,35 @@ beforeAll(async () => {
 afterAll(() => { closeDatabase(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); process.umask(mask); rmSync(root, { recursive: true, force: true }); });
 
 describe('folder-scoped Graph archive qualification', () => {
+  it('purges a historical copy, redacts its recovery evidence and continues collecting the retained canonical copy', async () => {
+    const { purgeFixtureArchive } = await import('../../../tests/helpers/archive-purge.js');
+    const f = await collisionFixture(); const preview = await f.recover(); await f.recover(preview.planHash);
+    const historical = f.rows[1].email.id, canonical = f.rows[0].email.id;
+    const purge = await purgeFixtureArchive(f.account.id, { emailIds: [historical] });
+    const evidence = readGraphRecovery(f.account.id, preview.planHash);
+    expect(evidence).toMatchObject({ evidenceState: 'redacted', redactedByPurge: purge.id, purgedEmailIds: [historical], copies: [{ emailId: canonical }] });
+    expect(evidence.aliases.every(a => a.emailId !== historical)).toBe(true);
+    expect(JSON.stringify(evidence.sources)).not.toContain('old-1');
+    await f.finish(); expect(f.email('same')?.id).toBe(canonical); expect(f.email('old-1')).toBeNull();
+    expect(f.state.calls.some(c => c.path === '/v1.0/me/messages/same')).toBe(true);
+    const db = getDatabase(); db.prepare('UPDATE graph_recovery_events SET evidence_json=json_set(evidence_json,\'$.immutableId\',\'tampered\') WHERE account_id=?').run(f.account.id);
+    expect(() => readGraphRecovery(f.account.id, preview.planHash)).toThrow('Selected Outlook copies cannot be recovered together');
+  });
+  it('keeps a purged immutable ID excluded across folder moves and cursor recovery without provider writes', async () => {
+    const { purgeFixtureArchive } = await import('../../../tests/helpers/archive-purge.js');
+    const f = fixture([message('purged'), message('retained')], [{ id: 'inbox', displayName: 'Inbox' }, { id: 'sent', displayName: 'Sent' }]);
+    await f.finish(); const email = getEmailByProviderMessageId(f.account.id, 'purged')!; const count = f.state.calls.length;
+    await purgeFixtureArchive(f.account.id, { emailIds: [email.id] });
+    expect(f.state.calls).toHaveLength(count); expect(f.state.messages.has('purged')).toBe(true);
+    f.state.messages.get('purged')!.parentFolderId = 'sent';
+    getDatabase().prepare('DELETE FROM sync_cursors WHERE account_id=?').run(f.account.id);
+    await f.finish();
+    expect(getEmailByProviderMessageId(f.account.id, 'purged')).toBeNull();
+    expect(getEmailByProviderMessageId(f.account.id, 'retained')).not.toBeNull();
+    expect(f.state.calls.slice(count).some(c => c.path.includes('/messages/purged'))).toBe(false);
+    expect(listSourceArchives(f.account.id).items.map(s => s.remoteId)).toEqual(['retained']);
+    expect(listSyncFailures(f.account.id).items).toEqual([]);
+  });
   it('previews and explicitly recovers a collision without losing either archive or cached attachment', async () => {
     const f = await collisionFixture(); const db = getDatabase(); const revision = f.job().revision;
     const plan = await f.recover(); expect(plan).toMatchObject({ applied: false, canonicalEmailId: f.rows[0].email.id });

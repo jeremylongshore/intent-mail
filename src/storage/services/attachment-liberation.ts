@@ -145,6 +145,9 @@ export async function extractAttachment(
   content: Buffer,
   config: AttachmentStorageConfig = DEFAULT_CONFIG
 ): Promise<AttachmentExtractionResult> {
+  return getDatabase().transaction(() => extractAttachmentLocked(attachmentId, content, config)).immediate();
+}
+function extractAttachmentLocked(attachmentId: number, content: Buffer, config: AttachmentStorageConfig): AttachmentExtractionResult {
   guardStorageCapability('export');
   guardResource('attachment', attachmentId);
 

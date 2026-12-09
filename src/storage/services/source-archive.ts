@@ -4,6 +4,7 @@ import { assertSyncLease, currentSyncSignal } from '../../sync/account-lease.js'
 import { guardAccount, guardStorageCapability, guardResource } from '../../security/storage-scope.js';
 import { AccessDeniedError } from '../../security/access.js';
 import { requireIngestionPolicy } from '../../security/content-policy.js';
+import { assertSourceNotPurged } from '../purge-state.js';
 
 export interface SourceIdentity { accountId: number; folderId: string; epoch: string; remoteId: string }
 interface SourceRow {
@@ -29,11 +30,12 @@ export async function captureOriginal(identity: SourceIdentity, bytes: AsyncIter
   const { accountId, folderId, epoch, remoteId } = identity;
   writable(accountId);
   if (![folderId, remoteId].every(v => typeof v === 'string' && v.length > 0 && v.length <= 2048) || typeof epoch !== 'string' || epoch.length > 2048) throw new BlobError('BLOB_INVALID');
+  assertSourceNotPurged(identity);
   const signal = options.signal ?? currentSyncSignal();
   let sourceId: number | undefined;
   await storeBlob(bytes, { ...options, signal, check: () => writable(accountId), commit: (blob, publishBytes) => {
     sourceId = getDatabase().transaction(() => {
-      writable(accountId); signal?.throwIfAborted();
+      writable(accountId); assertSourceNotPurged(identity); signal?.throwIfAborted();
       publishBytes();
       getDatabase().prepare(`INSERT OR IGNORE INTO archive_sources(account_id,folder_id,epoch,remote_id,sha256,size_bytes,provenance,captured_at)
         VALUES(?,?,?,?,?,?,?,?)`).run(accountId, folderId, epoch, remoteId, blob.sha256, blob.size, options.provenance ?? 'provider-original', Date.now());

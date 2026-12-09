@@ -350,17 +350,10 @@ export function removeLabels(id: number, labelsToRemove: string[]): void {
 /**
  * Delete email
  */
-export function deleteEmail(id: number): void {
-  guardStorageCapability('write', 'sync');
-  guardResource('email', id);
-  const db = getDatabase();
-
-  const stmt = db.prepare('DELETE FROM emails WHERE id = ?');
-  const result = stmt.run(id);
-
-  if (result.changes === 0) {
-    throw new StorageError(`Email with id ${id} not found`, 'EMAIL_NOT_FOUND');
-  }
+/** @deprecated Local erasure requires a durable, explicitly confirmed purge plan. */
+export function deleteEmail(id: number): never {
+  guardStorageCapability('purge'); guardResource('email', id);
+  throw new StorageError('Create and confirm an archive purge preview', 'PURGE_PREVIEW_REQUIRED');
 }
 
 /**

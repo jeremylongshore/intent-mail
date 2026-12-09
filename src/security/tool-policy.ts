@@ -27,7 +27,7 @@ export const TOOL_POLICIES: Readonly<Record<string, Policy>> = Object.freeze({
   mail_sync: read('sync'), mail_watch_start: read('sync'), mail_watch_stop: read('sync'),
   mail_apply_label: read('write'), mail_flag: read('write'), mail_move: read('write'),
   mail_action: read('write'), mail_stage_delete: read('write'), mail_unstage: read('write'),
-  mail_commit_deletions: read('write'), mail_rollback: read('write'),
+  mail_commit_deletions: read('purge'), mail_rollback: read('write'),
   mail_send: read('send'),
   mail_create_rule: read('manage-rules'), mail_delete_rule: read('manage-rules'),
   mail_apply_rule: read('manage-rules', 'write'),
