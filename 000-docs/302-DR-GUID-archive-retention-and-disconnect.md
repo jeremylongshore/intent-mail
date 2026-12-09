@@ -70,6 +70,42 @@ original and attachment references, recover from interruption, remove derived
 content, and report retained backup/export copies and their expiry honestly.
 Account disconnect alone is not evidence for those acceptance criteria.
 
+## Concurrent archive operations
+
+The purge foundation serializes managed analytics operations across processes
+using an owned, private `indexes/analytics.lock` file and Linux `flock` from
+`util-linux`. Acquisition waits at most 15 seconds, then fails with
+`ARCHIVE_LOCK_UNAVAILABLE`. The runtime container includes this utility. A missing
+utility or unsafe state path fails closed. Never remove or replace a lock file
+while the archive is in use: a different inode would create an independent lock.
+
+The parent process retains the locked file descriptor after the helper exits.
+Kernel cleanup releases it on process death; no stale PID guessing or lock-file
+deletion is needed. Managed sync captures its SQLite snapshot after acquiring the
+lock. Analytics queries, Parquet exports and their MCP handlers use the same
+session boundary. The native DuckDB connection closes before unlock, allowing
+another process to open the database while the first MCP process stays alive.
+Nested work shares the session; asynchronous work that outlives it is rejected.
+
+Trusted SDK maintenance using low-level DuckDB APIs must enclose its complete
+snapshot/read/write sequence in `withAnalyticsArchive`. Those raw APIs remain
+available for private custom-database maintenance and binding qualification; they
+do not independently establish an archive session. All application callers use
+the managed boundary. Custom user SQL retains its separate disposable sandbox.
+
+Original and attachment capture stage and fsync bytes first, then publish them
+and register their references inside one SQLite immediate writer transaction.
+A failed metadata transaction can leave an unreferenced complete object; it
+cannot advertise a missing object as complete. The synchronous publication
+callback cannot be reused later. Attachment-cache writers re-read their row
+after asynchronous preparation and publish their bytes and pointer under the
+same writer lock, so a deleted attachment cannot receive a late cache write.
+
+These barriers are prerequisites for purge, not a purge implementation. Durable
+deletion jobs, preview binding, shared-reference checks, index reconciliation and
+retained-copy reporting remain required. No migration beyond schema 24 or live
+mail deletion is part of this foundation.
+
 ## Verification
 
 `src/storage/archive-retention.test.ts` uses an isolated private SQLite archive,
@@ -84,3 +120,23 @@ unchanged thresholds at 82.77% statements, 76.93% branches, 85.87% functions and
 84.49% lines. Lint reported zero errors and 20 existing warnings; type checking
 and server/web builds passed. Exact-source publication checks are recorded in
 the Bead, independently of these local results.
+
+The subsequent concurrency foundation passed 1,004 tests with 9 skipped across
+76 files. Coverage remained above unchanged thresholds: 82.86% statements,
+77.02% branches, 85.97% functions and 84.59% lines. Lint, types and both builds
+passed. Process fixtures prove mutual exclusion, kernel release after SIGKILL,
+native database handoff while the original process stays alive, nested session
+and failure recovery, expired session refusal, publication rollback and refusal
+of a late cache write after attachment deletion.
+
+The container smoke test runs as UID 1000 with networking disabled and a read-only
+root filesystem. It exercises real kernel locks, native DuckDB access from a
+second process, blob round trips and SQLite:
+
+```sh
+docker build -t intentmail-archive-lock-check:local .
+docker run --rm -i --network none --read-only \
+  --tmpfs /tmp:rw,noexec,nosuid,size=128m \
+  intentmail-archive-lock-check:local node --input-type=module \
+  < tests/helpers/archive-container-smoke.mjs
+```

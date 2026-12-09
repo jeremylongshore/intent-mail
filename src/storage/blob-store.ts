@@ -86,6 +86,8 @@ export function readBlob(reference: BlobReference, check: () => void = () => und
 /** Stream into a private staging file, fsync bytes, atomically publish, then fsync its directories. */
 export async function storeBlob(source: AsyncIterable<Uint8Array> | Iterable<Uint8Array>, options: {
   maxBytes?: number; expectedSize?: number; signal?: AbortSignal; check?: () => void;
+  /** Synchronous callback must publish bytes and register references under one database writer lock. */
+  commit?: (reference: BlobReference, publishBytes: () => void) => undefined;
 } = {}): Promise<BlobReference> {
   const maxBytes = options.maxBytes ?? MAX_ARCHIVE_BYTES; validLimit(maxBytes);
   const expected = options.expectedSize;
@@ -119,13 +121,22 @@ export async function storeBlob(source: AsyncIterable<Uint8Array> | Iterable<Uin
     if (expected !== undefined && size !== expected) throw new BlobError('BLOB_TRUNCATED');
     fsyncSync(fd); closeSync(fd); fd = undefined;
     const reference = { sha256: digest.digest('hex'), size };
-    const destination = location(reference.sha256); prepareDirectory(dirname(destination));
-    check(); assertPrivateStatePath(destination);
-    if (existsSync(destination)) {
-      // A matching filename alone is not evidence that an existing object is intact.
-      readBlob(reference, check); unlinkSync(temporary);
-    } else renameSync(temporary, destination);
-    syncDirectory(dirname(destination)); syncDirectory(staging);
+    const destination = location(reference.sha256); let published = false; let publishingAllowed = true;
+    const publishBytes = () => {
+      if (!publishingAllowed || published) throw new BlobError('BLOB_INVALID');
+      prepareDirectory(dirname(destination)); check(); assertPrivateStatePath(destination);
+      if (existsSync(destination)) {
+        // A matching filename alone is not evidence that an existing object is intact.
+        readBlob(reference, check); unlinkSync(temporary);
+      } else renameSync(temporary, destination);
+      syncDirectory(dirname(destination)); syncDirectory(staging); published = true;
+    };
+    try {
+      if (options.commit) {
+        if (options.commit(reference, publishBytes) !== undefined) throw new BlobError('BLOB_INVALID');
+      } else publishBytes();
+    } finally { publishingAllowed = false; }
+    if (!published) throw new BlobError('BLOB_INVALID');
     check(); return reference;
   } finally {
     if (!finished) {
@@ -136,4 +147,15 @@ export async function storeBlob(source: AsyncIterable<Uint8Array> | Iterable<Uin
     // Cleanup must not replace the original failure. A leftover partial stays private and unreferenced.
     try { unlinkSync(temporary); } catch { /* Already published, or the filesystem refused cleanup. */ }
   }
+}
+
+/** Caller must hold the SQLite writer lock and prove there are no live references. */
+export function removeBlobObject(sha256: string): boolean {
+  checkDirectories(sha256); const target = assertPrivateStatePath(location(sha256));
+  let removed = true;
+  try { unlinkSync(target); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') removed = false; else throw error; }
+  // Also fsync on retry after a crash between unlink and receipt commit.
+  if (existsSync(dirname(target))) syncDirectory(dirname(target));
+  return removed;
 }

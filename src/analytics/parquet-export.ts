@@ -10,6 +10,7 @@ import { guardStorageCapability, storageAccountId } from '../security/storage-sc
 import * as path from 'path';
 import * as fs from 'fs';
 import { runDuckDB, queryDuckDB } from './duckdb.js';
+import { withAnalyticsArchive } from './archive-session.js';
 import { EXPORTS_DIR } from '../config.js';
 import { assertPrivateStatePath, preparePrivateDirectory, usePrivateCreationMask } from '../storage/private-state.js';
 
@@ -37,6 +38,9 @@ export async function exportEmailsToParquet(
   outputPath?: string,
   accountId?: number
 ): Promise<ExportResult> {
+  return withAnalyticsArchive(() => exportEmailsLocked(outputPath, accountId));
+}
+async function exportEmailsLocked(outputPath?: string, accountId?: number): Promise<ExportResult> {
   guardStorageCapability('export'); accountId = storageAccountId(accountId);
   const startTime = Date.now();
 
@@ -140,6 +144,9 @@ export async function exportAttachmentsToParquet(
   outputPath?: string,
   accountId?: number
 ): Promise<ExportResult> {
+  return withAnalyticsArchive(() => exportAttachmentsLocked(outputPath, accountId));
+}
+async function exportAttachmentsLocked(outputPath?: string, accountId?: number): Promise<ExportResult> {
   guardStorageCapability('export'); accountId = storageAccountId(accountId);
   const startTime = Date.now();
 

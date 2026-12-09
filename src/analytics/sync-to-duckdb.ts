@@ -8,6 +8,7 @@ import { accountScopeSql, storageAccountId } from '../security/storage-scope.js'
  */
 
 import { getDatabase } from '../storage/database.js';
+import { withAnalyticsArchive } from './archive-session.js';
 import { runDuckDB, queryDuckDB } from './duckdb.js';
 import { EmailRow } from '../types/email.js';
 
@@ -65,6 +66,9 @@ export interface SyncResult {
  * Sync all emails from SQLite to DuckDB
  */
 export async function syncAllEmails(accountId?: number): Promise<SyncResult> {
+  return withAnalyticsArchive(() => syncAllEmailsLocked(accountId));
+}
+async function syncAllEmailsLocked(accountId?: number): Promise<SyncResult> {
   accountId = storageAccountId(accountId);
 
   const startTime = Date.now();
@@ -277,13 +281,17 @@ export async function syncAllEmails(accountId?: number): Promise<SyncResult> {
 /**
  * Get sync status
  */
-export async function getSyncStatus(): Promise<{
+export interface AnalyticsSyncStatus {
   duckdbEmails: number;
   duckdbAttachments: number;
   sqliteEmails: number;
   sqliteAttachments: number;
   inSync: boolean;
-}> {
+}
+export async function getSyncStatus(): Promise<AnalyticsSyncStatus> {
+  return withAnalyticsArchive(getSyncStatusLocked);
+}
+async function getSyncStatusLocked(): Promise<AnalyticsSyncStatus> {
   const sqliteDb = getDatabase();
 
   // DuckDB counts

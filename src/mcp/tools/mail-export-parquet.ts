@@ -1,5 +1,6 @@
 import { diagnosticError } from '../../security/diagnostics.js';
 import { secureTool } from '../../security/tool-policy.js';
+import { withAnalyticsArchive } from '../../analytics/archive-session.js';
 /**
  * Mail Export Parquet Tool
  *
@@ -136,7 +137,7 @@ Exports are compressed with zstd for optimal size/speed.`,
     },
   },
 
-  handler: async (args: unknown) => {
+  handler: async (args: unknown) => withAnalyticsArchive(async () => {
     const input = MailExportParquetInputSchema.parse(args);
 
     // Validate output directory to prevent path traversal
@@ -226,7 +227,7 @@ Exports are compressed with zstd for optimal size/speed.`,
         },
       ],
     };
-  },
+  }),
 });
 
 export type MailExportParquetInput = z.infer<typeof MailExportParquetInputSchema>;

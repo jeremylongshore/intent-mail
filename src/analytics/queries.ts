@@ -7,10 +7,11 @@ import { storageAccountId } from '../security/storage-scope.js';
  */
 
 import { queryDuckDB as queryRawDuckDB } from './duckdb.js';
+import { withAnalyticsArchive } from './archive-session.js';
 
 /** Public summary DTOs use JSON numbers/dates; raw engine queries retain native types. */
 async function queryDuckDB<T>(sql: string, params: unknown[] = []): Promise<T[]> {
-  const rows = await queryRawDuckDB<T>(sql, params);
+  const rows = await withAnalyticsArchive(() => queryRawDuckDB<T>(sql, params));
   return JSON.parse(JSON.stringify(rows, (_key, value) => {
     if (typeof value !== 'bigint') return value;
     const number = Number(value);

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -42,6 +42,19 @@ function expectPrivate(file: string): void {
 }
 
 describe('mail artifact writers use private storage', () => {
+  it('does not publish a late cache write after its attachment was removed', async () => {
+    const db = getDatabase();
+    db.prepare('INSERT INTO attachments (id,email_id,filename,mime_type,size_bytes) VALUES (3,1,?,?,7)')
+      .run('late-cache.txt', 'text/plain');
+    const directory = join(DATA_DIR, 'attachment-cache');
+    const pending = cacheAttachment(3, Buffer.from('fixture').toString('base64'));
+    const before = readdirSync(directory);
+    db.prepare('DELETE FROM attachments WHERE id=3').run();
+    await expect(pending).rejects.toMatchObject({ code: 'ATTACHMENT_NOT_FOUND' });
+    expect(readdirSync(directory)).toEqual(before);
+    expect(db.prepare('SELECT * FROM attachments WHERE id=3').get()).toBeUndefined();
+  });
+
   it('stores real attachment extraction and cache output privately', async () => {
     const original = await extractAttachment(1, Buffer.from('fixture'));
     expectPrivate(original.localPath);

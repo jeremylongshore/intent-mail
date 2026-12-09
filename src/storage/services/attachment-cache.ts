@@ -104,15 +104,17 @@ export async function cacheAttachment(
   // Ensure cache directory exists
   await initAttachmentCache();
 
-  // Generate cache file path
-  const cachePath = getCachePath(attachmentId, attachment.filename);
-
-  // Decode and write content
+  // Re-read after asynchronous preparation. Publishing bytes and their pointer
+  // must exclude archive cleanup using the same SQLite writer lock.
   const buffer = Buffer.from(base64Content, 'base64');
-  writePrivateFile(cachePath, buffer);
-
-  // Update database with cache path
-  updateAttachmentLocalPath(attachmentId, cachePath);
+  const cachePath = getDatabase().transaction(() => {
+    const current = getAttachmentById(attachmentId);
+    if (!current) throw new StorageError('Attachment not found', 'ATTACHMENT_NOT_FOUND');
+    const target = getCachePath(attachmentId, current.filename);
+    writePrivateFile(target, buffer);
+    updateAttachmentLocalPath(attachmentId, target);
+    return target;
+  }).immediate();
 
   console.error(
     `Cached attachment (${buffer.length} bytes)`

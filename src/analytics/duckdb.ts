@@ -4,6 +4,7 @@ export { createAnalyticsTables } from './schema.js';
 import { DuckDBInstance, type DuckDBConnection, type DuckDBValue, type DuckDBPreparedStatement, DuckDBTypeId, blobValue, listValue, timestampValue } from '@duckdb/node-api';
 import * as path from 'node:path';
 import { INDEXES_DIR } from '../config.js';
+import { assertAnalyticsSession } from './archive-session.js';
 import { assertPrivateStatePath, preparePrivateDirectory, usePrivateCreationMask } from '../storage/private-state.js';
 
 const DEFAULT_DB_PATH = path.join(INDEXES_DIR, 'analytics.duckdb');
@@ -14,12 +15,14 @@ let operations: Promise<unknown> = Promise.resolve();
 
 // Keep each transaction and shutdown contiguous with respect to all manager operations.
 function serialize<T>(operation: () => Promise<T>): Promise<T> {
-  const result = operations.then(operation);
+  assertAnalyticsSession();
+  const result = operations.then(() => { assertAnalyticsSession(); return operation(); });
   operations = result.catch(() => undefined);
   return result;
 }
 
 export function initDuckDB(dbPath: string = DEFAULT_DB_PATH): Promise<DuckDBConnection> {
+  assertAnalyticsSession();
   if (connectionPromise) {
     if (path.resolve(dbPath) !== activePath) return Promise.reject(new Error('DuckDB is already open at another path'));
     return connectionPromise;
@@ -52,6 +55,7 @@ export function initDuckDB(dbPath: string = DEFAULT_DB_PATH): Promise<DuckDBConn
 }
 
 export function getDuckDB(): Promise<DuckDBConnection> {
+  assertAnalyticsSession();
   return connectionPromise ?? initDuckDB();
 }
 

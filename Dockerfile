@@ -10,7 +10,7 @@ RUN npm run build
 RUN npm prune --omit=dev --ignore-scripts
 
 FROM node:22.23.1-bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends libsecret-1-0 && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends libsecret-1-0 util-linux && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY package*.json .npmrc ./
 COPY --from=builder /app/node_modules ./node_modules

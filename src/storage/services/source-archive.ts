@@ -30,17 +30,22 @@ export async function captureOriginal(identity: SourceIdentity, bytes: AsyncIter
   writable(accountId);
   if (![folderId, remoteId].every(v => typeof v === 'string' && v.length > 0 && v.length <= 2048) || typeof epoch !== 'string' || epoch.length > 2048) throw new BlobError('BLOB_INVALID');
   const signal = options.signal ?? currentSyncSignal();
-  const blob = await storeBlob(bytes, { ...options, signal, check: () => writable(accountId) });
-  return getDatabase().transaction(() => {
-    writable(accountId); signal?.throwIfAborted();
-    getDatabase().prepare(`INSERT OR IGNORE INTO archive_sources(account_id,folder_id,epoch,remote_id,sha256,size_bytes,provenance,captured_at)
-      VALUES(?,?,?,?,?,?,?,?)`).run(accountId, folderId, epoch, remoteId, blob.sha256, blob.size, options.provenance ?? 'provider-original', Date.now());
-    const row = getDatabase().prepare(`SELECT id,provenance FROM archive_sources WHERE account_id=? AND folder_id=? AND epoch=? AND remote_id=? AND sha256=?`)
-      .get(accountId, folderId, epoch, remoteId, blob.sha256) as { id: number; provenance: string };
-    if (row.provenance !== (options.provenance ?? 'provider-original')) throw new BlobError('BLOB_INVALID');
-    writable(accountId); signal?.throwIfAborted();
-    return row.id;
-  }).immediate();
+  let sourceId: number | undefined;
+  await storeBlob(bytes, { ...options, signal, check: () => writable(accountId), commit: (blob, publishBytes) => {
+    sourceId = getDatabase().transaction(() => {
+      writable(accountId); signal?.throwIfAborted();
+      publishBytes();
+      getDatabase().prepare(`INSERT OR IGNORE INTO archive_sources(account_id,folder_id,epoch,remote_id,sha256,size_bytes,provenance,captured_at)
+        VALUES(?,?,?,?,?,?,?,?)`).run(accountId, folderId, epoch, remoteId, blob.sha256, blob.size, options.provenance ?? 'provider-original', Date.now());
+      const row = getDatabase().prepare(`SELECT id,provenance FROM archive_sources WHERE account_id=? AND folder_id=? AND epoch=? AND remote_id=? AND sha256=?`)
+        .get(accountId, folderId, epoch, remoteId, blob.sha256) as { id: number; provenance: string };
+      if (row.provenance !== (options.provenance ?? 'provider-original')) throw new BlobError('BLOB_INVALID');
+      writable(accountId); signal?.throwIfAborted();
+      return row.id;
+    }).immediate();
+  } });
+  if (sourceId === undefined) throw new BlobError('BLOB_UNAVAILABLE');
+  return sourceId;
 }
 
 /** Capture decoded attachment bytes; filenames never contribute to a storage path. */
@@ -49,18 +54,20 @@ export async function captureArchivePart(accountId: number, sourceId: number, pa
   writable(accountId); source(accountId, sourceId);
   if (!partId || partId.length > 2048) throw new BlobError('BLOB_INVALID');
   const signal = options.signal ?? currentSyncSignal();
-  const blob = await storeBlob(bytes, { ...options, signal, check: () => { writable(accountId); source(accountId, sourceId); } });
-  getDatabase().transaction(() => {
-    writable(accountId); source(accountId, sourceId); signal?.throwIfAborted();
-    const old = getDatabase().prepare('SELECT sha256,size_bytes FROM archive_parts WHERE source_id=? AND part_id=?').get(sourceId, partId) as
-      { sha256: string | null; size_bytes: number | null } | undefined;
-    // The same part of the same immutable original cannot silently change contents.
-    if (old?.sha256 && (old.sha256 !== blob.sha256 || old.size_bytes !== blob.size)) throw new BlobError('BLOB_CORRUPT');
-    getDatabase().prepare(`INSERT INTO archive_parts(source_id,part_id,sha256,size_bytes) VALUES(?,?,?,?)
-      ON CONFLICT(source_id,part_id) DO UPDATE SET sha256=excluded.sha256,size_bytes=excluded.size_bytes,unavailable_reason=NULL`)
-      .run(sourceId, partId, blob.sha256, blob.size);
-    writable(accountId); signal?.throwIfAborted();
-  }).immediate();
+  await storeBlob(bytes, { ...options, signal, check: () => { writable(accountId); source(accountId, sourceId); }, commit: (blob, publishBytes) => {
+    getDatabase().transaction(() => {
+      writable(accountId); source(accountId, sourceId); signal?.throwIfAborted();
+      const old = getDatabase().prepare('SELECT sha256,size_bytes FROM archive_parts WHERE source_id=? AND part_id=?').get(sourceId, partId) as
+        { sha256: string | null; size_bytes: number | null } | undefined;
+      // The same part of the same immutable original cannot silently change contents.
+      if (old?.sha256 && (old.sha256 !== blob.sha256 || old.size_bytes !== blob.size)) throw new BlobError('BLOB_CORRUPT');
+      publishBytes();
+      getDatabase().prepare(`INSERT INTO archive_parts(source_id,part_id,sha256,size_bytes) VALUES(?,?,?,?)
+        ON CONFLICT(source_id,part_id) DO UPDATE SET sha256=excluded.sha256,size_bytes=excluded.size_bytes,unavailable_reason=NULL`)
+        .run(sourceId, partId, blob.sha256, blob.size);
+      writable(accountId); signal?.throwIfAborted();
+    }).immediate();
+  } });
 }
 
 /** A reference/link attachment is not an empty file. Preserve its explicit lack of bytes. */

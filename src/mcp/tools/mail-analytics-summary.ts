@@ -1,4 +1,5 @@
 import { secureTool } from '../../security/tool-policy.js';
+import { withAnalyticsArchive } from '../../analytics/archive-session.js';
 /**
  * Mail Analytics Summary Tool
  *
@@ -127,7 +128,7 @@ Use syncFirst=true to ensure DuckDB has the latest data from SQLite.`,
     },
   },
 
-  handler: async (args: unknown) => {
+  handler: async (args: unknown) => withAnalyticsArchive(async () => {
     const input = MailAnalyticsSummaryInputSchema.parse(args);
 
     // Initialize DuckDB
@@ -221,7 +222,7 @@ Use syncFirst=true to ensure DuckDB has the latest data from SQLite.`,
         },
       ],
     };
-  },
+  }),
 });
 
 export type MailAnalyticsSummaryInput = z.infer<typeof MailAnalyticsSummaryInputSchema>;

@@ -10,7 +10,7 @@ const root = mkdtempSync(join(tmpdir(), 'intentmail-source-archive-'));
 const mask = process.umask(); process.env.INTENTMAIL_DB_PATH = join(root, 'mail.db');
 const { initDatabase, getDatabase, closeDatabase } = await import('./database.js');
 const { runMigrations } = await import('./migrations.js');
-const { storeBlob, readBlob, MAX_ARCHIVE_BYTES } = await import('./blob-store.js');
+const { storeBlob, readBlob, removeBlobObject, MAX_ARCHIVE_BYTES } = await import('./blob-store.js');
 const { captureOriginal, captureArchivePart, readOriginal, readArchivePart, inspectSourceArchive, listSourceArchives, commitSourceArchive, markArchiveParseFailure, markArchivePartUnavailable } = await import('./services/source-archive.js');
 const { readPreservedAttachment, hasPreservedSource } = await import('./services/source-archive.js');
 const { createAccount } = await import('./services/account-storage.js');
@@ -41,6 +41,45 @@ afterEach(async () => {
 afterAll(() => { closeDatabase(); process.umask(mask); rmSync(root, { recursive: true, force: true }); });
 
 describe('immutable original and attachment storage', () => {
+  it('publishes and registers under one writer transaction, with safe rollback and orphan retry', async () => {
+    const { default: Database } = await import('better-sqlite3');
+    const observer = new Database(join(root, 'mail.db'), { timeout: 0 });
+    const db = getDatabase(); db.exec('CREATE TABLE publication_fixture (sha256 TEXT PRIMARY KEY)');
+    const bytes = Buffer.from('transactional publication fixture'); const reference = { sha256: hash(bytes), size: bytes.length };
+    const publish = (fail: boolean) => storeBlob([bytes], { commit: (ref, publishBytes) => {
+      db.transaction(() => {
+        expect(() => observer.exec('BEGIN IMMEDIATE')).toThrow('database is locked');
+        publishBytes(); expect(readBlob(ref)).toEqual(bytes);
+        db.prepare('INSERT INTO publication_fixture VALUES (?)').run(ref.sha256);
+        if (fail) throw new Error('synthetic reference failure');
+      }).immediate();
+    } });
+    try {
+      await expect(publish(true)).rejects.toThrow('synthetic reference failure');
+      expect(db.prepare('SELECT * FROM publication_fixture').all()).toEqual([]);
+      // Rollback may leave verified, unreferenced bytes, never a missing complete reference.
+      expect(readBlob(reference)).toEqual(bytes);
+      expect(await publish(false)).toEqual(reference);
+      expect(db.prepare('SELECT * FROM publication_fixture').all()).toEqual([{ sha256: reference.sha256 }]);
+      db.transaction(() => {
+        db.prepare('DELETE FROM publication_fixture WHERE sha256=?').run(reference.sha256);
+        expect(removeBlobObject(reference.sha256)).toBe(true);
+        expect(removeBlobObject(reference.sha256)).toBe(false);
+      }).immediate();
+    } finally { observer.close(); db.exec('DROP TABLE publication_fixture'); }
+  });
+
+  it('rejects a missing or deferred publication callback and invalidates escaped publishers', async () => {
+    const before = staged(); let late!: () => void;
+    await expect(storeBlob([Buffer.from('deferred fixture')], { commit: (_ref, publishBytes) => { late = publishBytes; } }))
+      .rejects.toMatchObject({ code: 'BLOB_INVALID' });
+    expect(() => late()).toThrow('BLOB_INVALID');
+    await expect(storeBlob([Buffer.from('double publication')], { commit: (_ref, publishBytes) => { publishBytes(); publishBytes(); } }))
+      .rejects.toMatchObject({ code: 'BLOB_INVALID' });
+    expect(staged()).toEqual(before);
+    expect(() => removeBlobObject('../outside')).toThrow('BLOB_INVALID');
+  });
+
   it('retrieves attachments from the current binding when an older original version is replayed', async () => {
     const key = identity(); const first = await captureOriginal(key, [Buffer.from('first version')]);
     const second = await captureOriginal(key, [Buffer.from('second version')]);
