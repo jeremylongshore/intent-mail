@@ -35,6 +35,8 @@
     "test:watch": "npm run build:analytics && vitest",
     "test:cov": "vitest run --coverage",
     "test:imap-dovecot": "INTENTMAIL_DOVECOT_TEST=1 vitest run src/connectors/imap-dovecot.test.ts",
+    "typecheck:qualification": "tsc -p tsconfig.qualification.json",
+    "test:providers": "tsx tests/qualification/provider-replay.ts",
     "pretest:cov": "npm run build:analytics",
     "corpus": "tsx src/benchmarks/generate.ts",
     "test:mutation": "stryker run",
