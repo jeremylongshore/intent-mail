@@ -13,9 +13,6 @@ import { withDiscordInteraction } from '../access.js';
 import {
   SlashCommandBuilder,
   EmbedBuilder,
-  ActionRowBuilder,
-  ButtonBuilder,
-  ButtonStyle,
   type ChatInputCommandInteraction,
 } from 'discord.js';
 import type { EmailConnector } from '../../agents/email-connector.js';
@@ -113,26 +110,7 @@ async function executeInboxCommandInternal(
 
     if (result.nextCursor) embed.addFields({ name: 'Next page', value: `/inbox cursor:${result.nextCursor}` });
 
-    // Create buttons for navigation
-    const row = new ActionRowBuilder<ButtonBuilder>()
-      .addComponents(
-        new ButtonBuilder()
-          .setCustomId('inbox_prev')
-          .setLabel('◀ Prev')
-          .setStyle(ButtonStyle.Secondary)
-          .setDisabled(page <= 1),
-        new ButtonBuilder()
-          .setCustomId('inbox_next')
-          .setLabel('Next ▶')
-          .setStyle(ButtonStyle.Secondary)
-          .setDisabled(emails.length < EMAILS_PER_PAGE),
-        new ButtonBuilder()
-          .setCustomId('inbox_refresh')
-          .setLabel('🔄 Refresh')
-          .setStyle(ButtonStyle.Primary),
-      );
-
-    await interaction.editReply({ embeds: [embed], components: [row] });
+    await interaction.editReply({ embeds: [embed] });
   } catch {
     const errorMessage = 'Request failed. Check account access and required permissions.';
     const errorEmbed = new EmbedBuilder()

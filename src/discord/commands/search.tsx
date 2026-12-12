@@ -12,9 +12,6 @@ import { withDiscordInteraction } from '../access.js';
 import {
   SlashCommandBuilder,
   EmbedBuilder,
-  ActionRowBuilder,
-  ButtonBuilder,
-  ButtonStyle,
   type ChatInputCommandInteraction,
 } from 'discord.js';
 import type { EmailConnector } from '../../agents/email-connector.js';
@@ -216,15 +213,8 @@ async function handleSemanticSearch(
     )
     .setTimestamp();
 
-  const row = new ActionRowBuilder<ButtonBuilder>()
-    .addComponents(
-      new ButtonBuilder()
-        .setCustomId('search_new')
-        .setLabel('🔍 New Search')
-        .setStyle(ButtonStyle.Primary),
-    );
-
-  await interaction.editReply({ embeds: [embed], components: [row] });
+  embed.setFooter({ text: 'Run /search keyword or /search semantic to start another search.' });
+  await interaction.editReply({ embeds: [embed] });
 }
 
 /** Account identity comes from the authenticated Discord user, never an injected connector. */

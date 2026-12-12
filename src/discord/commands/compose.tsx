@@ -1,4 +1,4 @@
-import { withDiscordInteraction, requireDiscordAccess, discordConnector } from '../access.js';
+import { withDiscordInteraction, requireDiscordAccess } from '../access.js';
 /**
  * /compose Slash Command
  *
@@ -10,9 +10,6 @@ import { withDiscordInteraction, requireDiscordAccess, discordConnector } from '
 import {
   SlashCommandBuilder,
   EmbedBuilder,
-  ActionRowBuilder,
-  ButtonBuilder,
-  ButtonStyle,
   type ChatInputCommandInteraction,
 } from 'discord.js';
 import type { EmailConnector, EmailDraft } from '../../agents/email-connector.js';
@@ -37,6 +34,9 @@ export const composeCommand = new SlashCommandBuilder()
           .setDescription('Email subject')
           .setRequired(false)
       )
+      .addStringOption(option =>
+        option.setName('body').setDescription('Draft body (up to 4000 characters)').setMaxLength(4000).setRequired(false)
+      )
   )
   .addSubcommand(subcommand =>
     subcommand
@@ -47,6 +47,9 @@ export const composeCommand = new SlashCommandBuilder()
           .setName('email_id')
           .setDescription('ID of the email to reply to')
           .setRequired(true)
+      )
+      .addStringOption(option =>
+        option.setName('body').setDescription('Draft body (up to 4000 characters)').setMaxLength(4000).setRequired(false)
       )
   )
   .addSubcommand(subcommand =>
@@ -81,6 +84,10 @@ export const composeCommand = new SlashCommandBuilder()
 
 // In-memory draft storage
 const userDrafts = new Map<string, EmailDraft>();
+
+function previewBody(body: string): string {
+  return body.length > 1000 ? `${body.slice(0, 997)}...` : body || '(empty)';
+}
 
 async function executeComposeCommandInternal(
   interaction: ChatInputCommandInteraction,
@@ -121,12 +128,13 @@ async function handleNewCompose(
 ): Promise<void> {
   const to = interaction.options.getString('to') ?? '';
   const subject = interaction.options.getString('subject') ?? '';
+  const body = interaction.options.getString('body') ?? '';
   const userId = interaction.user.id;
 
   const draft: EmailDraft = {
     to: to ? [{ email: to }] : [],
     subject,
-    body: '',
+    body,
   };
 
   userDrafts.set(requireDiscordAccess(userId, 'draft'), structuredClone(draft));
@@ -137,28 +145,11 @@ async function handleNewCompose(
     .addFields(
       { name: 'To', value: to || '(not set)', inline: true },
       { name: 'Subject', value: subject || '(no subject)', inline: true },
-      { name: 'Message', value: '(empty)', inline: false },
+      { name: 'Message', value: previewBody(body), inline: false },
     )
-    .setFooter({ text: 'Click "Edit" to write your message' });
+    .setFooter({ text: 'Unsent draft held in this session. Use /compose new with body: to revise; Discord sending is unavailable.' });
 
-  const row = new ActionRowBuilder<ButtonBuilder>()
-    .addComponents(
-      new ButtonBuilder()
-        .setCustomId('compose_edit')
-        .setLabel('✏️ Edit')
-        .setStyle(ButtonStyle.Primary),
-      new ButtonBuilder()
-        .setCustomId('compose_send')
-        .setLabel('📤 Send')
-        .setStyle(ButtonStyle.Success)
-        .setDisabled(!to),
-      new ButtonBuilder()
-        .setCustomId('compose_discard')
-        .setLabel('🗑️ Discard')
-        .setStyle(ButtonStyle.Danger),
-    );
-
-  await interaction.reply({ embeds: [embed], components: [row], ephemeral: true });
+  await interaction.reply({ embeds: [embed], ephemeral: true });
 }
 
 async function handleReply(
@@ -166,6 +157,7 @@ async function handleReply(
   emailConnector: EmailConnector
 ): Promise<void> {
   const emailId = interaction.options.getString('email_id', true);
+  const body = interaction.options.getString('body') ?? '';
   const userId = interaction.user.id;
 
   await interaction.deferReply({ ephemeral: true });
@@ -184,7 +176,7 @@ async function handleReply(
   const draft: EmailDraft = {
     to: [email.from],
     subject: `Re: ${email.subject}`,
-    body: '',
+    body,
     replyToMessageId: emailId,
     threadId: email.threadId,
   };
@@ -198,26 +190,11 @@ async function handleReply(
       { name: 'To', value: email.from.email, inline: true },
       { name: 'Subject', value: `Re: ${email.subject}`, inline: true },
       { name: 'Original From', value: email.from.name || email.from.email, inline: true },
+      { name: 'Draft body', value: previewBody(body), inline: false },
     )
-    .setFooter({ text: 'Click "Edit" to write your reply' });
+    .setFooter({ text: 'Unsent draft held in this session. Use /compose reply with body: to revise; Discord sending is unavailable.' });
 
-  const row = new ActionRowBuilder<ButtonBuilder>()
-    .addComponents(
-      new ButtonBuilder()
-        .setCustomId('compose_edit')
-        .setLabel('✏️ Edit Reply')
-        .setStyle(ButtonStyle.Primary),
-      new ButtonBuilder()
-        .setCustomId('compose_send')
-        .setLabel('📤 Send')
-        .setStyle(ButtonStyle.Success),
-      new ButtonBuilder()
-        .setCustomId('compose_discard')
-        .setLabel('❌ Cancel')
-        .setStyle(ButtonStyle.Secondary),
-    );
-
-  await interaction.editReply({ embeds: [embed], components: [row] });
+  await interaction.editReply({ embeds: [embed] });
 }
 
 async function handleAiCompose(
@@ -260,30 +237,9 @@ async function handleAiCompose(
       { name: 'Tone', value: tone, inline: true },
       { name: 'Message', value: truncatedBody || '(empty)', inline: false },
     )
-    .setFooter({ text: 'Review and edit as needed before sending' });
+    .setFooter({ text: 'Unsent draft held in this session. Rerun /compose ai to regenerate; Discord sending is unavailable.' });
 
-  const row = new ActionRowBuilder<ButtonBuilder>()
-    .addComponents(
-      new ButtonBuilder()
-        .setCustomId('compose_edit')
-        .setLabel('✏️ Edit')
-        .setStyle(ButtonStyle.Primary),
-      new ButtonBuilder()
-        .setCustomId('compose_send')
-        .setLabel('📤 Send')
-        .setStyle(ButtonStyle.Success)
-        .setDisabled(!to),
-      new ButtonBuilder()
-        .setCustomId('compose_regenerate')
-        .setLabel('🔄 Regenerate')
-        .setStyle(ButtonStyle.Secondary),
-      new ButtonBuilder()
-        .setCustomId('compose_discard')
-        .setLabel('🗑️ Discard')
-        .setStyle(ButtonStyle.Danger),
-    );
-
-  await interaction.editReply({ embeds: [embed], components: [row] });
+  await interaction.editReply({ embeds: [embed] });
 }
 
 /**
@@ -316,17 +272,12 @@ export function clearUserDraft(userId: string): void {
  */
 export async function sendUserDraft(
   userId: string,
-  _legacyConnector?: EmailConnector
+  _legacyConnector?: EmailConnector,
 ): Promise<string> {
   const draft = userDrafts.get(requireDiscordAccess(userId, 'draft'));
-  if (!draft) {
-    throw new Error('No draft to send');
-  }
-
+  if (!draft) throw new Error('No draft to send');
   requireDiscordAccess(userId, 'draft', 'send');
-  const messageId = await discordConnector(userId, 'draft', 'send').send(structuredClone(draft));
-  userDrafts.delete(requireDiscordAccess(userId, 'draft'));
-  return messageId;
+  throw new Error('Discord sending is unavailable until reviewed-draft and outbox support is implemented');
 }
 
 /** Account identity comes from the authenticated Discord user, never an injected connector. */

@@ -2,13 +2,15 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { MessageFlags, type ChatInputCommandInteraction, type Client } from 'discord.js';
+import { MessageFlags, type ButtonInteraction, type ChatInputCommandInteraction, type Client } from 'discord.js';
 const root = mkdtempSync(join(tmpdir(), 'intentmail-discord-access-'));
 const mask = process.umask();
 process.env.INTENTMAIL_DB_PATH = join(root, 'mail.db');
 process.env.INTENTMAIL_DISCORD_BINDINGS_FILE = join(root, 'bindings.json');
 const ai = vi.hoisted(() => ({ generate: vi.fn() }));
+const semantic = vi.hoisted(() => ({ search: vi.fn() }));
 vi.mock('../ai/draft-generator.js', () => ({ generateDraft: ai.generate }));
+vi.mock('../ai/semantic-search.js', () => ({ semanticSearch: semantic.search }));
 const { initDatabase, closeDatabase, getDatabase } = await import('../storage/database.js');
 const { runMigrations } = await import('../storage/migrations.js');
 const { issueAccessGrant, revokeAccessGrant } = await import('./access.js');
@@ -18,6 +20,7 @@ const { executeInboxCommand } = await import('../discord/commands/inbox.js');
 const { executeReadCommand } = await import('../discord/commands/read.js');
 const { executeSearchCommand } = await import('../discord/commands/search.js');
 const { executeComposeCommand, getUserDraft, updateUserDraft, clearUserDraft, sendUserDraft } = await import('../discord/commands/compose.js');
+const { handleUnavailableDiscordControl } = await import('../discord/index.js');
 const { NotificationManager } = await import('../discord/notifications.js');
 const { MockEmailConnector } = await import('../agents/email-connector.js');
 const { writeContentPolicy } = await import('./content-policy.js');
@@ -40,6 +43,18 @@ function interaction(user = userA, options: Record<string, unknown> = {}) {
     editReply: vi.fn(async (_payload: unknown) => undefined), followUp: vi.fn(async (_payload: unknown) => undefined),
   };
   return { value: state as unknown as ChatInputCommandInteraction, state };
+}
+function buttonInteraction(user: string, customId: string) {
+  const state = {
+    user: { id: user }, customId, deferred: false, replied: false,
+    reply: vi.fn(async (_payload: unknown) => { state.replied = true; }),
+  };
+  return { value: state as unknown as ButtonInteraction, state };
+}
+function expectNoComponents(request: ReturnType<typeof interaction>): void {
+  for (const calls of [request.state.reply.mock.calls, request.state.editReply.mock.calls]) {
+    for (const [payload] of calls) expect(payload).not.toHaveProperty('components');
+  }
 }
 beforeAll(async () => {
   vi.stubGlobal('fetch', vi.fn(() => { throw new Error('Unexpected network'); }));
@@ -91,6 +106,10 @@ describe('Discord boundaries with synthetic interactions and zero live transport
       const output = JSON.stringify(request.state.editReply.mock.calls);
       expect(output).toContain('allowed'); expect(output).not.toContain('forbidden');
       expect(request.state.editReply.mock.calls[0][0]).toMatchObject({ allowedMentions: { parse: [] } });
+      expectNoComponents(request);
+      if (handler === executeReadCommand && 'id' in opts && opts.id === '11') {
+        expect(output).toContain('Discord send, archive, star, and delete controls are unavailable');
+      }
     }
     expect(getDatabase().prepare('SELECT flags FROM emails WHERE id=11').get()).toEqual({ flags: '' });
     const other = interaction(userB, { id: '21' }); await executeReadCommand(other.value);
@@ -101,6 +120,48 @@ describe('Discord boundaries with synthetic interactions and zero live transport
       expect(output).toContain('Request failed'); expect(output).not.toContain('forbidden');
     }
   });
+  it('removes rendered controls and retires stale or foreign component IDs ephemerally', async () => {
+    const addInboxFixture = getDatabase().prepare(`INSERT INTO emails
+      (id,account_id,provider_message_id,thread_id,from_address,to_addresses,subject,body_text,snippet,date,flags,labels)
+      VALUES(?,1,?,'inbox-fixture','a@example.invalid','[]',?,'fixture body','fixture snippet',?,'','["INBOX"]')`);
+    for (let id = 101; id <= 110; id++) addInboxFixture.run(id, `a-${id}`, `fixture-${id}`, `2026-02-${String(id - 100).padStart(2, '0')}`);
+    const firstPage = interaction(userA);
+    await executeInboxCommand(firstPage.value);
+    expectNoComponents(firstPage);
+    const firstEmbed = (firstPage.state.editReply.mock.calls[0][0] as { embeds: Array<{ toJSON(): { fields?: Array<{ name: string; value: string }> } }> }).embeds[0].toJSON();
+    const nextPage = firstEmbed.fields?.find(field => field.name === 'Next page')?.value;
+    expect(nextPage).toMatch(/^\/inbox cursor:/);
+    const cursorPage = interaction(userA, { cursor: nextPage!.slice('/inbox cursor:'.length) });
+    await executeInboxCommand(cursorPage.value);
+    expectNoComponents(cursorPage);
+    const cursorOutput = JSON.stringify(cursorPage.state.editReply.mock.calls);
+    expect(cursorOutput).toContain('ID: 11');
+    expect(cursorOutput).not.toContain('forbidden');
+
+    bind(userA, 1, ['read', 'ai']);
+    semantic.search.mockResolvedValueOnce({ results: [{
+      email: { id: '11', from: { name: 'Allowed Sender', address: 'a@example.invalid' }, subject: 'allowed subject', date: '2026-01-01' },
+      snippet: 'allowed snippet', relevanceScore: 0.9,
+    }] });
+    const semanticRequest = interaction(userA, { subcommand: 'semantic', query: 'fixture' });
+    await executeSearchCommand(semanticRequest.value);
+    expectNoComponents(semanticRequest);
+    expect(JSON.stringify(semanticRequest.state.editReply.mock.calls)).toContain('Run /search');
+
+    const staleForeign = buttonInteraction(userB, 'delete_11');
+    await handleUnavailableDiscordControl(staleForeign.value);
+    expect(staleForeign.state.reply).toHaveBeenCalledWith(expect.objectContaining({
+      content: expect.stringContaining('expired or unavailable'), flags: MessageFlags.Ephemeral,
+    }));
+    const grant = bind(userA, 1, ['read', 'draft', 'send']);
+    revokeAccessGrant(grant.grant.id);
+    const staleRevoked = buttonInteraction(userA, 'compose_send');
+    await handleUnavailableDiscordControl(staleRevoked.value);
+    expect(staleRevoked.state.reply).toHaveBeenCalledWith(expect.objectContaining({
+      content: 'This control is unavailable.', flags: MessageFlags.Ephemeral,
+    }));
+    bind(userA);
+  });
   it('requires separate draft/AI grants, isolates draft helpers, and rejects direct or cross-principal send calls', async () => {
     const readOnly = interaction(); await expect(executeComposeCommand(readOnly.value)).rejects.toThrow('Access denied');
     const semantic = interaction(userA, { subcommand: 'semantic', query: 'project' });
@@ -110,6 +171,8 @@ describe('Discord boundaries with synthetic interactions and zero live transport
     await expect(executeComposeCommand(aiRequest.value)).rejects.toThrow('Access denied'); expect(ai.generate).not.toHaveBeenCalled();
     const draftRequest = interaction(userA, { to: 'recipient@example.invalid', subject: 'fixture draft' });
     await executeComposeCommand(draftRequest.value);
+    expectNoComponents(draftRequest);
+    expect(JSON.stringify(draftRequest.state.reply.mock.calls)).toContain('Discord sending is unavailable');
     expect(() => getUserDraft(userA)).toThrow('Access denied');
     await withDiscordUser(userA, ['draft'], async () => {
       expect(getUserDraft(userA)?.subject).toBe('fixture draft');
@@ -126,9 +189,10 @@ describe('Discord boundaries with synthetic interactions and zero live transport
     await withDiscordUser(userA, ['draft', 'send'], async () => {
       const injected = new MockEmailConnector(); const send = vi.spyOn(injected, 'send');
       updateUserDraft(userA, { body: 'synthetic send boundary fixture' });
-      // The real IMAP archive cannot send; an injected demo connector must not manufacture success.
-      await expect(sendUserDraft(userA, injected)).rejects.toThrow('Provider submission failed');
-      expect(send).not.toHaveBeenCalled(); expect(getUserDraft(userA)?.subject).toBe('bound draft');
+      const bodyBeforeSend = getUserDraft(userA)?.body;
+      // Discord sending stays unavailable until durable reviewed-draft/outbox support exists.
+      await expect(sendUserDraft(userA, injected)).rejects.toThrow('Discord sending is unavailable');
+      expect(send).not.toHaveBeenCalled(); expect(getUserDraft(userA)).toMatchObject({ subject: 'bound draft', body: bodyBeforeSend });
       clearUserDraft(userA);
     });
     bind(userA);
