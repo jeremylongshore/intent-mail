@@ -6,6 +6,9 @@ import { createHash } from 'node:crypto';
 
 const root = mkdtempSync(join(tmpdir(), 'intentmail-open-format-'));
 const mask = process.umask(); process.env.INTENTMAIL_DB_PATH = join(root, 'mail.db');
+delete process.env.INTENTMAIL_MASTER_KEY_FILE;
+delete process.env.INTENTMAIL_MASTER_KEY_REFERENCE_FILE;
+process.env.INTENTMAIL_MASTER_KEY = 'c'.repeat(64);
 const { initDatabase, closeDatabase } = await import('./database.js');
 const { runMigrations } = await import('./migrations.js');
 const { createAccount } = await import('./services/account-storage.js');
