@@ -127,10 +127,14 @@ export class ArchiveEmailConnector implements EmailConnector {
     const account = getAccountById(accountId);
     if (!account) throw new AccessDeniedError();
     assertDraftFromIdentity(draft, account.email);
+    const reply = draft.replyToMessageId ? getEmailById(localId(draft.replyToMessageId)) : undefined;
+    if (draft.replyToMessageId && !reply) throw new AccessDeniedError();
+    const replyMessageId = reply?.rawHeaders?.['message-id'];
+    const references = [reply?.references, replyMessageId].filter((value): value is string => Boolean(value)).join(' ');
     return MailSendInputSchema.parse({ accountId, to: draft.to.map(a => ({ address: a.email, name: a.name })),
       cc: draft.cc?.map(a => ({ address: a.email, name: a.name })), bcc: draft.bcc?.map(a => ({ address: a.email, name: a.name })),
-      subject: draft.subject, bodyText: draft.body, bodyHtml: draft.bodyHtml, inReplyTo: draft.replyToMessageId,
-      threadId: draft.threadId, attachments: draft.attachments?.map(a => {
+      subject: draft.subject, bodyText: draft.body, bodyHtml: draft.bodyHtml, inReplyTo: replyMessageId,
+      references: references || undefined, threadId: reply?.threadId ?? draft.threadId, attachments: draft.attachments?.map(a => {
         if (!a.content) throw new Error('Attachment content is required');
         return { filename: a.filename, mimeType: a.mimeType, content: a.content, contentId: a.id };
       }),
