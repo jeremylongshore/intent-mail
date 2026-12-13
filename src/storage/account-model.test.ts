@@ -61,7 +61,7 @@ describe('v0.5.1 account migration', () => {
     const manifest = JSON.parse(readFileSync(join(temp, 'migration-snapshots', snapshots[0]!), 'utf8')) as {
       fromVersion: number; toVersion: number; databaseSnapshot: string; integrity: string; scope: string;
     };
-    expect(manifest).toMatchObject({ fromVersion: 6, toVersion: 25, integrity: 'ok' });
+    expect(manifest).toMatchObject({ fromVersion: 6, toVersion: 28, integrity: 'ok' });
     expect(manifest.scope).toContain('database only');
     const backup = new Database(manifest.databaseSnapshot, { readonly: true, fileMustExist: true });
     try {

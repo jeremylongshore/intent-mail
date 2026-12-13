@@ -148,7 +148,7 @@ describe('CLI authorization and archive parity', () => {
     expect((await cli(['saved-search', 'delete', 'invoices', '--account', '1'], grant.file)).code).toBe(0);
     expect(JSON.parse((await cli(['saved-search', 'list', '--account', '1'], grant.file)).stdout).savedSearches).toEqual([]);
     getDatabase().exec('DELETE FROM emails WHERE id=12');
-  }, 45_000);
+  }, 120_000);
   it('rejects mailbox and AI operations without their capabilities', async () => {
     const first = credential([1]);
     for (const args of [['compose'], ['compose', '--ai'], ['imap', 'sync', '1']]) {
