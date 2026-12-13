@@ -7,8 +7,8 @@
  * E2: Discord Integration (DUI)
  */
 
-import { readDiscordBindings } from './access.js';
-import { Events, type ChatInputCommandInteraction } from 'discord.js';
+import { readDiscordBindings, withDiscordUser } from './access.js';
+import { Events, MessageFlags, type ButtonInteraction, type ModalSubmitInteraction, type ChatInputCommandInteraction } from 'discord.js';
 import {
   initializeBot,
   registerCommands,
@@ -25,6 +25,31 @@ export interface DiscordIntegration {
   bot: DiscordBot;
   notificationManager: NotificationManager;
   shutdown: () => Promise<void>;
+}
+
+/** Safely retire component IDs emitted by older bot versions. No component performs mail actions. */
+export async function handleUnavailableDiscordControl(
+  interaction: ButtonInteraction | ModalSubmitInteraction,
+): Promise<void> {
+  if (interaction.replied || interaction.deferred) return;
+  const response = {
+    content: 'This control is expired or unavailable. Use /inbox, /search, /read, or /compose instead.',
+    flags: MessageFlags.Ephemeral as const,
+    allowedMentions: { parse: [] as const },
+  };
+  try {
+    await withDiscordUser(interaction.user.id, [], async () => { await interaction.reply(response); });
+  } catch {
+    if (!interaction.replied && !interaction.deferred) {
+      try {
+        await interaction.reply({
+          content: 'This control is unavailable.',
+          flags: MessageFlags.Ephemeral,
+          allowedMentions: { parse: [] },
+        });
+      } catch { /* The interaction token may have expired. */ }
+    }
+  }
 }
 
 /**
@@ -55,7 +80,10 @@ export async function initializeDiscord(
 
   // Set up interaction handler
   bot.client.on(Events.InteractionCreate, async (interaction) => {
-    if (!interaction.isChatInputCommand()) return;
+    if (!interaction.isChatInputCommand()) {
+      if (interaction.isButton() || interaction.isModalSubmit()) await handleUnavailableDiscordControl(interaction);
+      return;
+    }
 
     const commandName = interaction.commandName;
 
