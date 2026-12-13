@@ -11,6 +11,7 @@ export const ImapSyncOptionsSchema = z.object({
     include: z.array(z.string().min(1).max(2048)).max(10000).optional(),
     exclude: z.array(z.string().min(1).max(2048)).max(10000).default([]),
   }).strict().optional(),
+  aliases: z.array(z.string().email().max(320)).max(50).default([]),
   pageSize: z.number().int().min(1).max(100).default(50),
   uidWindow: z.number().int().min(1).max(10000).default(1000),
   maxPages: z.number().int().min(1).max(1000).default(20),

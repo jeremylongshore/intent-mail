@@ -21,6 +21,9 @@ IMAP_PASSWORD_SOPS_KEY=IMAP_PASSWORD
 untrusted certificates are rejected. See the [ImapFlow TLS options](https://imapflow.com/docs/api/imapflow-client/).
 Programmatic configurations can provide a custom CA certificate without
 disabling certificate verification.
+The account setup commands classify rejected login, certificate trust failure
+and unavailable host separately while returning only fixed redacted messages;
+see the [setup workflow](278-DR-GUID-incremental-imap-archive.md).
 
 The SOPS document must contain the selected top-level string key. JSON, YAML
 and dotenv files are supported. The installed `sops` executable and its
