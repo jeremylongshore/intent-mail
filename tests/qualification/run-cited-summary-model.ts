@@ -68,7 +68,7 @@ try {
     }
   }
 
-  globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+  globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => {
     if (interrupted) throw new Error('Synthetic model evaluation interrupted');
     const target = input instanceof Request ? input.url : String(input);
     let origin: string;
