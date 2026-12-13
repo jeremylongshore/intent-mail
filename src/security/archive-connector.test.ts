@@ -82,7 +82,7 @@ describe('callbacks over the scoped archive', () => {
       bcc: [{ email: 'blind@example.invalid' }], subject: 'Résumé — café', body: 'Synthetic body',
       bodyHtml: '<p>Synthetic body</p>', attachments: [{ id: 'part-1', filename: 'fixture.txt', mimeType: 'text/plain', size: 9,
         content: Buffer.from('synthetic').toString('base64') }] };
-    expect(await writer.createDraft(draft)).toBe('draft-id');
+    expect(await writer.createDraft({ ...draft, from: 'A@example.invalid' })).toBe('draft-id');
     const raw = Buffer.from(effects.createDraft.mock.calls[0][0], 'base64url').toString('utf8');
     expect(raw).toContain('From: a@example.invalid'); expect(raw).toContain('To: recipient@example.invalid');
     expect(raw).toContain('Cc: copy@example.invalid'); expect(raw).toContain('Bcc: blind@example.invalid');
@@ -91,6 +91,10 @@ describe('callbacks over the scoped archive', () => {
     expect(effects.updateDraft).toHaveBeenCalledWith('draft-id', expect.any(String));
     expect(effects.deleteDraft).toHaveBeenCalledWith('draft-id');
     expect(effects.send).not.toHaveBeenCalled();
+    const beforeUnauthorizedAlias = effects.createDraft.mock.calls.length;
+    await expect(writer.createDraft({ ...draft, from: 'alias@example.invalid' })).rejects.toThrow('not authorized for this account');
+    expect(effects.createDraft).toHaveBeenCalledTimes(beforeUnauthorizedAlias);
+    await expect(openArchiveConnector({ credentialFile: fileA, accountId: 2 })).rejects.toThrow('Access denied');
   });
 
   it('rereads credentials at callback time, rejects revoked in-flight results, and checks AI separately', async () => {

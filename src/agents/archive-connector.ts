@@ -1,5 +1,5 @@
 /** The CLI/chat-facing account-bound adapter over the same archive as MCP and HTTP. */
-import type { EmailConnector, Email, EmailDraft, EmailThread, EmailSearchOptions, EmailSearchResult } from './email-connector.js';
+import { assertDraftFromIdentity, type EmailConnector, type Email, type EmailDraft, type EmailThread, type EmailSearchOptions, type EmailSearchResult } from './email-connector.js';
 import { EmailFlag, type Email as StoredEmail } from '../types/email.js';
 import { AccessDeniedError, requireAccess, requireAccount, withAccessToken } from '../security/access.js';
 import type { ClientAudience } from '../security/content-policy.js';
@@ -124,6 +124,9 @@ export class ArchiveEmailConnector implements EmailConnector {
     return client;
   }
   private validatedDraft(accountId: number, draft: EmailDraft) {
+    const account = getAccountById(accountId);
+    if (!account) throw new AccessDeniedError();
+    assertDraftFromIdentity(draft, account.email);
     return MailSendInputSchema.parse({ accountId, to: draft.to.map(a => ({ address: a.email, name: a.name })),
       cc: draft.cc?.map(a => ({ address: a.email, name: a.name })), bcc: draft.bcc?.map(a => ({ address: a.email, name: a.name })),
       subject: draft.subject, bodyText: draft.body, bodyHtml: draft.bodyHtml, inReplyTo: draft.replyToMessageId,

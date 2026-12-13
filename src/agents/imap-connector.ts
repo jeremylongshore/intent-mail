@@ -9,6 +9,7 @@ import type { ImapFlow } from 'imapflow';
 import { connectImapSession } from '../connectors/imap-session.js';
 import { createTransport, Transporter } from 'nodemailer';
 import { imapConfigFromEnv, resolveImapSecret, validateImapConfig, type ImapConfig } from '../connectors/imap-config.js';
+import { assertDraftFromIdentity } from './email-connector.js';
 import type {
   EmailConnector,
   Email,
@@ -242,6 +243,7 @@ export class ImapEmailConnector implements EmailConnector {
   async createDraft(draft: EmailDraft): Promise<string> {
     this.requireWrite();
     if (!this.client) throw new Error('Not connected');
+    assertDraftFromIdentity(draft, this.userEmail);
 
     const raw = this.buildRawEmail(draft);
     const result = await this.client.append('[Gmail]/Drafts', raw, ['\\Draft']);
@@ -254,6 +256,7 @@ export class ImapEmailConnector implements EmailConnector {
 
   async updateDraft(draftId: string, draft: EmailDraft): Promise<void> {
     this.requireWrite();
+    assertDraftFromIdentity(draft, this.userEmail);
     await this.deleteDraft(draftId);
     await this.createDraft(draft);
   }
