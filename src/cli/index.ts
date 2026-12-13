@@ -198,6 +198,17 @@ program.command('runtime-check <accountId>').description('Validate unattended co
     try { runMigrations(); console.log(JSON.stringify(await checkCollectorRuntime(Number(accountId)))); }
     finally { closeDatabase(); }
   });
+program.command('disk-preflight').description('Check private archive filesystem free space before unattended startup')
+  .action(async () => {
+    const { statfsSync } = await import('node:fs');
+    const { DATA_DIR } = await import('../config.js');
+    const required = Number(process.env.INTENTMAIL_MIN_FREE_BYTES ?? 1_073_741_824);
+    if (!Number.isSafeInteger(required) || required < 1_048_576) throw new Error('Invalid archive free-space threshold');
+    const filesystem = statfsSync(DATA_DIR);
+    const availableBytes = filesystem.bavail * filesystem.bsize;
+    if (!Number.isSafeInteger(availableBytes) || availableBytes < required) throw new Error('Insufficient archive free space');
+    console.log(JSON.stringify({ ready: true, availableBytes, requiredBytes: required }));
+  });
 program.command('diagnostics').description('Print an owner-only support receipt with no mail, identities, secrets or paths')
   .action(async () => {
     const { initDatabase, closeDatabase } = await import('../storage/database.js');

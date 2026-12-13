@@ -494,6 +494,7 @@ deploy pipeline.
 - **Local:** `npm ci && npm run build`, then `intentmail serve` (or wire it into
   your Claude Code / Claude Desktop config — see "Use as a Claude Code plugin").
 - **Docker:** see the [Docker Guide](000-docs/003-OD-DEPL-docker-deployment.md).
+- **SSH-first IMAP service:** see the [systemd collector guide](000-docs/304-OD-DEPL-ssh-first-systemd-service.md) and unit in `deploy/systemd/`.
 
 ---
 
