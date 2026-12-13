@@ -50,4 +50,3 @@ process.on('message', async (request: Request) => {
   catch { process.send?.({ status: 'failed', diagnostic: 'EXTRACTOR_FAILED' } satisfies Result); }
   finally { process.disconnect?.(); }
 });
-

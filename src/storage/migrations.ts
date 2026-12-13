@@ -14,6 +14,7 @@ import { GRAPH_RECOVERY_SCHEMA } from './schema-v22.js';
 import { HEALTH_OBSERVATIONS_SCHEMA } from './schema-v23.js';
 import { ARCHIVE_RETENTION_SCHEMA } from './schema-v24.js';
 import { ARCHIVE_PURGE_SCHEMA } from './schema-v25.js';
+import { PROVIDER_ACTION_RECEIPTS_SCHEMA } from './schema-v27.js';
 import { ATTACHMENT_TEXT_SCHEMA } from './schema-v26.js';
 
 /**
@@ -413,6 +414,7 @@ migrations.push({ version: 23, name: 'content_free_health_observations', checksu
 migrations.push({ version: 24, name: 'independent_archive_retention', checksum: '', up: ARCHIVE_RETENTION_SCHEMA });
 migrations.push({ version: 25, name: 'recoverable_local_archive_purge', checksum: '', up: ARCHIVE_PURGE_SCHEMA });
 migrations.push({ version: 26, name: 'bounded_attachment_text_index', checksum: '', up: ATTACHMENT_TEXT_SCHEMA });
+migrations.push({ version: 27, name: 'content_free_provider_action_receipts', checksum: '', up: PROVIDER_ACTION_RECEIPTS_SCHEMA });
 
 // Calculate checksums for all migrations
 migrations.forEach((migration) => {

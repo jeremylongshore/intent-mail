@@ -23,6 +23,7 @@ const svc = vi.hoisted(() => ({
   archiveAction: vi.fn(),
   stageDeleteAction: vi.fn(),
   unsubscribeAction: vi.fn(),
+  previewEmailAction: vi.fn(),
 }));
 
 vi.mock('../../connectors/email-actions.js', () => svc);
@@ -65,6 +66,13 @@ describe('mail_action routing', () => {
     expect(svc.archiveAction).toHaveBeenCalledWith(7);
     expect(out.newState).toMatchObject({ emailId: 7 });
     expect(out.success).toBe(true);
+  });
+  it('dry run previews without calling any provider-write action', async () => {
+    svc.previewEmailAction.mockReturnValue({ ...STATE, labels: [], receiptId: undefined });
+    const out = parse(await mailActionToolAuthorized({ emailId: 7, op: 'archive', dryRun: true }));
+    expect(out).toMatchObject({ success: true, dryRun: true, newState: { labels: [] } });
+    expect(svc.previewEmailAction).toHaveBeenCalledWith(7, 'archive', expect.objectContaining({ dryRun: true }));
+    expect(svc.archiveAction).not.toHaveBeenCalled();
   });
   it('does not disclose provider credentials in thrown messages or nested causes', async () => {
     svc.archiveAction.mockRejectedValueOnce(Object.assign(new Error('ACCESS_TOKEN_CANARY'), {

@@ -55,6 +55,8 @@ import { mailMoveTool } from './tools/mail-move.js';
 import { mailListFoldersTool } from './tools/mail-list-folders.js';
 import { mailDailyDigestTool } from './tools/mail-daily-digest.js';
 import { mailActionTool } from './tools/mail-action.js';
+import { mailActionReceiptsTool } from './tools/mail-action-receipts.js';
+import { mailActionBatchTool } from './tools/mail-action-batch.js';
 import { mailListContextsTool } from './tools/mail-list-contexts.js';
 
 export const allTools = [
@@ -115,5 +117,7 @@ export const allTools = [
   mailListFoldersTool,
   mailDailyDigestTool,
   mailActionTool,
+  mailActionReceiptsTool,
+  mailActionBatchTool,
   mailListContextsTool,
 ];

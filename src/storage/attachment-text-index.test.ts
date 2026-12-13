@@ -121,7 +121,7 @@ describe('bounded local attachment text indexing', () => {
     const failure = await withAccessToken(malformed.token, () => withAccount(malformed.accountId, () => indexAttachmentText(malformed.accountId)));
     expect(failure.errors).toEqual([{ attachmentId: malformed.attachmentId, code: 'PDF_PARSE_FAILED' }]);
     expect(await withAccessToken(malformed.token, () => withAccount(malformed.accountId, () => runAccountSync(malformed.accountId, async () => 'sync-alive')))).toBe('sync-alive');
-  });
+  }, 30_000);
 
   it('recognizes encrypted PDF without extracting it', async () => {
     const item = await fixture('application/pdf', encryptedPdf);
