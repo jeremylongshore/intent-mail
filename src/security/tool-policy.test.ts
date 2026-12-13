@@ -152,6 +152,8 @@ describe('every exported MCP handler', () => {
     writeFileSync(join(root, 'exports', 'forbidden-account.parquet'), 'synthetic private file', { mode: 0o600 });
     const summary = body(await call('mail_analytics_summary', { syncFirst: true, sections: ['storage', 'topSenders', 'domains', 'labels', 'volume', 'unread'] }));
     expect(summary.storage.totalEmails).toBe(2); expect(JSON.stringify(summary)).not.toContain('forbidden');
+    const openExport = body(await call('mail_export_open_format', { format: 'eml' }, ownerToken));
+    expect(openExport).toMatchObject({ format: 'eml', exportedOriginals: 0, coverage: { normalizedEmails: 2, withoutPreservedSource: 2 } });
     const exported = body(await call('mail_export_parquet', { type: 'both' }, ownerToken));
     expect(JSON.stringify(exported)).not.toContain('forbidden-account');
     expect(exported.existingExports).toHaveLength(1);
