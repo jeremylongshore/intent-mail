@@ -134,6 +134,24 @@ beforeAll(async () => {
 });
 afterAll(() => { closeDatabase(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); process.umask(mask); rmSync(root, { recursive: true, force: true }); });
 
+it('advances current-cycle coverage on repeated deltas while bounded turns stay partial', async () => {
+  const f = fixture([message('cycle-one'), message('cycle-two')]); await f.finish();
+  const first = f.job().state.cycle;
+  expect(accountHealth(f.account.id).coverage.state).toBe('complete');
+  const ids = listSourceArchives(f.account.id).items.map(s => s.id);
+  const turn = await f.run({ maxMessages: 1 }); expect(turn.caughtUp).toBe(false);
+  expect(f.job().state.cycle).not.toBe(first);
+  expect(accountHealth(f.account.id).coverage.state).toBe('partial');
+  await f.finish();
+  expect(f.cursor()!.cursor).toMatchObject({ cycle: f.job().state.cycle, phase: 'delta' });
+  expect(accountHealth(f.account.id).coverage.state).toBe('complete');
+  expect(listSourceArchives(f.account.id).items.map(s => s.id)).toEqual(ids);
+  const second = f.job().state.cycle;
+  await f.finish(); expect(f.job().state.cycle).not.toBe(second);
+  expect(accountHealth(f.account.id).coverage.state).toBe('complete');
+  expect(listSourceArchives(f.account.id).items.map(s => s.id)).toEqual(ids);
+});
+
 describe('folder-scoped Graph archive qualification', () => {
   it('purges a historical copy, redacts its recovery evidence and continues collecting the retained canonical copy', async () => {
     const { purgeFixtureArchive } = await import('../../../tests/helpers/archive-purge.js');

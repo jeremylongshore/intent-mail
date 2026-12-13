@@ -21,11 +21,13 @@ export function testTls() {
 export async function imapServer(credentials: { key: Buffer; cert: Buffer }, supportsIdle = true) {
   const boxes = new Map<string, TestMailbox>([['INBOX', { epoch: 1, next: 1, messages: [] }], ['Sent', { epoch: 2, next: 1, messages: [] }]]);
   const commands: Array<{ verb: string; folder?: string; args: string }> = [];
+  const failures: Array<{ folder?: string; uid: number }> = [];
   const peers = new Set<{ socket: tls.TLSSocket; folder?: string; idleTag?: string }>();
   let denyLogin = false;
   let failUid: number | undefined;
   let removeUid: number | undefined;
   const server = tls.createServer(credentials, socket => {
+    socket.setNoDelay(true); // Multi-chunk literal replies must not pay a delayed ACK per synthetic message.
     const peer = { socket } as { socket: tls.TLSSocket; folder?: string; idleTag?: string };
     peers.add(peer);
     socket.on('error', () => socket.destroy()); socket.on('close', () => peers.delete(peer));
@@ -74,7 +76,7 @@ export async function imapServer(credentials: { key: Buffer; cert: Buffer }, sup
             const ranges = args.split(' ')[0].split(',').map(part => part.split(':').map(Number));
             const matches = (uid: number) => ranges.some(([a, b]) => uid >= a && uid <= (b ?? a));
             const box = boxes.get(peer.folder!)!;
-            if (failUid !== undefined && matches(failUid)) { failUid = undefined; socket.write(`${tag} NO temporary fixture failure\r\n`); break; }
+            if (failUid !== undefined && matches(failUid)) { failures.push({ folder: peer.folder, uid: failUid }); failUid = undefined; socket.write(`${tag} NO temporary fixture failure\r\n`); break; }
             if (removeUid !== undefined && matches(removeUid)) { box.messages = box.messages.filter(m => m.uid !== removeUid); removeUid = undefined; }
             for (const message of box.messages.filter(m => matches(m.uid))) {
               const uid = message.uid;
@@ -102,7 +104,7 @@ export async function imapServer(credentials: { key: Buffer; cert: Buffer }, sup
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   return {
     rejectLogin: (deny = true) => { denyLogin = deny; },
-    port: (server.address() as AddressInfo).port, boxes, commands, connections: () => peers.size,
+    port: (server.address() as AddressInfo).port, boxes, commands, failures, connections: () => peers.size,
     failNextFetch: (uid: number) => { failUid = uid; }, removeBeforeFetch: (uid: number) => { removeUid = uid; },
     append: (folder: string, subject: string, date = new Date(), raw?: Buffer) => {
       const box = boxes.get(folder)!; const message = { uid: box.next++, raw: raw ?? rawMessage(subject), date, flags: [] };

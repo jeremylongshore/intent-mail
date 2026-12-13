@@ -96,6 +96,13 @@ program.command('doctor <accountId>').alias('status')
     await showHealth(Number(accountId));
   });
 const archive = program.command('archive').description('Inspect and read preserved originals from private local storage');
+archive.command('smoke-provider <accountId>').description('Run one consented live read-only sync turn and save a private receipt; updates the local archive')
+  .requiredOption('--consent-reference <reference>', 'Owner approval reference (6–128 letters, digits, dots, underscores or hyphens)')
+  .requiredOption('--receipt <path>', 'New private receipt outside Git; never overwritten')
+  .option('--max-messages <count>', 'Message work budget, 1–100', '10').option('--max-seconds <seconds>', 'Time budget, 1–60', '30')
+  .action(async (accountId: string, options: { consentReference: string; receipt: string; maxMessages: string; maxSeconds: string }) => {
+    const { smokeProvider } = await import('./commands/provider-smoke.js'); await smokeProvider(Number(accountId), options);
+  });
 archive.command('snapshot <destination>').description('Create a private consistent local archive bundle for encryption and backup tooling')
   .action(async (destination: string) => {
     const { initDatabase, closeDatabase } = await import('../storage/database.js');
