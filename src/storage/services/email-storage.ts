@@ -373,11 +373,12 @@ export function deleteEmail(id: number): never {
 /**
  * Get emails by thread ID
  */
-export function getEmailsByThreadId(threadId: string): Email[] {
+export function getEmailsByThreadId(threadId: string, accountId?: number): Email[] {
   const db = getDatabase();
-
-  const stmt = db.prepare(`SELECT * FROM emails WHERE thread_id = ? AND ${accountScopeSql()} ORDER BY date ASC`);
-  const rows = stmt.all(threadId) as EmailRow[];
+  const scopedAccountId = storageAccountId(accountId);
+  const scope = scopedAccountId === undefined ? accountScopeSql() : 'account_id = ?';
+  const stmt = db.prepare(`SELECT * FROM emails WHERE thread_id = ? AND ${scope} ORDER BY date ASC, id ASC`);
+  const rows = stmt.all(...(scopedAccountId === undefined ? [threadId] : [threadId, scopedAccountId])) as EmailRow[];
 
   return rows.map(rowToEmail);
 }
@@ -385,11 +386,12 @@ export function getEmailsByThreadId(threadId: string): Email[] {
 /**
  * Get thread size (count of emails in thread)
  */
-export function getThreadSize(threadId: string): number {
+export function getThreadSize(threadId: string, accountId?: number): number {
   const db = getDatabase();
-
-  const stmt = db.prepare(`SELECT COUNT(*) as count FROM emails WHERE thread_id = ? AND ${accountScopeSql()}`);
-  const result = stmt.get(threadId) as { count: number };
+  const scopedAccountId = storageAccountId(accountId);
+  const scope = scopedAccountId === undefined ? accountScopeSql() : 'account_id = ?';
+  const stmt = db.prepare(`SELECT COUNT(*) as count FROM emails WHERE thread_id = ? AND ${scope}`);
+  const result = stmt.get(...(scopedAccountId === undefined ? [threadId] : [threadId, scopedAccountId])) as { count: number };
 
   return result.count;
 }

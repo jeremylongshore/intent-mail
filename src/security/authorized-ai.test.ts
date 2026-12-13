@@ -86,8 +86,20 @@ describe('authorized AI operations retain account boundaries', () => {
     } finally { db.prepare('UPDATE emails SET body_text=? WHERE id=11').run(original.body_text); }
   });
   it('summarizes a message, shared thread and batch without disclosing another account', async () => {
-    for (const args of [{ emailId: 11 }, { threadId: 'shared' }, { emailIds: [11, 12], includeActionItems: false }]) {
-      const result = await call('mail_summarize', args);
+    const single = await call('mail_summarize', { emailId: 11 });
+    expect(single.summary.citations.every((citation: { sources: Array<{ emailId: number; accountId: number }> }) =>
+      citation.sources.length === 1 && citation.sources[0].emailId === 11 && citation.sources[0].accountId === 1)).toBe(true);
+
+    const thread = await call('mail_summarize', { threadId: 'shared' });
+    expect(thread.summary.citations.every((citation: { sources: Array<{ emailId: number; accountId: number }> }) =>
+      citation.sources.map(source => source.emailId).join(',') === '11,12' && citation.sources.every(source => source.accountId === 1))).toBe(true);
+
+    const batch = await call('mail_summarize', { emailIds: [11, 12], includeActionItems: false });
+    expect(batch.summaries).toHaveLength(2);
+    expect(batch.summaries.every((item: { emailId: number; summary: { citations: Array<{ sources: Array<{ emailId: number; accountId: number }> }> } }) =>
+      item.summary.citations.every(citation => citation.sources.length === 1 && citation.sources[0].emailId === item.emailId && citation.sources[0].accountId === 1))).toBe(true);
+
+    for (const result of [single, thread, batch]) {
       expect(JSON.stringify(result)).toContain('Synthetic meeting');
       expect(JSON.stringify(result)).not.toContain('FORBIDDEN');
     }

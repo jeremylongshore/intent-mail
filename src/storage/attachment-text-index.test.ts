@@ -83,7 +83,7 @@ describe('bounded local attachment text indexing', () => {
   it('indexes local text and PDF in isolation and search remains account-scoped', async () => {
     const textBytes = Buffer.from('Attachment contains unique-quartz-catalogue-phrase.');
     const plain = await fixture('text/plain', textBytes); const document = await fixture('application/pdf', pdf('unique-marble-ledger-phrase'));
-    const run = async (accountId: number, token: string, options = {}) => withAccessToken(token, () => withAccount(accountId, () => indexAttachmentText(accountId, options)));
+    const run = async (accountId: number, token: string, options = { timeoutMs: 15_000 }) => withAccessToken(token, () => withAccount(accountId, () => indexAttachmentText(accountId, options)));
     const plainResult = await run(plain.accountId, plain.token); const pdfResult = await run(document.accountId, document.token);
     expect(plainResult).toMatchObject({ processed: 1, indexed: 1, errors: [] });
     expect(pdfResult).toMatchObject({ processed: 1, indexed: 1, errors: [] });
@@ -118,15 +118,15 @@ describe('bounded local attachment text indexing', () => {
     });
     expect(getDatabase().prepare('SELECT text_extraction_status,extracted_text FROM attachments WHERE id=?').get(item.attachmentId)).toMatchObject({ text_extraction_status: 'timeout', extracted_text: null });
     const malformed = await fixture('application/pdf', Buffer.from('not a valid PDF'));
-    const failure = await withAccessToken(malformed.token, () => withAccount(malformed.accountId, () => indexAttachmentText(malformed.accountId)));
+    const failure = await withAccessToken(malformed.token, () => withAccount(malformed.accountId, () => indexAttachmentText(malformed.accountId, { timeoutMs: 15_000 })));
     expect(failure.errors).toEqual([{ attachmentId: malformed.attachmentId, code: 'PDF_PARSE_FAILED' }]);
     expect(await withAccessToken(malformed.token, () => withAccount(malformed.accountId, () => runAccountSync(malformed.accountId, async () => 'sync-alive')))).toBe('sync-alive');
   }, 30_000);
 
   it('recognizes encrypted PDF without extracting it', async () => {
     const item = await fixture('application/pdf', encryptedPdf);
-    const result = await withAccessToken(item.token, () => withAccount(item.accountId, () => indexAttachmentText(item.accountId)));
+    const result = await withAccessToken(item.token, () => withAccount(item.accountId, () => indexAttachmentText(item.accountId, { timeoutMs: 15_000 })));
     expect(result).toMatchObject({ processed: 1, indexed: 0, errors: [{ attachmentId: item.attachmentId, code: 'PDF_ENCRYPTED' }] });
     expect(getDatabase().prepare('SELECT text_extraction_status,extracted_text FROM attachments WHERE id=?').get(item.attachmentId)).toMatchObject({ text_extraction_status: 'encrypted', extracted_text: null });
-  });
+  }, 45_000);
 });

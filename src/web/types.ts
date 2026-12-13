@@ -37,7 +37,13 @@ export interface DigestEmail {
   threadSize: number;
   collapsed: boolean;
   suggestedAction?: string;
-  citations: string[];
+  citations: Array<{ claim: string; sources: Array<{
+    emailId: number;
+    accountId: number;
+    providerMessageId: string;
+    subject: string;
+    date: string;
+  }> }>;
   meeting?: { detected: boolean };
   actions: DigestAction[];
 }

@@ -15,11 +15,14 @@ import {
   type EmailSummary,
 } from '../../ai/summarizer.js';
 import { getEmailById, getEmailsByThreadId } from '../../storage/services/email-storage.js';
+import { citeSummary } from '../../ai/citations.js';
 
 /**
  * Input schema for mail_summarize
  */
 const MailSummarizeInputSchema = z.object({
+  accountId: z.number().int().positive().optional()
+    .describe('Account containing the thread; required for multi-account grants'),
   // Single email ID
   emailId: z
     .number()
@@ -53,14 +56,20 @@ const MailSummarizeInputSchema = z.object({
 const SingleSummaryOutputSchema = z.object({
   type: z.literal('single'),
   emailId: z.number().int().positive(),
-  summary: EmailSummarySchema,
+  summary: EmailSummarySchema.extend({ citations: z.array(z.object({
+    claim: z.string(),
+    sources: z.array(z.object({
+      emailId: z.number().int().positive(), accountId: z.number().int().positive(),
+      providerMessageId: z.string(), subject: z.string(), date: z.string(),
+    })),
+  })) }),
 });
 
 const ThreadSummaryOutputSchema = z.object({
   type: z.literal('thread'),
   threadId: z.string(),
   messageCount: z.number().int().nonnegative(),
-  summary: EmailSummarySchema,
+  summary: SingleSummaryOutputSchema.shape.summary,
 });
 
 const BatchSummaryOutputSchema = z.object({
@@ -69,7 +78,7 @@ const BatchSummaryOutputSchema = z.object({
   summaries: z.array(
     z.object({
       emailId: z.number().int().positive(),
-      summary: EmailSummarySchema,
+      summary: SingleSummaryOutputSchema.shape.summary,
     })
   ),
 });
@@ -89,7 +98,7 @@ export const mailSummarizeTool = secureTool({
   definition: {
     name: 'mail_summarize',
     description:
-      'Summarize an email or thread using AI. Returns structured summary with key points, action items, sentiment, and category classification.',
+      'Summarize an email or thread using AI. Each generated claim includes metadata-only local source references; resolve sources through normal account-authorized mail tools.',
     inputSchema: {
       type: 'object' as const,
       properties: {
@@ -100,6 +109,10 @@ export const mailSummarizeTool = secureTool({
         threadId: {
           type: 'string',
           description: 'Thread ID to summarize all emails in the thread',
+        },
+        accountId: {
+          type: 'number',
+          description: 'Account containing the thread; required for multi-account grants',
         },
         emailIds: {
           type: 'array',
@@ -145,12 +158,12 @@ export const mailSummarizeTool = secureTool({
       output = {
         type: 'single',
         emailId: input.emailId,
-        summary: finalSummary,
+        summary: { ...finalSummary, citations: citeSummary(finalSummary, [email]) },
       };
     }
     // Mode 2: Thread summarization
     else if (input.threadId) {
-      const emails = getEmailsByThreadId(input.threadId);
+      const emails = getEmailsByThreadId(input.threadId, input.accountId);
       if (emails.length === 0) {
         throw new Error(`No emails found for thread ID ${input.threadId}`);
       }
@@ -165,7 +178,7 @@ export const mailSummarizeTool = secureTool({
         type: 'thread',
         threadId: input.threadId,
         messageCount: emails.length,
-        summary: finalSummary,
+        summary: { ...finalSummary, citations: citeSummary(finalSummary, emails) },
       };
     }
     // Mode 3: Batch summarization
@@ -199,7 +212,7 @@ export const mailSummarizeTool = secureTool({
 
         return {
           emailId: id,
-          summary: finalSummary,
+          summary: { ...finalSummary, citations: citeSummary(finalSummary, [email]) },
         };
       });
 
