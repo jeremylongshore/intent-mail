@@ -31,7 +31,7 @@ export const TOOL_POLICIES: Readonly<Record<string, Policy>> = Object.freeze({
   mail_send: read('send'),
   mail_create_rule: read('manage-rules'), mail_delete_rule: read('manage-rules'),
   mail_apply_rule: read('manage-rules', 'write'),
-  mail_extract_attachments: read('export'), mail_export_parquet: read('export'),
+  mail_extract_attachments: read('export'), mail_index_attachment_text: read('sync'), mail_export_parquet: read('export'),
   mail_summarize: read('ai'), mail_semantic_search: read('ai'),
   mail_triage: read('ai'), mail_daily_digest: read('ai'),
   mail_draft: read('draft', 'ai'), mail_compose_suggest: read('draft', 'ai'),
