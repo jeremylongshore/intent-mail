@@ -21,6 +21,7 @@ import { ARCHIVE_RETENTION_SCHEMA } from './schema-v24.js';
 import { ARCHIVE_PURGE_SCHEMA } from './schema-v25.js';
 import { PROVIDER_ACTION_RECEIPTS_SCHEMA } from './schema-v27.js';
 import { ATTACHMENT_TEXT_SCHEMA } from './schema-v26.js';
+import { SAVED_SEARCHES_SCHEMA } from './schema-v28.js';
 
 /**
  * Calculate SHA-256 checksum of SQL string
@@ -460,6 +461,7 @@ migrations.push({ version: 24, name: 'independent_archive_retention', checksum: 
 migrations.push({ version: 25, name: 'recoverable_local_archive_purge', checksum: '', up: ARCHIVE_PURGE_SCHEMA });
 migrations.push({ version: 26, name: 'bounded_attachment_text_index', checksum: '', up: ATTACHMENT_TEXT_SCHEMA });
 migrations.push({ version: 27, name: 'content_free_provider_action_receipts', checksum: '', up: PROVIDER_ACTION_RECEIPTS_SCHEMA });
+migrations.push({ version: 28, name: 'grant_scoped_saved_archive_searches', checksum: '', up: SAVED_SEARCHES_SCHEMA });
 
 // Calculate checksums for all migrations
 migrations.forEach((migration) => {
