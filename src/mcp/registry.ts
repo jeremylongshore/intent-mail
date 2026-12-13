@@ -36,6 +36,7 @@ import { mailTriageTool } from './tools/mail-triage.js';
 import { mailComposeSuggestTool } from './tools/mail-compose-suggest.js';
 import { mailParseQueryTool } from './tools/mail-parse-query.js';
 import { mailExtractAttachmentsTool } from './tools/mail-extract-attachments.js';
+import { mailIndexAttachmentTextTool } from './tools/mail-index-attachment-text.js';
 import { mailAttachmentStatsTool } from './tools/mail-attachment-stats.js';
 import { mailFindDuplicatesTool } from './tools/mail-find-duplicates.js';
 import { mailStageDeleteTool } from './tools/mail-stage-delete.js';
@@ -95,6 +96,7 @@ export const allTools = [
   mailComposeSuggestTool,
   mailParseQueryTool,
   mailExtractAttachmentsTool,
+  mailIndexAttachmentTextTool,
   mailAttachmentStatsTool,
   mailFindDuplicatesTool,
   mailStageDeleteTool,

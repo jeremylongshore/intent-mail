@@ -36,7 +36,7 @@ afterAll(async () => { closeDatabase(); await server.close(); cert.cleanup(); pr
 
 describe('IMAP CLI and MCP', () => {
   it('registers only secret references and reports partial MCP progress without OAuth', async () => {
-    expect(readContentPolicy(id)).toEqual({ cloudProviders: [], externalClients: [], localModel: null, exportsAllowed: false, archive: null });
+    expect(readContentPolicy(id)).toEqual({ cloudProviders: [], externalClients: [], attachmentTextSearch: false, localModel: null, exportsAllowed: false, archive: null });
     approveFixtureAccount(id);
     server.append('INBOX', 'first'); server.append('INBOX', 'second'); server.append('Sent', 'sent');
     // Even malformed OAuth token fields must not be decrypted for an IMAP account.
