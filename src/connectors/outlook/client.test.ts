@@ -227,6 +227,18 @@ describe('OutlookClient flag / importance / folders', () => {
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/sendMail'))).toBe(false);
   });
 
+  it('creates an in-thread reply draft with MIME and never sends it', async () => {
+    fetchMock.mockResolvedValueOnce(resp(201, { id: 'reply-draft', isDraft: true }));
+    const client = new OutlookClient(makeOAuth());
+    const mime = Buffer.from('From: owner@example.invalid\r\nTo: sender@example.invalid\r\nSubject: Re: fixture\r\n\r\nSynthetic reply').toString('base64');
+    expect((await client.createReplyDraftMessage('parent/id', mime)).id).toBe('reply-draft');
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe(`${GRAPH_BASE}/me/messages/parent%2Fid/createReply`);
+    expect(init.method).toBe('POST'); expect(init.headers['Content-Type']).toBe('text/plain');
+    expect(init.body).toBe(mime);
+    expect(fetchMock.mock.calls.some(([requestUrl]) => String(requestUrl).includes('/sendMail'))).toBe(false);
+  });
+
   it('rejects malformed provider draft IDs before issuing a request', async () => {
     const client = new OutlookClient(makeOAuth());
     await expect(client.updateDraftMessage('', { subject: 'x', body: { contentType: 'Text', content: 'x' }, toRecipients: [] })).rejects.toThrow('Invalid draft ID');

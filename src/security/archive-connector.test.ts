@@ -6,16 +6,19 @@ import { simpleParser } from 'mailparser';
 const root = mkdtempSync(join(tmpdir(), 'intentmail-archive-connector-'));
 const mask = process.umask();
 process.env.INTENTMAIL_DB_PATH = join(root, 'mail.db');
-const effects = vi.hoisted(() => ({ labels: vi.fn(), trash: vi.fn(), createDraft: vi.fn(async () => 'draft-id'), updateDraft: vi.fn(), deleteDraft: vi.fn(), send: vi.fn() }));
-vi.mock('../connectors/provider-client.js', () => ({ getProviderClientForAccount: async (id: number) => ({ accountId: id, provider: 'gmail', gmail: { modifyMessageLabels: effects.labels, trashMessage: effects.trash, createDraftMessage: effects.createDraft, updateDraftMessage: effects.updateDraft, deleteDraftMessage: effects.deleteDraft, sendMessage: effects.send } }) }));
+const effects = vi.hoisted(() => ({ labels: vi.fn(), trash: vi.fn(), createDraft: vi.fn(async () => 'draft-id'), updateDraft: vi.fn(), deleteDraft: vi.fn(), send: vi.fn(), outlookReply: vi.fn(async () => ({ id: 'outlook-reply-draft' })) }));
+vi.mock('../connectors/provider-client.js', () => ({ getProviderClientForAccount: async (id: number) => id === 4
+  ? ({ accountId: id, provider: 'outlook', outlook: { createReplyDraftMessage: effects.outlookReply } })
+  : ({ accountId: id, provider: 'gmail', gmail: { modifyMessageLabels: effects.labels, trashMessage: effects.trash, createDraftMessage: effects.createDraft, updateDraftMessage: effects.updateDraft, deleteDraftMessage: effects.deleteDraft, sendMessage: effects.send } }) }));
 const { initDatabase, getDatabase, closeDatabase } = await import('../storage/database.js');
 const { runMigrations } = await import('../storage/migrations.js');
 const { issueAccessGrant, revokeAccessGrant } = await import('./access.js');
 const { writeAccessTokenFile } = await import('./credential-file.js');
 const { openArchiveConnector } = await import('../agents/archive-connector.js');
 const { withConnectorAccess } = await import('./connector-session.js');
+const { matchesCurrentDraftReview } = await import('../storage/services/draft-reviews.js');
 const { MockEmailConnector } = await import('../agents/email-connector.js');
-let fileA: string; let fileB: string; let ownerFile: string;
+let fileA: string; let fileB: string; let ownerFile: string; let ownerOutlookFile: string;
 function credential(accounts: number[], capabilities: ('read' | 'write' | 'draft' | 'send' | 'ai')[] = ['read']) {
   const issued = issueAccessGrant({ label: 'archive fixture', accountIds: accounts, capabilities });
   const file = join(root, `${issued.grant.id}.token`); writeAccessTokenFile(file, issued.token); return { ...issued, file };
@@ -24,14 +27,18 @@ beforeAll(async () => {
   vi.stubGlobal('fetch', vi.fn(() => { throw new Error('Unexpected network request'); }));
   await initDatabase(); runMigrations();
   getDatabase().exec(`INSERT INTO accounts(id,provider,backend,email) VALUES
-    (1,'gmail','gmail-api','a@example.invalid'),(2,'gmail','gmail-api','b@example.invalid');
+    (1,'gmail','gmail-api','a@example.invalid'),(2,'gmail','gmail-api','b@example.invalid'),(4,'outlook','microsoft-graph','graph@example.invalid');
     INSERT INTO emails(id,account_id,provider_message_id,thread_id,from_address,to_addresses,subject,body_text,date,flags,labels) VALUES
     (11,1,'a-one','shared','a@example.invalid','[{"address":"recipient@example.invalid"}]','allowed one','allowed body','2026-01-01','','["INBOX"]'),
     (12,1,'a-two','shared','a@example.invalid','[]','allowed two','allowed body','2026-01-02','SEEN,FLAGGED','["INBOX"]'),
-    (21,2,'b-one','shared','b@example.invalid','[]','forbidden subject','forbidden body','2026-01-03','','["INBOX"]');
+    (21,2,'b-one','shared','b@example.invalid','[]','forbidden subject','forbidden body','2026-01-03','','["INBOX"]'),
+    (41,4,'graph-parent','graph-thread','sender@example.invalid','[]','parent subject','parent body','2026-01-04','','["INBOX"]');
     UPDATE emails SET raw_headers='{"message-id":"<parent@example.invalid>"}',reference_headers='<root@example.invalid>' WHERE id=11;
     INSERT INTO attachments(id,email_id,filename,mime_type,size_bytes) VALUES(111,11,'a.txt','text/plain',3),(121,21,'b.txt','text/plain',9);`);
+  getDatabase().prepare('UPDATE emails SET raw_headers=?,reference_headers=? WHERE id=41')
+    .run(JSON.stringify({ 'message-id': '<graph-parent@example.invalid>' }), '<root@example.invalid>');
   fileA = credential([1]).file; fileB = credential([2]).file; ownerFile = credential([1], ['read', 'write', 'draft']).file;
+  ownerOutlookFile = credential([4], ['read', 'draft']).file;
 });
 afterAll(() => { closeDatabase(); vi.unstubAllGlobals(); process.umask(mask); rmSync(root, { recursive: true, force: true }); });
 
@@ -107,6 +114,63 @@ describe('callbacks over the scoped archive', () => {
     await expect(writer.createDraft({ ...draft, from: 'alias@example.invalid' })).rejects.toThrow('not authorized for this account');
     expect(effects.createDraft).toHaveBeenCalledTimes(beforeUnauthorizedAlias);
     await expect(openArchiveConnector({ credentialFile: fileA, accountId: 2 })).rejects.toThrow('Access denied');
+  });
+
+  it('stores content-free review versions and invalidates them before draft edits', async () => {
+    const writer = await openArchiveConnector({ credentialFile: ownerFile });
+    const draft = { to: [{ email: 'recipient@example.invalid' }], subject: 'Synthetic review subject', body: 'Synthetic review body' };
+    await expect((await openArchiveConnector({ credentialFile: fileA })).reviewDraft('draft-id', draft)).rejects.toThrow('Access denied');
+    const first = await writer.reviewDraft('draft-id', draft);
+    expect(first).toMatchObject({ accountId: 1, provider: 'gmail', providerDraftId: 'draft-id', version: 1, state: 'current' });
+    expect(await withConnectorAccess(writer, ['read', 'draft'], () => matchesCurrentDraftReview(1, 'gmail', 'draft-id', first.version, draft))).toBe(true);
+    const stored = getDatabase().prepare('SELECT * FROM draft_review_versions WHERE account_id=1').all();
+    expect(JSON.stringify(stored)).not.toContain(draft.subject);
+    expect(JSON.stringify(stored)).not.toContain(draft.body);
+    expect(JSON.stringify(stored)).not.toContain('recipient@example.invalid');
+    await expect(writer.updateDraft('draft-id', { ...draft, body: 'Edited synthetic review body' })).rejects.toMatchObject({ code: 'DRAFT_REVIEW_CONFLICT' });
+    await writer.updateDraft('draft-id', { ...draft, body: 'Edited synthetic review body' }, first.version);
+    expect(getDatabase().prepare('SELECT state FROM draft_review_versions WHERE id=?').get(first.id)).toEqual({ state: 'stale' });
+    expect(await withConnectorAccess(writer, ['read', 'draft'], () => matchesCurrentDraftReview(1, 'gmail', 'draft-id', first.version, draft))).toBe(false);
+    const second = await writer.reviewDraft('draft-id', { ...draft, body: 'Edited synthetic review body' });
+    expect(second.version).toBe(2);
+    await writer.deleteDraft('draft-id', second.version);
+    expect(getDatabase().prepare('SELECT state FROM draft_review_versions WHERE id=?').get(second.id)).toEqual({ state: 'deleted' });
+    expect(effects.send).not.toHaveBeenCalled();
+  });
+
+  it('rejects a concurrent draft edit using an already consumed review version', async () => {
+    const writer = await openArchiveConnector({ credentialFile: ownerFile });
+    const draft = { to: [{ email: 'recipient@example.invalid' }], subject: 'Concurrent fixture', body: 'Synthetic version one' };
+    const review = await writer.reviewDraft('concurrent-draft', draft);
+    effects.updateDraft.mockClear();
+    const results = await Promise.allSettled([
+      writer.updateDraft('concurrent-draft', { ...draft, body: 'Synthetic edit one' }, review.version),
+      writer.updateDraft('concurrent-draft', { ...draft, body: 'Synthetic edit two' }, review.version),
+    ]);
+    expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+    expect(results.filter(result => result.status === 'rejected')).toHaveLength(1);
+    const rejected = results.find(result => result.status === 'rejected') as PromiseRejectedResult;
+    expect(rejected.reason).toMatchObject({ code: 'DRAFT_REVIEW_CONFLICT' });
+    expect(effects.updateDraft).toHaveBeenCalledTimes(1);
+  });
+
+  it('creates Outlook reply drafts against the scoped provider message without sending', async () => {
+    const outlook = await openArchiveConnector({ credentialFile: ownerOutlookFile });
+    const id = await outlook.createDraft({ to: [{ email: 'sender@example.invalid' }], subject: 'Re: parent subject',
+      body: 'Synthetic Graph reply', bodyHtml: '<p>Synthetic Graph reply</p>', replyToMessageId: '41',
+      attachments: [{ id: 'part-1', filename: 'reply.txt', mimeType: 'text/plain', size: 9,
+        content: Buffer.from('synthetic').toString('base64') }] });
+    expect(id).toBe('outlook-reply-draft');
+    expect(effects.outlookReply).toHaveBeenCalledTimes(1);
+    const [providerId, mimeBase64] = effects.outlookReply.mock.calls[0] as [string, string];
+    expect(providerId).toBe('graph-parent');
+    const mime = Buffer.from(mimeBase64, 'base64').toString('utf8');
+    expect(mime).toContain('In-Reply-To: <graph-parent@example.invalid>');
+    expect(mime).toContain('Synthetic Graph reply');
+    const parsed = await simpleParser(mime);
+    expect(parsed.attachments[0]?.filename).toBe('reply.txt');
+    expect(parsed.attachments[0]?.content.toString()).toBe('synthetic');
+    expect(effects.send).not.toHaveBeenCalled();
   });
 
   it('rereads credentials at callback time, rejects revoked in-flight results, and checks AI separately', async () => {

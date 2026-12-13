@@ -549,6 +549,16 @@ export class OutlookClient {
     });
   }
 
+  /** Create a real in-thread reply draft from base64 encoded RFC 5322 MIME. */
+  async createReplyDraftMessage(messageId: string, mimeBase64: string): Promise<GraphMessage> {
+    if (!messageId || messageId.length > 2048 || !/^[A-Za-z0-9+/]+={0,2}$/.test(mimeBase64) || mimeBase64.length > 96 * 1024 * 1024) {
+      throw new Error('Invalid reply draft input');
+    }
+    return this.request<GraphMessage>(`/me/messages/${encodeURIComponent(messageId)}/createReply`, {
+      method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: mimeBase64,
+    });
+  }
+
   /** Update an existing provider draft in place, preserving its provider identity. */
   async updateDraftMessage(draftId: string, draft: GraphDraftInput): Promise<GraphMessage> {
     if (!draftId || draftId.length > 2048) throw new Error('Invalid draft ID');
