@@ -17,6 +17,7 @@ import {
 } from '../storage/services/email-storage.js';
 import { stageForDeletion } from '../storage/services/deletion-staging.js';
 import { EmailFlag, Email } from '../types/email.js';
+import { requireAccess, requireAccount } from '../security/access.js';
 
 /** The post-action state of an email row. */
 export interface ActionState {
@@ -45,6 +46,12 @@ function requireEmail(emailId: number): Email {
   return email;
 }
 
+/** Provider effects must remain protected when reached through non-MCP callers. */
+function requireWriteForEmail(email: Email): void {
+  requireAccess('write');
+  requireAccount(email.accountId);
+}
+
 function stateOf(email: Email, provider: string, staged = false): ActionState {
   return {
     emailId: email.id,
@@ -60,7 +67,8 @@ function stateOf(email: Email, provider: string, staged = false): ActionState {
 /** Flag or unflag for follow-up. */
 export async function flagAction(emailId: number, flagged: boolean): Promise<ActionState> {
   const email = requireEmail(emailId);
-  const client = await getProviderClientForAccount(email.accountId);
+  requireWriteForEmail(email);
+  const client = await getProviderClientForAccount(email.accountId, 'flags');
 
   if (client.provider === 'outlook') {
     if (flagged) {
@@ -88,7 +96,8 @@ export async function flagAction(emailId: number, flagged: boolean): Promise<Act
 /** Mark read or unread. */
 export async function markReadAction(emailId: number, isRead: boolean): Promise<ActionState> {
   const email = requireEmail(emailId);
-  const client = await getProviderClientForAccount(email.accountId);
+  requireWriteForEmail(email);
+  const client = await getProviderClientForAccount(email.accountId, 'flags');
 
   if (client.provider === 'outlook') {
     await client.outlook!.setRead(email.providerMessageId, isRead);
@@ -113,7 +122,8 @@ export async function markReadAction(emailId: number, isRead: boolean): Promise<
 /** Move to a folder (Outlook) or relabel (Gmail). */
 export async function moveAction(emailId: number, destination: string): Promise<ActionState> {
   const email = requireEmail(emailId);
-  const client = await getProviderClientForAccount(email.accountId);
+  requireWriteForEmail(email);
+  const client = await getProviderClientForAccount(email.accountId, 'flags');
   const isArchive = ARCHIVE_ALIASES.has(destination.trim().toLowerCase());
 
   if (client.provider === 'outlook') {
@@ -132,7 +142,8 @@ export async function moveAction(emailId: number, destination: string): Promise<
 /** Archive (Outlook Archive folder / Gmail remove-from-inbox). */
 export async function archiveAction(emailId: number): Promise<ActionState> {
   const email = requireEmail(emailId);
-  const client = await getProviderClientForAccount(email.accountId);
+  requireWriteForEmail(email);
+  const client = await getProviderClientForAccount(email.accountId, 'flags');
 
   if (client.provider === 'outlook') {
     await client.outlook!.archiveMessage(email.providerMessageId);
@@ -150,6 +161,7 @@ export async function archiveAction(emailId: number): Promise<ActionState> {
  */
 export function stageDeleteAction(emailId: number): ActionState {
   const email = requireEmail(emailId);
+  requireWriteForEmail(email);
   const result = stageForDeletion([emailId]);
   if (result.errors.length > 0) {
     throw new Error(result.errors[0].error);
