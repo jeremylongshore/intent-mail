@@ -21,6 +21,7 @@ process.env.INTENTMAIL_MASTER_KEY = 'e'.repeat(64);
 
 const { initDatabase, closeDatabase } = await import('../storage/database.js');
 const { runMigrations } = await import('../storage/migrations.js');
+const { getDatabase } = await import('../storage/database.js');
 const { createAccount } = await import('../storage/services/account-storage.js');
 const { upsertEmail, getEmailById } = await import('../storage/services/email-storage.js');
 const { searchEmails } = await import('../storage/services/email-storage.js');
@@ -494,6 +495,24 @@ describe('audit log + rollback query surface E2E', () => {
     const dry = await executeRollback(entry.id!, true);
     expect(dry.success).toBe(true);
     expect(getEmailById(auditEmail.id!)?.labels).toContain('Reports');
+  });
+
+  it('refuses a stale rollback and leaves its audit entry open', async () => {
+    const staleRule = createRule({
+      accountId, name: 'Stale rollback fixture', description: 'Synthetic CAS coverage',
+      conditions: [{ field: RuleConditionField.FROM, operator: RuleConditionOperator.CONTAINS, value: 'newsletters' }],
+      actions: [{ type: RuleActionType.ADD_LABEL, value: 'StaleFixture' }],
+      trigger: RuleTrigger.MANUAL, isActive: true,
+    });
+    await executeRule(staleRule, matchingEmail, false);
+    const [entry] = getRollbackableEntries(staleRule.id, matchingEmail.id);
+    getDatabase().prepare('UPDATE emails SET labels=? WHERE id=?').run(JSON.stringify(['INBOX', 'StaleFixture', 'ConcurrentEdit']), matchingEmail.id);
+    const result = await executeRollback(entry.id!, false);
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('Message state changed');
+    expect(getAuditLogEntryById(entry.id!)?.rolledBack).toBe(false);
+    expect(getEmailById(matchingEmail.id!)?.labels).toContain('ConcurrentEdit');
+    deleteRule(staleRule.id!);
   });
 
   it('rollbackRule reverses every applied execution for a rule', async () => {

@@ -19,6 +19,8 @@ import {
   archiveAction,
   stageDeleteAction,
   unsubscribeAction,
+  previewEmailAction,
+  type EmailActionOperation,
   ActionState,
 } from '../../connectors/email-actions.js';
 
@@ -31,10 +33,12 @@ const MailActionInputSchema = z.object({
   isRead: z.boolean().optional().describe('For mark_read: true (read) / false (unread). Default true.'),
   flagged: z.boolean().optional().describe('For flag: true (flag) / false (unflag). Default true.'),
   destination: z.string().optional().describe('For move: folder id / well-known name / Gmail label.'),
+  dryRun: z.boolean().default(false).describe('Preview the action without changing local or provider state.'),
 });
 
 const MailActionOutputSchema = z.object({
   success: z.boolean(),
+  dryRun: z.boolean(),
   emailId: z.number().int().positive(),
   op: z.string(),
   newState: z.object({
@@ -45,6 +49,7 @@ const MailActionOutputSchema = z.object({
     labels: z.array(z.string()),
     flags: z.array(z.string()),
     staged: z.boolean(),
+    receiptId: z.number().int().positive().optional(),
   }),
 });
 
@@ -65,6 +70,7 @@ export const mailActionTool = secureTool({
         isRead: { type: 'boolean', description: 'For mark_read (default true)' },
         flagged: { type: 'boolean', description: 'For flag (default true)' },
         destination: { type: 'string', description: 'For move: folder/label destination' },
+        dryRun: { type: 'boolean', description: 'Preview without changing local or provider state', default: false },
       },
       required: ['emailId', 'op'],
     },
@@ -74,7 +80,9 @@ export const mailActionTool = secureTool({
     const input = MailActionInputSchema.parse(args);
 
     let newState: ActionState;
-    switch (input.op) {
+    if (input.dryRun) {
+      newState = previewEmailAction(input.emailId, input.op as EmailActionOperation, input);
+    } else switch (input.op) {
       case 'mark_read':
         newState = await markReadAction(input.emailId, input.isRead ?? true);
         break;
@@ -105,6 +113,7 @@ export const mailActionTool = secureTool({
 
     const output = {
       success: true,
+      dryRun: input.dryRun,
       emailId: input.emailId,
       op: input.op,
       newState,

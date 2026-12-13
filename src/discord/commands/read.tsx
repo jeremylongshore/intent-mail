@@ -10,9 +10,6 @@ import { withDiscordInteraction } from '../access.js';
 import {
   SlashCommandBuilder,
   EmbedBuilder,
-  ActionRowBuilder,
-  ButtonBuilder,
-  ButtonStyle,
   type ChatInputCommandInteraction,
 } from 'discord.js';
 import type { EmailConnector } from '../../agents/email-connector.js';
@@ -109,7 +106,7 @@ async function executeReadCommandInternal(
           { name: 'Date', value: email.date.toLocaleString(), inline: true },
         )
         .setTimestamp(email.date)
-        .setFooter({ text: `ID: ${email.id}` });
+        .setFooter({ text: `ID: ${email.id} · Reply draft: /compose reply email_id:${email.id}` });
 
       if (email.cc && email.cc.length > 0) {
         const ccField = email.cc.map(addr => addr.email).join(', ');
@@ -121,36 +118,8 @@ async function executeReadCommandInternal(
         embed.addFields({ name: `📎 Attachments (${email.attachments.length})`, value: attachmentList, inline: false });
       }
 
-      // Create action buttons
-      const row1 = new ActionRowBuilder<ButtonBuilder>()
-        .addComponents(
-          new ButtonBuilder()
-            .setCustomId(`reply_${emailId}`)
-            .setLabel('↩️ Reply')
-            .setStyle(ButtonStyle.Primary),
-          new ButtonBuilder()
-            .setCustomId(`forward_${emailId}`)
-            .setLabel('➡️ Forward')
-            .setStyle(ButtonStyle.Secondary),
-          new ButtonBuilder()
-            .setCustomId(`star_${emailId}`)
-            .setLabel(email.isStarred ? '⭐ Unstar' : '☆ Star')
-            .setStyle(ButtonStyle.Secondary),
-        );
-
-      const row2 = new ActionRowBuilder<ButtonBuilder>()
-        .addComponents(
-          new ButtonBuilder()
-            .setCustomId(`archive_${emailId}`)
-            .setLabel('📁 Archive')
-            .setStyle(ButtonStyle.Secondary),
-          new ButtonBuilder()
-            .setCustomId(`delete_${emailId}`)
-            .setLabel('🗑️ Delete')
-            .setStyle(ButtonStyle.Danger),
-        );
-
-      await interaction.editReply({ embeds: [embed], components: [row1, row2] });
+      embed.addFields({ name: 'Actions', value: 'Use `/compose reply` to prepare a local reply draft. Discord send, archive, star, and delete controls are unavailable.' });
+      await interaction.editReply({ embeds: [embed] });
     }
   } catch {
     const errorMessage = 'Request failed. Check account access and required permissions.';

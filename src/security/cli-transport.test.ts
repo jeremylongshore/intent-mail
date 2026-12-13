@@ -55,7 +55,7 @@ describe('CLI authorization and archive parity', () => {
     expect(JSON.parse((await cli(['policy', 'show', '1'])).stdout).policy.cloudProviders).toEqual(['openai']);
     writeFileSync(policyFile, '{}');
     const cleared = await cli(['policy', 'set', '1', '--file', policyFile]);
-    expect(cleared.code).toBe(0); expect(JSON.parse(cleared.stdout).policy).toEqual({ cloudProviders: [], externalClients: [], localModel: null, exportsAllowed: false, archive: null });
+    expect(cleared.code).toBe(0); expect(JSON.parse(cleared.stdout).policy).toEqual({ cloudProviders: [], externalClients: [], attachmentTextSearch: false, localModel: null, exportsAllowed: false, archive: null });
     for (const account of ['0', 'not-an-id', '9007199254740992']) expect((await cli(['policy', 'show', account])).code).toBe(1);
   }, 30_000);
   it('fails closed without a credential for inbox, search, compose and IMAP collection', async () => {
@@ -71,6 +71,8 @@ describe('CLI authorization and archive parity', () => {
     const search = await cli(['search', 'needle', '--json'], grant.file); expect(search.code).toBe(0);
     const mcp = JSON.parse((await withAccessToken(grant.token, () => mailSearchTool.handler({ query: 'needle' }))).content[0].text);
     expect(JSON.parse(search.stdout).emails.map((r: { id: number }) => r.id)).toEqual(mcp.emails.map((e: { id: number }) => e.id));
+    const read = await cli(['archive', 'preview', '11'], grant.file);
+    expect(read.code).toBe(0); expect(JSON.parse(read.stdout)).toMatchObject({ emailId: 11, text: 'first body' });
     const web = await withAccessToken(grant.token, () => route({ method: 'GET', path: '/api/messages', query: { query: 'needle' }, body: {} }));
     expect(web.body).toMatchObject({ emails: [{ id: 11 }] });
     writeContentPolicy(1, { externalClients: ['discord'] });
@@ -125,6 +127,28 @@ describe('CLI authorization and archive parity', () => {
     const denied = await cli(['inbox', '--json', '--account', '2'], first.file);
     expect(denied.code).toBe(1); expect(denied.stdout).toBe('');
   }, 30_000);
+  it('persists saved searches across CLI restarts while isolating their account and credential scope', async () => {
+    getDatabase().exec(`INSERT INTO emails(id,account_id,provider_message_id,from_address,to_addresses,subject,body_text,date,labels)
+      VALUES(12,1,'saved-search-cursor','first@example.invalid','[]','needle newer','newer body','2026-01-03','["INBOX"]')`);
+    const grant = credential([1]);
+    const saved = await cli(['saved-search', 'save', 'invoices', 'needle', '--account', '1'], grant.file);
+    expect(saved.code).toBe(0); expect(JSON.parse(saved.stdout)).toMatchObject({
+      schemaVersion: 1, savedSearch: { name: 'invoices', accountId: 1, query: 'needle' },
+    });
+    const listed = await cli(['saved-search', 'list', '--account', '1'], grant.file);
+    expect(JSON.parse(listed.stdout).savedSearches).toHaveLength(1);
+    const firstPage = await cli(['saved-search', 'run', 'invoices', '--account', '1', '--limit', '1'], grant.file);
+    expect(firstPage.code).toBe(0); expect(JSON.parse(firstPage.stdout).page.emails.map((email: { id: number }) => email.id)).toEqual([12]);
+    const cursor = JSON.parse(firstPage.stdout).page.nextCursor;
+    const nextPage = await cli(['saved-search', 'run', 'invoices', '--account', '1', '--cursor', cursor], grant.file);
+    expect(nextPage.code).toBe(0); expect(JSON.parse(nextPage.stdout).page.emails.map((email: { id: number }) => email.id)).toEqual([11]);
+    const otherCredential = credential([1]);
+    expect(JSON.parse((await cli(['saved-search', 'list', '--account', '1'], otherCredential.file)).stdout).savedSearches).toEqual([]);
+    expect((await cli(['saved-search', 'run', 'invoices', '--account', '2'], grant.file)).code).toBe(1);
+    expect((await cli(['saved-search', 'delete', 'invoices', '--account', '1'], grant.file)).code).toBe(0);
+    expect(JSON.parse((await cli(['saved-search', 'list', '--account', '1'], grant.file)).stdout).savedSearches).toEqual([]);
+    getDatabase().exec('DELETE FROM emails WHERE id=12');
+  }, 120_000);
   it('rejects mailbox and AI operations without their capabilities', async () => {
     const first = credential([1]);
     for (const args of [['compose'], ['compose', '--ai'], ['imap', 'sync', '1']]) {

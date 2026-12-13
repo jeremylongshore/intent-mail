@@ -53,14 +53,17 @@ const fakeEmail = {
 
 vi.mock('../../storage/services/email-storage.js', () => ({
   getEmailById: vi.fn(() => ({ ...fakeEmail })),
-  updateEmailFlags: vi.fn(),
-  addLabels: vi.fn(),
-  removeLabels: vi.fn(),
+  updateEmailFlagsIfUnchanged: vi.fn(() => true),
+  updateEmailLabelsIfUnchanged: vi.fn(() => true),
 }));
 
 import { mailFlagTool } from './mail-flag.js';
 import { mailMoveTool } from './mail-move.js';
-import { updateEmailFlags, addLabels, removeLabels } from '../../storage/services/email-storage.js';
+import { updateEmailFlagsIfUnchanged, updateEmailLabelsIfUnchanged } from '../../storage/services/email-storage.js';
+vi.mock('../../storage/services/provider-action-receipts.js', () => ({
+  startProviderActionReceipt: vi.fn(() => ({ id: 7 })), providerActionSucceeded: vi.fn(),
+  completeProviderAction: vi.fn(), failProviderAction: vi.fn(),
+}));
 
 function parseResult(res: { content: Array<{ text: string }> }) {
   return JSON.parse(res.content[0].text);
@@ -78,7 +81,7 @@ describe('mail_flag routing', () => {
     expect(outlook.clearFlag).not.toHaveBeenCalled();
     expect(out.flagged).toBe(true);
     expect(out.flags).toContain(EmailFlag.FLAGGED);
-    expect(updateEmailFlags).toHaveBeenCalledWith(42, expect.arrayContaining([EmailFlag.FLAGGED]));
+    expect(updateEmailFlagsIfUnchanged).toHaveBeenCalledWith(42, expect.any(String), expect.arrayContaining([EmailFlag.FLAGGED]));
   });
 
   it('Outlook: unflag -> clearFlag, drops FLAGGED locally', async () => {
@@ -112,14 +115,14 @@ describe('mail_move routing', () => {
     currentProvider = 'gmail';
     await mailMoveToolAuthorized({ emailId: 42, destination: 'archive' });
     expect(gmail.modifyMessageLabels).toHaveBeenCalledWith('PMID-1', undefined, ['INBOX']);
-    expect(removeLabels).toHaveBeenCalledWith(42, ['INBOX']);
+    expect(updateEmailLabelsIfUnchanged).toHaveBeenCalledWith(42, expect.any(String), ['Work']);
   });
 
   it('Gmail label move: adds the destination label', async () => {
     currentProvider = 'gmail';
     await mailMoveToolAuthorized({ emailId: 42, destination: 'Receipts' });
     expect(gmail.modifyMessageLabels).toHaveBeenCalledWith('PMID-1', ['Receipts'], undefined);
-    expect(addLabels).toHaveBeenCalledWith(42, ['Receipts']);
+    expect(updateEmailLabelsIfUnchanged).toHaveBeenCalledWith(42, expect.any(String), ['INBOX', 'Work', 'Receipts']);
   });
 });
 

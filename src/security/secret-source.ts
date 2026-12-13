@@ -1,7 +1,7 @@
 /** Headless secret references. Never propagate child output or OS error details. */
 import { execFile, execFileSync } from 'node:child_process';
-import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
-import { isAbsolute } from 'node:path';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from 'node:fs';
+import { isAbsolute, join } from 'node:path';
 import { z } from 'zod';
 import { assertSafeStatePath } from '../storage/private-state.js';
 
@@ -9,6 +9,7 @@ const absolute = z.string().max(4096).refine(isAbsolute);
 const name = z.string().regex(/^[A-Za-z_][A-Za-z_0-9]*$/).max(256);
 export const SecretReferenceSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('env'), name }).strict(),
+  z.object({ kind: z.literal('systemd'), name: z.string().regex(/^[A-Za-z0-9_.-]{1,128}$/) }).strict(),
   z.object({ kind: z.literal('file'), path: absolute }).strict(),
   z.object({ kind: z.literal('command'), path: absolute }).strict(),
   z.object({ kind: z.literal('sops'), path: absolute, key: name }).strict(),
@@ -59,6 +60,19 @@ function output(value: string | undefined): string {
   if (!text || Buffer.byteLength(text) > MAX_BYTES || /[\r\n\0]/.test(text)) throw new SecretUnavailableError();
   return text;
 }
+function systemdCredential(name: string, env: NodeJS.ProcessEnv): string {
+  const directory = env.CREDENTIALS_DIRECTORY;
+  if (!directory || !isAbsolute(directory)) throw new SecretUnavailableError();
+  const root = assertSafeStatePath(directory);
+  const stat = lstatSync(root);
+  const mode = stat.mode & 0o7777;
+  if (!stat.isDirectory() || stat.isSymbolicLink() || stat.uid !== process.getuid?.() || ![0o500, 0o700].includes(mode)) {
+    throw new SecretUnavailableError();
+  }
+  // systemd credentials are made available in a private, per-unit directory.
+  // The name schema prevents traversal; descriptor() verifies owner, mode and inode.
+  return readPrivateText(join(root, name));
+}
 function invocation(reference: Extract<SecretReference, { kind: 'command' | 'sops' }>, env: NodeJS.ProcessEnv) {
   const fd = descriptor(reference.path, reference.kind === 'command'); closeSync(fd);
   // Keep unrelated mailbox tokens, API keys and Node injection flags out of children.
@@ -80,6 +94,7 @@ export function resolveSecretSync(reference: SecretReference, env: NodeJS.Proces
   try {
     const ref = checked(reference);
     if (ref.kind === 'env') return output(env[ref.name]);
+    if (ref.kind === 'systemd') return output(systemdCredential(ref.name, env));
     if (ref.kind === 'file') return output(readPrivateText(ref.path));
     const call = invocation(ref, env);
     return output(execFileSync(call.file, call.args, { ...call.options, stdio: ['ignore', 'pipe', 'pipe'] }));
@@ -89,6 +104,7 @@ export async function resolveSecret(reference: SecretReference, env: NodeJS.Proc
   try {
     const ref = checked(reference);
     if (ref.kind === 'env') return output(env[ref.name]);
+    if (ref.kind === 'systemd') return output(systemdCredential(ref.name, env));
     if (ref.kind === 'file') return output(readPrivateText(ref.path));
     const call = invocation(ref, env);
     return output(await new Promise<string>((resolve, reject) => {
