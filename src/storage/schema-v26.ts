@@ -1,16 +1,27 @@
-/** Content-free per-message receipts for provider writes and local reconciliation. */
-export const PROVIDER_ACTION_RECEIPTS_SCHEMA = `
-  CREATE TABLE provider_action_receipts (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-    email_id INTEGER NOT NULL REFERENCES emails(id) ON DELETE CASCADE,
-    provider TEXT NOT NULL CHECK(provider IN ('gmail','outlook','imap')),
-    operation TEXT NOT NULL CHECK(operation IN ('flag','mark_read','move','archive','unsubscribe','rollback','rule_action')),
-    state TEXT NOT NULL CHECK(state IN ('started','provider_succeeded','complete','failed','local_sync_failed','compensation_failed')),
-    error_code TEXT CHECK(error_code IS NULL OR (length(error_code) BETWEEN 1 AND 64 AND error_code NOT GLOB '*[^A-Z0-9_]*')),
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL,
-    completed_at INTEGER
-  );
-  CREATE INDEX provider_action_receipts_email ON provider_action_receipts(account_id,email_id,id DESC);
+/** Bounded, account-scoped attachment text extraction and FTS projection. */
+export const ATTACHMENT_TEXT_SCHEMA = `
+ALTER TABLE attachments ADD COLUMN text_extraction_status TEXT NOT NULL DEFAULT 'not_requested'
+  CHECK (text_extraction_status IN ('not_requested','indexed','unsupported','too_large','encrypted','timeout','failed'));
+ALTER TABLE attachments ADD COLUMN extracted_text TEXT;
+ALTER TABLE attachments ADD COLUMN text_source_sha256 TEXT;
+ALTER TABLE attachments ADD COLUMN text_extractor_version TEXT;
+ALTER TABLE attachments ADD COLUMN text_extracted_at TEXT;
+CREATE INDEX IF NOT EXISTS idx_attachments_text_status ON attachments(text_extraction_status, id);
+CREATE VIRTUAL TABLE IF NOT EXISTS attachment_text_fts USING fts5(
+  attachment_id UNINDEXED, email_id UNINDEXED, extracted_text, tokenize='porter unicode61'
+);
+CREATE TRIGGER IF NOT EXISTS attachment_text_insert AFTER INSERT ON attachments
+WHEN new.extracted_text IS NOT NULL AND new.text_extraction_status='indexed' BEGIN
+  INSERT INTO attachment_text_fts(rowid, attachment_id, email_id, extracted_text)
+  VALUES(new.id, new.id, new.email_id, new.extracted_text);
+END;
+CREATE TRIGGER IF NOT EXISTS attachment_text_update AFTER UPDATE OF extracted_text, text_extraction_status, email_id ON attachments BEGIN
+  DELETE FROM attachment_text_fts WHERE rowid=old.id;
+  INSERT INTO attachment_text_fts(rowid, attachment_id, email_id, extracted_text)
+  SELECT new.id, new.id, new.email_id, new.extracted_text
+  WHERE new.extracted_text IS NOT NULL AND new.text_extraction_status='indexed';
+END;
+CREATE TRIGGER IF NOT EXISTS attachment_text_delete AFTER DELETE ON attachments BEGIN
+  DELETE FROM attachment_text_fts WHERE rowid=old.id;
+END;
 `;

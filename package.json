@@ -90,6 +90,7 @@
     "mailparser": "^3.9.28",
     "nodemailer": "^10.0.1",
     "openai": "^7.23.0",
+    "pdfjs-dist": "6.5.438",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "sanitize-html": "2.18.2",

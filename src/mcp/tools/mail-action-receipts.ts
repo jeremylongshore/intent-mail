@@ -5,7 +5,7 @@ import { listProviderActionReceipts } from '../../storage/services/provider-acti
 const Input = z.object({ emailId: z.number().int().positive(), limit: z.number().int().min(1).max(100).default(25) });
 const Output = z.object({ schemaVersion: z.literal(1), receipts: z.array(z.object({
   id: z.number().int().positive(), accountId: z.number().int().positive(), emailId: z.number().int().positive(),
-  provider: z.enum(['gmail', 'outlook', 'imap']), operation: z.string(), state: z.string(), errorCode: z.string().nullable(),
+  provider: z.enum(['gmail', 'outlook', 'imap']), operation: z.string(), parentReceiptId: z.number().int().positive().nullable(), state: z.string(), errorCode: z.string().nullable(),
   createdAt: z.number().int(), updatedAt: z.number().int(), completedAt: z.number().int().nullable(),
 })) });
 

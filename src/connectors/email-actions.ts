@@ -18,7 +18,8 @@ import { stageForDeletion } from '../storage/services/deletion-staging.js';
 import { EmailFlag, Email } from '../types/email.js';
 import { requireAccess, requireAccount } from '../security/access.js';
 import { diagnosticError, safePublicError } from '../security/diagnostics.js';
-import { completeProviderAction, failProviderAction, providerActionSucceeded, startProviderActionReceipt, type ProviderActionOperation } from '../storage/services/provider-action-receipts.js';
+import { getDatabase } from '../storage/database.js';
+import { completeProviderAction, failProviderAction, failProviderCompensation, getProviderActionForRollback, providerActionSucceeded, startProviderActionReceipt, startProviderRollbackReceipt, type ProviderActionOperation, type ProviderActionSnapshot } from '../storage/services/provider-action-receipts.js';
 
 /** The post-action state of an email row. */
 export interface ActionState {
@@ -31,6 +32,9 @@ export interface ActionState {
   staged: boolean;
   receiptId?: number;
 }
+
+export type EmailActionOperation = 'mark_read' | 'archive' | 'stage_delete' | 'flag' | 'move' | 'unsubscribe';
+export interface EmailActionOptions { isRead?: boolean; flagged?: boolean; destination?: string }
 
 /** Destinations that mean "remove from inbox" on Gmail. */
 export const ARCHIVE_ALIASES: ReadonlySet<string> = new Set([
@@ -69,11 +73,41 @@ function stateOf(email: Email, provider: string, staged = false, receiptId?: num
   };
 }
 
+/** Build a no-write preview. Authorization is still checked as for the requested write. */
+export function previewEmailAction(emailId: number, operation: EmailActionOperation, options: EmailActionOptions = {}): ActionState {
+  const email = requireEmail(emailId); requireWriteForEmail(email);
+  const account = getDatabase().prepare('SELECT provider FROM accounts WHERE id=?').get(email.accountId) as { provider: string } | undefined;
+  if (!account) throw diagnosticError('ACCOUNT_UNAVAILABLE');
+  const flags = new Set(email.flags); let labels = email.labels; let staged = false;
+  if (operation === 'mark_read') { if (options.isRead === false) flags.delete(EmailFlag.SEEN); else flags.add(EmailFlag.SEEN); }
+  if (operation === 'flag') { if (options.flagged === false) flags.delete(EmailFlag.FLAGGED); else flags.add(EmailFlag.FLAGGED); }
+  if (operation === 'archive' || operation === 'unsubscribe' || operation === 'move' && ARCHIVE_ALIASES.has((options.destination ?? '').trim().toLowerCase())) {
+    if (account.provider === 'gmail') labels = labels.filter(label => label !== 'INBOX');
+  } else if (operation === 'move' && account.provider === 'gmail' && options.destination) {
+    labels = [...new Set([...labels, options.destination])];
+  }
+  if (operation === 'stage_delete') staged = true;
+  return stateOf({ ...email, flags: [...flags], labels }, account.provider, staged);
+}
+
+/** Shared dispatcher for individual and bounded batch action tools. */
+export async function performEmailAction(emailId: number, operation: EmailActionOperation, options: EmailActionOptions = {}): Promise<ActionState> {
+  switch (operation) {
+    case 'mark_read': return markReadAction(emailId, options.isRead ?? true);
+    case 'archive': return archiveAction(emailId);
+    case 'flag': return flagAction(emailId, options.flagged ?? true);
+    case 'move': if (!options.destination) throw diagnosticError('MOVE_DESTINATION_REQUIRED'); return moveAction(emailId, options.destination);
+    case 'stage_delete': return stageDeleteAction(emailId);
+    case 'unsubscribe': return unsubscribeAction(emailId);
+  }
+}
+
 async function runProviderAction(email: Email, operation: ProviderActionOperation, apply: (client: Awaited<ReturnType<typeof getProviderClientForAccount>>) => Promise<void>, commitLocal: (expected: StoredActionState, client: Awaited<ReturnType<typeof getProviderClientForAccount>>) => void | boolean = () => undefined) {
   // Derive the compare-and-set token from the same row version used to compute
   // the proposed next state. A newer DB state therefore cannot be overwritten.
   const expected = { flags: email.flags.join(','), labels: JSON.stringify(email.labels) };
-  const receipt = startProviderActionReceipt(email.id, operation);
+  const beforeState: ProviderActionSnapshot = { flags: email.flags, labels: email.labels };
+  const receipt = startProviderActionReceipt(email.id, operation, beforeState);
   let providerSucceeded = false;
   try {
     const client = await getProviderClientForAccount(email.accountId, 'flags');
@@ -82,7 +116,9 @@ async function runProviderAction(email: Email, operation: ProviderActionOperatio
     providerActionSucceeded(receipt.id);
     providerSucceeded = true;
     if (commitLocal(expected, client) === false) throw diagnosticError('ACTION_STALE_STATE');
-    completeProviderAction(receipt.id);
+    const after = getEmailById(email.id);
+    if (!after) throw diagnosticError('ACTION_STALE_STATE');
+    completeProviderAction(receipt.id, { flags: after.flags, labels: after.labels });
     return { client, receiptId: receipt.id };
   } catch (error) {
     const publicFailure = safePublicError(error);
@@ -90,7 +126,66 @@ async function runProviderAction(email: Email, operation: ProviderActionOperatio
     const failure = providerSucceeded ? (stale ? error : diagnosticError('LOCAL_STATE_CONFLICT'))
       : 'code' in publicFailure && publicFailure.code === 'OPERATION_FAILED' ? diagnosticError('ACTION_FAILED') : publicFailure;
     try { failProviderAction(receipt.id, failure); } catch { /* retain the primary safe provider/local error */ }
-    throw failure;
+    throw Object.assign(failure, { receiptId: receipt.id });
+  }
+}
+
+/** Compensate a completed, reversible provider action and record its own receipt. */
+export async function rollbackProviderAction(receiptId: number, dryRun = false): Promise<ActionState> {
+  requireAccess('write');
+  const original = getProviderActionForRollback(receiptId);
+  if (!original || original.state !== 'complete' || !original.afterState) throw diagnosticError('COMPENSATION_FAILED');
+  const email = requireEmail(original.emailId); requireWriteForEmail(email);
+  const account = getDatabase().prepare('SELECT provider FROM accounts WHERE id=?').get(email.accountId) as { provider: string } | undefined;
+  if (!account) throw diagnosticError('ACCOUNT_UNAVAILABLE');
+  const current: ProviderActionSnapshot = { flags: email.flags, labels: email.labels };
+  const before = original.beforeState; const after = original.afterState;
+  if (dryRun) return stateOf({ ...email, flags: before.flags as EmailFlag[], labels: before.labels }, account.provider, false);
+
+  const attempt = startProviderRollbackReceipt(receiptId, current);
+  try {
+    if (JSON.stringify(current.flags) !== JSON.stringify(after.flags) || JSON.stringify(current.labels) !== JSON.stringify(after.labels)) throw diagnosticError('ACTION_STALE_STATE');
+    const client = await getProviderClientForAccount(email.accountId, 'flags');
+    requireWriteForEmail(email);
+    if (client.provider === 'gmail') {
+      if (original.operation === 'flag') {
+        const wasFlagged = before.flags.includes(EmailFlag.FLAGGED); const isFlagged = after.flags.includes(EmailFlag.FLAGGED);
+        if (wasFlagged !== isFlagged) await client.gmail!.modifyMessageLabels(email.providerMessageId, wasFlagged ? ['STARRED'] : undefined, wasFlagged ? undefined : ['STARRED']);
+      } else if (original.operation === 'mark_read') {
+        const wasRead = before.flags.includes(EmailFlag.SEEN); const isRead = after.flags.includes(EmailFlag.SEEN);
+        if (wasRead !== isRead) await client.gmail!.modifyMessageLabels(email.providerMessageId, wasRead ? undefined : ['UNREAD'], wasRead ? ['UNREAD'] : undefined);
+      } else if (['move', 'archive', 'unsubscribe'].includes(original.operation)) {
+        const addLabels = before.labels.filter(label => !after.labels.includes(label));
+        const removeLabels = after.labels.filter(label => !before.labels.includes(label));
+        if (addLabels.length || removeLabels.length) await client.gmail!.modifyMessageLabels(email.providerMessageId, addLabels, removeLabels);
+      } else throw diagnosticError('COMPENSATION_FAILED');
+    } else if (client.provider === 'outlook') {
+      if (original.operation === 'flag') {
+        const wasFlagged = before.flags.includes(EmailFlag.FLAGGED); const isFlagged = after.flags.includes(EmailFlag.FLAGGED);
+        if (wasFlagged !== isFlagged) {
+          if (wasFlagged) await client.outlook!.setFlag(email.providerMessageId);
+          else await client.outlook!.clearFlag(email.providerMessageId);
+        }
+      } else if (original.operation === 'mark_read') {
+        const wasRead = before.flags.includes(EmailFlag.SEEN); const isRead = after.flags.includes(EmailFlag.SEEN);
+        if (wasRead !== isRead) await client.outlook!.setRead(email.providerMessageId, wasRead);
+      } else throw diagnosticError('COMPENSATION_FAILED');
+    } else throw diagnosticError('COMPENSATION_FAILED');
+
+    providerActionSucceeded(attempt.id);
+    const db = getDatabase();
+    db.transaction(() => {
+      if (!updateEmailFlagsIfUnchanged(email.id, email.flags.join(','), before.flags as EmailFlag[]) ||
+          !updateEmailLabelsIfUnchanged(email.id, JSON.stringify(email.labels), before.labels)) throw diagnosticError('ACTION_STALE_STATE');
+    }).immediate();
+    const restored = getEmailById(email.id);
+    if (!restored) throw diagnosticError('ACTION_STALE_STATE');
+    completeProviderAction(attempt.id, { flags: restored.flags, labels: restored.labels });
+    return stateOf(restored, client.provider, false, attempt.id);
+  } catch (error) {
+    const safe = safePublicError(error);
+    try { failProviderCompensation(attempt.id, safe); } catch { /* preserve the primary compensation result */ }
+    throw Object.assign(safe, { receiptId: attempt.id });
   }
 }
 

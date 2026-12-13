@@ -23,13 +23,14 @@ const local = z.object({ endpoint: z.string().transform(localOrigin), model: z.s
 export const ContentPolicySchema = z.object({
   cloudProviders: z.array(z.enum(CLOUD_PROVIDERS)).max(5).default([]),
   externalClients: z.array(z.enum(['mcp', 'http', 'discord'])).max(3).default([]),
+  attachmentTextSearch: z.boolean().default(false),
   localModel: local.nullable().default(null),
   exportsAllowed: z.boolean().default(false),
   archive: z.object({ ownership: z.enum(['personal', 'managed']), allowed: z.boolean(),
     approvalReference: z.string().trim().min(1).max(200) }).strict().nullable().default(null),
 }).strict();
 export type ContentPolicy = z.infer<typeof ContentPolicySchema>;
-const empty: ContentPolicy = { cloudProviders: [], externalClients: [], localModel: null, exportsAllowed: false, archive: null };
+const empty: ContentPolicy = { cloudProviders: [], externalClients: [], attachmentTextSearch: false, localModel: null, exportsAllowed: false, archive: null };
 export function readContentPolicy(accountId: number): ContentPolicy {
   try {
     const row = getDatabase().prepare('SELECT policy FROM account_content_policy WHERE account_id = ?').get(accountId) as { policy: string } | undefined;
@@ -83,4 +84,9 @@ export function requireIngestionPolicy(accountId: number): void {
 }
 export function requireExportPolicy(ids: readonly number[]): void {
   if (!ids.length || !ids.every(id => readContentPolicy(id).exportsAllowed)) throw new DisclosureDeniedError();
+}
+/** Attachment text is derived mail content and stays disabled unless the account owner opts in. */
+export function requireAttachmentTextPolicy(accountId: number): void {
+  if (hasAccessContext()) requireAccount(accountId);
+  if (!readContentPolicy(accountId).attachmentTextSearch) throw new DisclosureDeniedError();
 }

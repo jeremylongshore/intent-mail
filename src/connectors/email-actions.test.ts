@@ -14,7 +14,7 @@ vi.mock('./provider-client.js', () => ({ getProviderClientForAccount: vi.fn(asyn
 const { initDatabase, closeDatabase, getDatabase } = await import('../storage/database.js');
 const { runMigrations } = await import('../storage/migrations.js');
 const { issueAccessGrant, withAccessToken } = await import('../security/access.js');
-const { flagAction, archiveAction } = await import('./email-actions.js');
+const { flagAction, archiveAction, previewEmailAction, rollbackProviderAction } = await import('./email-actions.js');
 const { listProviderActionReceipts, startProviderActionReceipt, providerActionSucceeded } = await import('../storage/services/provider-action-receipts.js');
 let writeToken: string;
 let readToken: string;
@@ -31,6 +31,18 @@ beforeAll(async () => {
 afterAll(() => { closeDatabase(); rmSync(root, { recursive: true, force: true }); });
 
 describe('provider action receipts', () => {
+  it('previews an action without provider requests, receipts, or local mutation', async () => {
+    getDatabase().prepare('UPDATE emails SET flags=?,labels=? WHERE id=11').run('SEEN', '["INBOX"]');
+    const beforeReceipts = listProviderActionReceipts(11).length;
+    const beforeCalls = fakeProvider.gmail.modifyMessageLabels.mock.calls.length;
+    const preview = await withAccessToken(writeToken, () => previewEmailAction(11, 'archive'));
+    expect(preview.labels).toEqual([]);
+    expect(preview.staged).toBe(false);
+    expect(listProviderActionReceipts(11)).toHaveLength(beforeReceipts);
+    expect(fakeProvider.gmail.modifyMessageLabels).toHaveBeenCalledTimes(beforeCalls);
+    expect(getDatabase().prepare('SELECT labels FROM emails WHERE id=11').get()).toEqual({ labels: '["INBOX"]' });
+  });
+
   it('records provider success before local completion and returns a receipt ID', async () => {
     const state = await withAccessToken(writeToken, () => flagAction(11, true));
     expect(state.receiptId).toBeGreaterThan(0);
@@ -74,5 +86,31 @@ describe('provider action receipts', () => {
     const before = listProviderActionReceipts(11).length;
     await expect(withAccessToken(readToken, () => flagAction(11, false))).rejects.toMatchObject({ code: 'ACCESS_DENIED' });
     expect(listProviderActionReceipts(11)).toHaveLength(before);
+  });
+
+  it('dry-runs provider rollback without writes, then records the actual compensation result', async () => {
+    const action = await withAccessToken(writeToken, () => archiveAction(11));
+    const beforeCalls = fakeProvider.gmail.modifyMessageLabels.mock.calls.length;
+    const preview = await withAccessToken(writeToken, () => rollbackProviderAction(action.receiptId!, true));
+    expect(preview.labels).toContain('INBOX');
+    expect(fakeProvider.gmail.modifyMessageLabels).toHaveBeenCalledTimes(beforeCalls);
+    const restored = await withAccessToken(writeToken, () => rollbackProviderAction(action.receiptId!));
+    expect(restored.labels).toContain('INBOX');
+    const receipts = listProviderActionReceipts(11);
+    expect(receipts[0]).toMatchObject({ operation: 'rollback', parentReceiptId: action.receiptId, state: 'complete' });
+    expect(fakeProvider.gmail.modifyMessageLabels).toHaveBeenLastCalledWith('synthetic-provider-id', ['INBOX'], []);
+  });
+
+  it('records stale-state and provider compensation failures per rollback attempt', async () => {
+    const action = await withAccessToken(writeToken, () => archiveAction(11));
+    getDatabase().prepare('UPDATE emails SET labels=? WHERE id=11').run('["INBOX","Important"]');
+    await expect(withAccessToken(writeToken, () => rollbackProviderAction(action.receiptId!))).rejects.toMatchObject({ code: 'ACTION_STALE_STATE' });
+    expect(listProviderActionReceipts(11)[0]).toMatchObject({ operation: 'rollback', state: 'compensation_failed', errorCode: 'ACTION_STALE_STATE' });
+    getDatabase().prepare('UPDATE emails SET labels=? WHERE id=11').run('["INBOX"]');
+    const next = await withAccessToken(writeToken, () => archiveAction(11));
+    fakeProvider.gmail.modifyMessageLabels.mockRejectedValueOnce(new Error('PRIVATE_PROVIDER_CANARY'));
+    await expect(withAccessToken(writeToken, () => rollbackProviderAction(next.receiptId!))).rejects.toMatchObject({ code: 'OPERATION_FAILED' });
+    expect(listProviderActionReceipts(11)[0]).toMatchObject({ operation: 'rollback', state: 'compensation_failed', errorCode: 'ACTION_FAILED' });
+    expect(JSON.stringify(listProviderActionReceipts(11))).not.toContain('PRIVATE_PROVIDER_CANARY');
   });
 });
