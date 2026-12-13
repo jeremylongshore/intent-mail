@@ -37,7 +37,7 @@ describe('account table rebuild rollback', () => {
     expectLegacyIntact();
     storage.getDatabase().exec('DROP TABLE mail_folders');
     migrations.runMigrations();
-    expect(migrations.getCurrentVersion()).toBe(27);
+    expect(migrations.getCurrentVersion()).toBe(28);
     expect(storage.getDatabase().pragma('foreign_key_check')).toEqual([]);
     expect(storage.getDatabase().prepare('SELECT access_token FROM accounts WHERE id=1').get()).toEqual({ access_token: 'unchanged-token' });
   });
@@ -66,9 +66,9 @@ describe('account table rebuild rollback', () => {
 
   it('rejects a newer archive schema without applying older migrations', () => {
     migrations.runMigrations();
-    storage.getDatabase().prepare(`INSERT INTO migrations (version,name,checksum) VALUES (26,'future','fixture')`).run();
+    storage.getDatabase().prepare(`INSERT INTO migrations (version,name,checksum) VALUES (29,'future','fixture')`).run();
     expect(() => migrations.runMigrations()).toThrow(/newer than this application supports/);
-    expect(migrations.getCurrentVersion()).toBe(26);
+    expect(migrations.getCurrentVersion()).toBe(29);
     expect(storage.getDatabase().pragma('table_info(accounts)')).toEqual(expect.arrayContaining([
       expect.objectContaining({ name: 'backend' }),
     ]));
