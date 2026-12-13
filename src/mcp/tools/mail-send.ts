@@ -23,7 +23,7 @@ const EmailAddressInputSchema = z.object({
 /**
  * Input schema for mail_send
  */
-const MailSendInputSchema = z.object({
+export const MailSendInputSchema = z.object({
   accountId: z.number().int().positive().describe('Account ID to send from'),
   to: z
     .array(EmailAddressInputSchema)
@@ -72,7 +72,7 @@ function formatEmailAddress(addr: { address: string; name?: string }): string {
 /**
  * Compose RFC 2822 email message with optional attachments
  */
-function composeMessage(
+export function composeMessage(
   from: string,
   input: z.infer<typeof MailSendInputSchema>
 ): string {

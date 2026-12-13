@@ -53,6 +53,8 @@ export interface EmailThread {
 }
 
 export interface EmailDraft {
+  /** Optional explicit From identity; providers must reject anything outside the account's authorized identity. */
+  from?: string;
   to: EmailAddress[];
   cc?: EmailAddress[];
   bcc?: EmailAddress[];
@@ -62,6 +64,13 @@ export interface EmailDraft {
   attachments?: EmailAttachment[];
   replyToMessageId?: string;
   threadId?: string;
+}
+
+/** Draft adapters accept only the identity bound to their authenticated account. */
+export function assertDraftFromIdentity(draft: EmailDraft, authorizedFrom: string): void {
+  if (draft.from !== undefined && draft.from.trim().toLowerCase() !== authorizedFrom.trim().toLowerCase()) {
+    throw new Error('Draft From identity is not authorized for this account');
+  }
 }
 
 // ============================================================

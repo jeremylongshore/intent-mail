@@ -251,6 +251,32 @@ export class GmailClient {
     return response.data as GmailMessage;
   }
 
+  /** Save RFC 5322 bytes as a draft; this API never submits the message. */
+  async createDraftMessage(rawMessage: string): Promise<string> {
+    const response = await this.gmail.users.drafts.create({
+      userId: this.userId,
+      requestBody: { message: { raw: rawMessage } },
+    });
+    if (!response.data.id) throw new Error('Gmail did not return a draft ID');
+    return response.data.id;
+  }
+
+  /** Replace the content of an existing Gmail draft without sending it. */
+  async updateDraftMessage(draftId: string, rawMessage: string): Promise<void> {
+    if (!draftId || draftId.length > 2048) throw new Error('Invalid draft ID');
+    await this.gmail.users.drafts.update({
+      userId: this.userId,
+      id: draftId,
+      requestBody: { message: { raw: rawMessage } },
+    });
+  }
+
+  /** Delete an existing Gmail draft; this API cannot send it. */
+  async deleteDraftMessage(draftId: string): Promise<void> {
+    if (!draftId || draftId.length > 2048) throw new Error('Invalid draft ID');
+    await this.gmail.users.drafts.delete({ userId: this.userId, id: draftId });
+  }
+
   /**
    * Get attachment data
    */

@@ -13,6 +13,7 @@ import { google, gmail_v1 } from 'googleapis';
 import { GmailMessage, GmailMessagePart, GmailSystemLabel } from '../connectors/gmail/types.js';
 import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
+import { assertDraftFromIdentity } from './email-connector.js';
 import type {
   EmailConnector,
   Email,
@@ -496,6 +497,7 @@ export class GmailEmailConnector implements EmailConnector {
 
   async createDraft(draft: EmailDraft): Promise<string> {
     if (!this.gmail) throw new Error('Not connected');
+    assertDraftFromIdentity(draft, this.userEmail);
     const rawMessage = encodeEmail(draft, this.userEmail);
     const response = await this.gmail.users.drafts.create({
       userId: 'me',
@@ -506,6 +508,7 @@ export class GmailEmailConnector implements EmailConnector {
 
   async updateDraft(draftId: string, draft: EmailDraft): Promise<void> {
     if (!this.gmail) throw new Error('Not connected');
+    assertDraftFromIdentity(draft, this.userEmail);
     const rawMessage = encodeEmail(draft, this.userEmail);
     await this.gmail.users.drafts.update({
       userId: 'me',

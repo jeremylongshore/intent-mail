@@ -107,6 +107,9 @@ describe('v0.5.1 account migration', () => {
     const fetch = vi.fn(); vi.stubGlobal('fetch', fetch);
     await expect(getProviderClientForAccount(imap.id, 'send')).rejects.toMatchObject({ code: 'CAPABILITY_UNAVAILABLE' });
     expect(() => requireBackendCapability(AccountBackend.MICROSOFT_GRAPH, 'raw')).toThrow('does not implement');
+    expect(() => requireBackendCapability(AccountBackend.GMAIL_API, 'draft')).not.toThrow();
+    expect(() => requireBackendCapability(AccountBackend.MICROSOFT_GRAPH, 'draft')).not.toThrow();
+    expect(() => requireBackendCapability(AccountBackend.IMAP, 'draft')).toThrow('does not implement');
     expect(fetch).not.toHaveBeenCalled();
     const credential = issueAccessGrant({ label: 'account discovery fixture', accountIds: [imap.id] });
     const output = JSON.parse((await withAccessToken(credential.token, () => mailListAccountsTool.handler({}))).content[0].text);

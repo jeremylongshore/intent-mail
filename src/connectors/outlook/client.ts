@@ -144,6 +144,22 @@ export interface GraphMessage {
   conversationIndex?: string;
 }
 
+/** Provider draft payload. The caller binds identity to the account before building this value. */
+export interface GraphDraftInput {
+  subject: string;
+  body: { contentType: 'Text' | 'HTML'; content: string };
+  toRecipients: Array<{ emailAddress: GraphEmailAddress }>;
+  ccRecipients?: Array<{ emailAddress: GraphEmailAddress }>;
+  bccRecipients?: Array<{ emailAddress: GraphEmailAddress }>;
+  attachments?: Array<{
+    '@odata.type': '#microsoft.graph.fileAttachment';
+    name: string;
+    contentType: string;
+    contentBytes: string;
+    contentId?: string;
+  }>;
+}
+
 /**
  * Messages response from Graph API
  */
@@ -523,6 +539,29 @@ export class OutlookClient {
       method: 'POST',
       body: JSON.stringify({ message }),
     });
+  }
+
+  /** Create a provider draft. This endpoint saves only; it never submits mail. */
+  async createDraftMessage(draft: GraphDraftInput): Promise<GraphMessage> {
+    return this.request<GraphMessage>('/me/messages', {
+      method: 'POST',
+      body: JSON.stringify(draft),
+    });
+  }
+
+  /** Update an existing provider draft in place, preserving its provider identity. */
+  async updateDraftMessage(draftId: string, draft: GraphDraftInput): Promise<GraphMessage> {
+    if (!draftId || draftId.length > 2048) throw new Error('Invalid draft ID');
+    return this.request<GraphMessage>(`/me/messages/${encodeURIComponent(draftId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(draft),
+    });
+  }
+
+  /** Delete an existing provider draft; this operation cannot send it. */
+  async deleteDraftMessage(draftId: string): Promise<void> {
+    if (!draftId || draftId.length > 2048) throw new Error('Invalid draft ID');
+    await this.request<void>(`/me/messages/${encodeURIComponent(draftId)}`, { method: 'DELETE' });
   }
 
   /**
