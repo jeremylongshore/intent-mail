@@ -74,6 +74,19 @@ program.command('doctor <accountId>').alias('status')
     await showHealth(Number(accountId));
   });
 const archive = program.command('archive').description('Inspect and read preserved originals from private local storage');
+archive.command('snapshot <destination>').description('Create a private consistent local archive bundle for encryption and backup tooling')
+  .action(async (destination: string) => {
+    const { initDatabase, closeDatabase } = await import('../storage/database.js');
+    const { runMigrations } = await import('../storage/migrations.js');
+    const { createArchiveSnapshot } = await import('../storage/services/archive-snapshot.js');
+    await initDatabase();
+    try {
+      runMigrations();
+      const manifest = await createArchiveSnapshot(destination);
+      console.log(JSON.stringify({ destination, state: manifest.state, database: manifest.database,
+        blobs: manifest.blobs.length, attachments: manifest.attachments.length, counts: manifest.counts }));
+    } finally { closeDatabase(); }
+  });
 archive.command('purge-list <accountId>').description('Find interrupted purge jobs after restart; defaults to purging state')
   .option('--state <state>', 'preview, purging, or complete', 'purging').option('--after-id <id>', 'Continue after this plan ID')
   .option('--limit <count>', 'Plans to list, 1–100', '20')

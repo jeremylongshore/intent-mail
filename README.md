@@ -108,6 +108,7 @@ Use `intentmail archive preview <emailId>`, `mail_preview`, or the web archive's
 [Structured AI task contracts](000-docs/301-DR-GUID-structured-ai-task-contracts.md) keep application instructions and response schemas separate from untrusted mail, draft text and search context, with bounded requests and the existing account disclosure policy.
 
 [Archive retention, disconnect and purge](000-docs/302-DR-GUID-archive-retention-and-disconnect.md) describes stopping collection while retaining local mail, resuming after credential renewal, and explicitly previewing and confirming local purge with separate `purge` authority. Interrupted cleanup is resumable; provider mail and separately retained backups/exports remain unchanged.
+[Consistent private archive snapshots](000-docs/303-DR-GUID-consistent-private-archive-snapshots.md) documents `intentmail archive snapshot`, integrity and hash manifests, incomplete snapshot handling, and the distinction between local staging and configured encrypted offsite coverage.
 
 [Duplicate and thread grouping](000-docs/298-DR-GUID-message-grouping.md) explains source-preserving display relationships, account-scoped membership and reversible preferences. The grouping workstream remains in development while legacy Graph identity-collision recovery is completed.
 
