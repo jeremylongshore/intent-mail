@@ -392,10 +392,38 @@ Legacy `./data/` stores are not moved or deleted automatically. Before moving an
 existing installation, stop its writers, preserve a consistent database and all
 associated attachments, back up the token key, and restore into the private
 directory. Stored attachment paths must be migrated too. Check message counts,
-file hashes and SQLite integrity before retiring the old copy. Migration and
-rollback automation is tracked by `intent-mail-oui`.
+file hashes and SQLite integrity before retiring the old copy. Keep a live archive
+and its `-wal`/`-shm` sidecars on a local filesystem on one host. Do not use NFS,
+SMB, or another network filesystem for a live SQLite archive: WAL depends on
+same-host shared memory and filesystem locking semantics. Stop archive writers
+before moving the database and its blobs together. Migration startup rejects
+future schema versions and gaps in migration history. Migration and rollback
+automation is tracked by `intent-mail-oui`.
 
-**Backup coverage is not configured automatically.** A successful backup of a
+Before applying pending schema migrations, IntentMail creates a private verified
+SQLite snapshot under `migration-snapshots/` in the configured state directory.
+Each snapshot has a JSON manifest with the source and target schema versions and
+an SQLite integrity result. This rollback snapshot covers the database (including
+SQLite FTS indexes); migrations do not rewrite original content-addressed blob
+objects. Preserve the matching blob directory and token key when restoring. The
+snapshot contains mail in plaintext and is local recovery material, not an
+encrypted or offsite backup. Stop every IntentMail process before restoring it;
+preserve the failed database and any WAL sidecars before replacing database files.
+To roll back, read `databaseSnapshot` from the manifest, stop the service and all
+CLI/collector processes, move the active database and any `-wal`/`-shm` files to
+separate failed-state names, copy the snapshot to a temporary file beside the
+configured database, verify private ownership/mode and SQLite integrity, then
+atomically rename it into the configured database path. Keep the blob and
+attachment directories unchanged. Restart the same application version that
+created the snapshot and verify account, cursor, message and blob availability
+before resuming collection. Do not pair a snapshot with sidecars from the failed
+database. Retain snapshots until the upgrade is accepted; remove them only as an
+explicit local retention decision.
+SQLite's [online backup guidance](https://sqlite.org/backup.html) explains its
+consistent snapshot model, and [WAL documentation](https://sqlite.org/wal.html)
+explains why live archives must remain on one host and retain their sidecars.
+
+**Independent backup coverage is not configured automatically.** A successful backup of a
 different path does not protect this archive. The source set must explicitly
 include the configured database, original/attachment blobs and relevant state,
 using a consistent SQLite snapshot rather than copying a live database alone.
