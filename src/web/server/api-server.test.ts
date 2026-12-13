@@ -19,7 +19,7 @@ let port: number;
 let token: string;
 let owner: string;
 const outbound = vi.fn(() => Promise.reject(new Error('Unexpected provider call')));
-const endpoints = [['GET', '/api/health'], ['GET', '/api/accounts'], ['GET', '/api/messages'], ['GET', '/api/digest'],
+const endpoints = [['GET', '/api/health'], ['GET', '/api/accounts'], ['GET', '/api/folders'], ['GET', '/api/messages'], ['GET', '/api/digest'],
   ['GET', '/api/contexts'], ['POST', '/api/action'], ['POST', '/api/draft'], ['POST', '/api/send']] as const;
 
 beforeAll(async () => {
@@ -30,6 +30,8 @@ beforeAll(async () => {
     INSERT INTO emails (id, account_id, provider_message_id, from_address, to_addresses, subject, body_text, date) VALUES
     (11, 1, 'one', 'allowed@example.invalid', '[]', 'allowed message', 'fixture', '2026-01-01'),
     (21, 2, 'two', 'forbidden@example.invalid', '[]', 'forbidden message', 'fixture', '2026-12-01');`);
+  getDatabase().prepare('INSERT INTO mail_folders(account_id,folder_id,display_name,role,selected) VALUES(1,?,?,?,1)')
+    .run('inbox', 'Inbox', 'inbox');
   for (const id of [1, 2]) writeContentPolicy(id, { externalClients: ['http'] });
   token = issueAccessGrant({ label: 'web reader', accountIds: [1] }).token;
   owner = issueAccessGrant({ label: 'web owner', accountIds: [1], capabilities: [...CAPABILITIES] }).token;
@@ -77,6 +79,12 @@ describe('HTTP authorization at transport and direct-router boundaries', () => {
       const result = await request(method, path, { token, body: method === 'POST' ? JSON.stringify({ emailId: 11, op: 'archive', accountId: 1 }) : undefined });
       expect(result.status).toBe(401);
     }
+    expect(outbound).not.toHaveBeenCalled();
+  });
+  it('lists only locally observed folders through the read-scoped API without provider calls', async () => {
+    const result = await request('GET', '/api/folders?accountId=1', { token });
+    expect(result.status).toBe(200); expect(result.body).toEqual({ folders: [{ id: 'inbox', name: 'Inbox', role: 'inbox' }] });
+    expect((await request('GET', '/api/folders?accountId=2', { token })).status).toBe(401);
     expect(outbound).not.toHaveBeenCalled();
   });
   it('blocks forbidden resources before the real handler can cause provider effects', async () => {

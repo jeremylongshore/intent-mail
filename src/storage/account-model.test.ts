@@ -1,7 +1,8 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import Database from 'better-sqlite3';
 import { AccountBackend, EmailProvider, requireBackendCapability } from '../types/account.js';
 
 const temp = mkdtempSync(join(tmpdir(), 'intentmail-model-'));
@@ -54,10 +55,26 @@ afterEach(() => vi.unstubAllGlobals());
 afterAll(() => { closeDatabase(); process.umask(oldMask); rmSync(temp, { recursive: true, force: true }); });
 
 describe('v0.5.1 account migration', () => {
+  it('creates and verifies a private pre-upgrade snapshot before changing the legacy schema', () => {
+    const snapshots = readdirSync(join(temp, 'migration-snapshots')).filter(name => name.endsWith('.db.json'));
+    expect(snapshots).toHaveLength(1);
+    const manifest = JSON.parse(readFileSync(join(temp, 'migration-snapshots', snapshots[0]!), 'utf8')) as {
+      fromVersion: number; toVersion: number; databaseSnapshot: string; integrity: string; scope: string;
+    };
+    expect(manifest).toMatchObject({ fromVersion: 6, toVersion: 25, integrity: 'ok' });
+    expect(manifest.scope).toContain('database only');
+    const backup = new Database(manifest.databaseSnapshot, { readonly: true, fileMustExist: true });
+    try {
+      expect(backup.prepare('SELECT COUNT(*) AS count FROM emails').get()).toEqual({ count: 1 });
+      expect(backup.prepare('SELECT MAX(version) AS version FROM migrations').get()).toEqual({ version: 6 });
+      expect(backup.pragma('integrity_check', { simple: true })).toBe('ok');
+    } finally { backup.close(); }
+  });
+
   it('preserves tokens, mail, references, custom objects, counters and historical checksums', () => {
     runMigrations();
     const db = getDatabase();
-    expect(getCurrentVersion()).toBe(26);
+    expect(getCurrentVersion()).toBe(28);
     expect(db.prepare('SELECT * FROM message_group_dirty').all()).toEqual([{ account_id: 1, email_id: 1 }]);
     expect(getMigrationHistory().slice(0, 6).map((m) => m.checksum)).toEqual(legacyChecksums);
     expect(db.prepare("SELECT rowid FROM emails_fts WHERE emails_fts MATCH 'Keep'").all()).toEqual([]);

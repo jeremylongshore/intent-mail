@@ -287,6 +287,20 @@ export function updateEmailFlags(id: number, flags: EmailFlag[]): void {
   }
 }
 
+/** Provider action reconciliation must not overwrite flags changed during the remote request. */
+export function updateEmailFlagsIfUnchanged(id: number, expectedFlags: string, flags: EmailFlag[]): boolean {
+  guardStorageCapability('write'); guardResource('email', id);
+  return getDatabase().prepare(`UPDATE emails SET flags=?, updated_at=datetime('now') WHERE id=? AND flags=?`)
+    .run(flags.join(','), id, expectedFlags).changes === 1;
+}
+
+/** Provider action reconciliation must not overwrite labels changed during the remote request. */
+export function updateEmailLabelsIfUnchanged(id: number, expectedLabels: string, labels: string[]): boolean {
+  guardStorageCapability('write'); guardResource('email', id);
+  return getDatabase().prepare(`UPDATE emails SET labels=?, updated_at=datetime('now') WHERE id=? AND labels=?`)
+    .run(JSON.stringify(labels), id, expectedLabels).changes === 1;
+}
+
 /**
  * Add labels to email (merge with existing)
  */

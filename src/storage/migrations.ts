@@ -4,8 +4,13 @@
  * Version-based migrations with checksum verification.
  */
 
-import { createHash } from 'crypto';
+import { createHash, randomBytes } from 'crypto';
+import { constants, existsSync, fsyncSync, openSync, writeFileSync, closeSync, statfsSync } from 'node:fs';
+import { join } from 'node:path';
+import Database from 'better-sqlite3';
 import { getDatabase } from './database.js';
+import { DATA_DIR } from '../config.js';
+import { assertPrivateStatePath, preparePrivateDirectory, usePrivateCreationMask } from './private-state.js';
 import { Migration, MigrationRow, StorageError } from '../types/storage.js';
 import { ALL_SCHEMA } from './schema.js';
 import { ACCOUNT_BACKENDS_AND_FOLDER_STATE } from './schema-v7.js';
@@ -14,13 +19,55 @@ import { GRAPH_RECOVERY_SCHEMA } from './schema-v22.js';
 import { HEALTH_OBSERVATIONS_SCHEMA } from './schema-v23.js';
 import { ARCHIVE_RETENTION_SCHEMA } from './schema-v24.js';
 import { ARCHIVE_PURGE_SCHEMA } from './schema-v25.js';
-import { SAVED_SEARCHES_SCHEMA } from './schema-v26.js';
+import { PROVIDER_ACTION_RECEIPTS_SCHEMA } from './schema-v27.js';
+import { ATTACHMENT_TEXT_SCHEMA } from './schema-v26.js';
+import { SAVED_SEARCHES_SCHEMA } from './schema-v28.js';
 
 /**
  * Calculate SHA-256 checksum of SQL string
  */
 function calculateChecksum(sql: string): string {
   return createHash('sha256').update(sql.trim()).digest('hex');
+}
+
+/** Save a verified, private SQLite snapshot before any pending schema change. */
+function createPreMigrationSnapshot(fromVersion: number, toVersion: number): void {
+  const db = getDatabase();
+  const directory = preparePrivateDirectory(join(DATA_DIR, 'migration-snapshots'));
+  const pageCount = db.pragma('page_count', { simple: true }) as number;
+  const pageSize = db.pragma('page_size', { simple: true }) as number;
+  const expectedBytes = pageCount * pageSize;
+  const filesystem = statfsSync(directory);
+  const availableBytes = filesystem.bavail * filesystem.bsize;
+  const requiredBytes = Math.max(64 * 1024 * 1024, Math.ceil(expectedBytes * 1.25));
+  if (availableBytes < requiredBytes) {
+    throw new StorageError('Insufficient local disk space for a pre-migration snapshot; no schema migration was applied', 'MIGRATION_BACKUP_SPACE');
+  }
+
+  usePrivateCreationMask();
+  const suffix = `${Date.now()}-${randomBytes(8).toString('hex')}`;
+  const snapshotPath = assertPrivateStatePath(join(directory, `before-v${fromVersion}-to-v${toVersion}-${suffix}.db`));
+  const manifestPath = `${snapshotPath}.json`;
+  if (existsSync(snapshotPath) || existsSync(manifestPath)) throw new StorageError('Migration snapshot path already exists', 'MIGRATION_BACKUP_COLLISION');
+  try {
+    // VACUUM INTO produces a transactionally consistent logical snapshot, including WAL content.
+    db.exec(`VACUUM INTO '${snapshotPath.replaceAll("'", "''")}'`);
+    assertPrivateStatePath(snapshotPath);
+    const snapshot = new Database(snapshotPath, { readonly: true, fileMustExist: true });
+    let integrity: string;
+    try { integrity = (snapshot.pragma('integrity_check', { simple: true }) as string); }
+    finally { snapshot.close(); }
+    if (integrity !== 'ok') throw new StorageError('Pre-migration snapshot failed SQLite integrity verification', 'MIGRATION_BACKUP_INVALID');
+
+    const manifest = JSON.stringify({ version: 1, createdAt: new Date().toISOString(), fromVersion, toVersion,
+      databaseSnapshot: snapshotPath, integrity, scope: 'SQLite database only; migrations do not modify original blob objects' }, null, 2) + '\n';
+    const fd = openSync(manifestPath, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+    try { writeFileSync(fd, manifest, 'utf8'); fsyncSync(fd); } finally { closeSync(fd); }
+    assertPrivateStatePath(manifestPath);
+  } catch (error) {
+    // Keep any completed snapshot if manifest verification failed for manual recovery.
+    throw error instanceof StorageError ? error : new StorageError('Could not create a verified pre-migration snapshot; no schema migration was applied', 'MIGRATION_BACKUP_FAILED', error);
+  }
 }
 
 /**
@@ -412,7 +459,9 @@ migrations.push({ version: 22, name: 'graph_historical_copies', checksum: '', up
 migrations.push({ version: 23, name: 'content_free_health_observations', checksum: '', up: HEALTH_OBSERVATIONS_SCHEMA });
 migrations.push({ version: 24, name: 'independent_archive_retention', checksum: '', up: ARCHIVE_RETENTION_SCHEMA });
 migrations.push({ version: 25, name: 'recoverable_local_archive_purge', checksum: '', up: ARCHIVE_PURGE_SCHEMA });
-migrations.push({ version: 26, name: 'grant_scoped_saved_archive_searches', checksum: '', up: SAVED_SEARCHES_SCHEMA });
+migrations.push({ version: 26, name: 'bounded_attachment_text_index', checksum: '', up: ATTACHMENT_TEXT_SCHEMA });
+migrations.push({ version: 27, name: 'content_free_provider_action_receipts', checksum: '', up: PROVIDER_ACTION_RECEIPTS_SCHEMA });
+migrations.push({ version: 28, name: 'grant_scoped_saved_archive_searches', checksum: '', up: SAVED_SEARCHES_SCHEMA });
 
 // Calculate checksums for all migrations
 migrations.forEach((migration) => {
@@ -502,8 +551,34 @@ function applyMigration(migration: Migration): void {
  */
 export function runMigrations(): void {
   console.error('Checking for pending migrations...');
+  if (getDatabase().inTransaction) {
+    throw new StorageError('Migrations cannot run inside another transaction', 'MIGRATION_NESTED_TRANSACTION');
+  }
 
   const appliedMigrations = getAppliedMigrations();
+  const latestSupportedVersion = migrations.at(-1)?.version ?? 0;
+  const appliedVersionsSorted = appliedMigrations.map(migration => migration.version).sort((a, b) => a - b);
+  const unknownVersion = appliedVersionsSorted.find(version => version > latestSupportedVersion);
+  if (unknownVersion !== undefined) {
+    throw new StorageError(
+      `Archive schema v${unknownVersion} is newer than this application supports (v${latestSupportedVersion}); upgrade the application before opening this archive`,
+      'MIGRATION_NEWER_SCHEMA'
+    );
+  }
+  for (let index = 0; index < appliedVersionsSorted.length; index++) {
+    const expected = index + 1;
+    if (appliedVersionsSorted[index] !== expected) {
+      throw new StorageError(
+        `Archive migration history is incomplete: expected v${expected}, found v${appliedVersionsSorted[index]}; restore a verified archive snapshot`,
+        'MIGRATION_HISTORY_GAP'
+      );
+    }
+  }
+  const pendingMigrations = migrations.filter(migration => !appliedMigrations.some(applied => applied.version === migration.version));
+  if (pendingMigrations.length > 0) {
+    const currentVersion = appliedVersionsSorted.at(-1) ?? 0;
+    createPreMigrationSnapshot(currentVersion, pendingMigrations.at(-1)!.version);
+  }
   const appliedVersions = new Map(
     appliedMigrations.map((m) => [m.version, m])
   );
