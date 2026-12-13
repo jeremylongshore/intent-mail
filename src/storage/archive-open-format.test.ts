@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -66,6 +66,10 @@ describe('open-format original exports', () => {
     await withAccessToken(writer.token, () => runAccountSync(source.id, () => captureOriginal({ accountId: source.id, folderId: 'INBOX', epoch: '1', remoteId: 'fixture-1' }, [original])));
     const exporter = issueAccessGrant({ label: 'roundtrip export', accountIds: [source.id], capabilities: ['read', 'export'] });
     const archive = await withAccessToken(exporter.token, () => exportOpenArchive(source.id, 'mbox'));
+    const legacyManifest = structuredClone(archive.manifest);
+    delete legacyManifest.accountIds;
+    for (const item of legacyManifest.sources) { delete item.sourceAccountId; delete item.provider; }
+    writeFileSync(archive.manifestPath, `${JSON.stringify(legacyManifest)}\n`, { mode: 0o600 });
     const importer = issueAccessGrant({ label: 'roundtrip import', accountIds: [destination.id], capabilities: ['read', 'sync'] });
     const first = await withAccessToken(importer.token, () => importOpenArchive(destination.id, archive.directory));
     const second = await withAccessToken(importer.token, () => importOpenArchive(destination.id, archive.directory));
@@ -76,6 +80,46 @@ describe('open-format original exports', () => {
     expect(await withAccessToken(importer.token, () => readOriginal(destination.id, imported.items[0].id))).toEqual(original);
     expect(imported.items[0].sha256).toBe(createHash('sha256').update(original).digest('hex'));
   });
+
+  it('round-trips a combined Gmail, Outlook and IMAP archive with origin provenance and exact hashes', async () => {
+    const oauthTokens = { accessToken: 'synthetic-access-token', refreshToken: 'synthetic-refresh-token', expiresAt: '2030-01-01T00:00:00.000Z' };
+    const sources = [
+      createAccount({ provider: EmailProvider.GMAIL, email: 'gmail-fixture@example.invalid', tokens: oauthTokens }),
+      createAccount({ provider: EmailProvider.OUTLOOK, email: 'outlook-fixture@example.invalid', tokens: oauthTokens }),
+      createAccount({ provider: EmailProvider.IMAP, email: 'imap-fixture@example.invalid' }),
+    ];
+    for (const account of sources) approveFixtureAccount(account.id);
+    const originals = sources.map((account, index) => Buffer.from(
+      `From: sender${index}@example.invalid\r\nTo: user@example.invalid\r\nSubject: provider ${account.provider}\r\nDate: Tue, 01 Jan 2019 00:00:00 +0000\r\nMessage-ID: <${account.provider}@example.invalid>\r\n\r\nSynthetic body ${account.provider}\r\n`));
+    const writer = issueAccessGrant({ label: 'mixed provider synthetic capture', accountIds: sources.map(account => account.id), capabilities: ['read', 'sync'] });
+    for (let index = 0; index < sources.length; index++) {
+      const account = sources[index]!; const original = originals[index]!;
+      await withAccessToken(writer.token, () => runAccountSync(account.id, () => captureOriginal({ accountId: account.id,
+        folderId: 'INBOX', epoch: 'synthetic-1', remoteId: `source-${index + 1}` }, [original])));
+    }
+    const exporter = issueAccessGrant({ label: 'mixed provider synthetic export', accountIds: sources.map(account => account.id), capabilities: ['read', 'export'] });
+    for (const format of ['eml', 'maildir', 'mbox'] as const) {
+      const archive = await withAccessToken(exporter.token, () => exportOpenArchive(sources.map(account => account.id), format));
+      expect(archive.manifest.accountIds).toEqual(sources.map(account => account.id).sort((a, b) => a - b));
+      expect(archive.manifest.sources.map(source => source.provider).sort()).toEqual(['gmail', 'imap', 'outlook']);
+      expect(archive.manifest.sources.map(source => source.sha256).sort()).toEqual(originals.map(bytes => createHash('sha256').update(bytes).digest('hex')).sort());
+      expect(JSON.stringify(archive.manifest)).not.toContain('Synthetic body');
+      expect(JSON.stringify(archive.manifest)).not.toContain('synthetic-access-token');
+      const destination = createAccount({ provider: EmailProvider.IMAP, email: `mixed-${format}-destination@example.invalid` }); approveFixtureAccount(destination.id);
+      const importer = issueAccessGrant({ label: `mixed provider ${format} synthetic import`, accountIds: [destination.id], capabilities: ['read', 'sync'] });
+      await expect(withAccessToken(importer.token, () => importOpenArchive(destination.id, archive.directory, {
+        onItemComplete(progress) { if (progress.item === 1 && progress.outcome === 'imported') throw new Error('synthetic interruption at durable boundary'); },
+      }))).rejects.toThrow('synthetic interruption at durable boundary');
+      const imported = await withAccessToken(importer.token, () => importOpenArchive(destination.id, archive.directory));
+      expect(imported).toMatchObject({ imported: 2, skipped: 1, errors: [] });
+      const importedSources = await withAccessToken(importer.token, () => listSourceArchives(destination.id));
+      expect(importedSources.items.map(source => source.sha256).sort()).toEqual(originals.map(bytes => createHash('sha256').update(bytes).digest('hex')).sort());
+      expect(importedSources.items).toHaveLength(3);
+      expect(importedSources.items.map(source => source.folderId).join(' ')).toContain('open-format:gmail:');
+      expect(importedSources.items.map(source => source.folderId).join(' ')).toContain('open-format:outlook:');
+      expect(importedSources.items.map(source => source.folderId).join(' ')).toContain('open-format:imap:');
+    }
+  }, 30_000);
 
   it('imports raw EML from a private Maildir-style folder without an IntentMail manifest', async () => {
     const destination = createAccount({ provider: EmailProvider.IMAP, email: 'external@example.invalid' }); approveFixtureAccount(destination.id);

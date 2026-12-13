@@ -13,6 +13,7 @@ const { TOOL_POLICIES, canDiscoverTool, secureTool } = await import('./tool-poli
 const { allTools } = await import('../mcp/registry.js');
 let readToken: string;
 let ownerToken: string;
+let multiAccountToken: string;
 const fetchSpy = vi.fn(() => Promise.reject(new Error('Unexpected network request')));
 
 beforeAll(async () => {
@@ -27,9 +28,11 @@ beforeAll(async () => {
     INSERT INTO rules (id, account_id, name, trigger, conditions, actions) VALUES
     (31, 1, 'allowed rule', 'manual', '[]', '[]'), (32, 2, 'forbidden rule', 'manual', '[]', '[]');
     INSERT INTO audit_log (id, rule_id, email_id, execution_result, state_before) VALUES (41, 32, 21, '{}', '{}');`);
-  (await import('../../tests/helpers/account-permissions.js')).approveFixtureAccount(1);
+  const { approveFixtureAccount } = await import('../../tests/helpers/account-permissions.js');
+  approveFixtureAccount(1); approveFixtureAccount(2);
   readToken = issueAccessGrant({ label: 'read-only MCP', accountIds: [1] }).token;
   ownerToken = issueAccessGrant({ label: 'full scoped fixture', accountIds: [1], capabilities: [...CAPABILITIES] }).token;
+  multiAccountToken = issueAccessGrant({ label: 'two-account export fixture', accountIds: [1, 2], capabilities: [...CAPABILITIES] }).token;
 });
 afterAll(async () => { const { closeDuckDB } = await import('../analytics/duckdb.js'); await closeDuckDB(); closeDatabase(); process.umask(oldMask); vi.unstubAllGlobals(); rmSync(root, { recursive: true, force: true }); });
 function tool(name: string) { const result = allTools.find(t => t.definition.name === name); if (!result) throw new Error(name); return result; }
@@ -154,6 +157,9 @@ describe('every exported MCP handler', () => {
     expect(summary.storage.totalEmails).toBe(2); expect(JSON.stringify(summary)).not.toContain('forbidden');
     const openExport = body(await call('mail_export_open_format', { format: 'eml' }, ownerToken));
     expect(openExport).toMatchObject({ format: 'eml', exportedOriginals: 0, coverage: { normalizedEmails: 2, withoutPreservedSource: 2 } });
+    const combinedExport = body(await call('mail_export_open_format', { accountIds: [1, 2], format: 'eml' }, multiAccountToken));
+    expect(combinedExport).toMatchObject({ format: 'eml', exportedOriginals: 0, coverage: { normalizedEmails: 3, withoutPreservedSource: 3 } });
+    await expect(call('mail_export_open_format', { accountIds: [1, 2], format: 'eml' }, ownerToken)).rejects.toMatchObject({ code: 'ACCESS_DENIED' });
     const exported = body(await call('mail_export_parquet', { type: 'both' }, ownerToken));
     expect(JSON.stringify(exported)).not.toContain('forbidden-account');
     expect(exported.existingExports).toHaveLength(1);

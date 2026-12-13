@@ -1,7 +1,7 @@
 import { safePublicError } from './diagnostics.js';
 import { labelMailResult } from './untrusted-content.js';
 /** Explicit policy for every public tool; unknown operations are denied. */
-import { AccessDeniedError, requireAccess, requireAccount, withAccount, type Capability } from './access.js';
+import { AccessDeniedError, requireAccess, requireAccount, withAccount, withAccounts, type Capability } from './access.js';
 import { resourceAccount, type ResourceKind } from './storage-scope.js';
 
 interface Policy { capabilities: readonly Capability[]; account: boolean }
@@ -67,6 +67,11 @@ export async function authorizeToolCall<T>(name: string, args: unknown, operatio
     return result;
   };
   if (!policy.account) return run();
+  if (name === 'mail_export_open_format' && input.accountIds !== undefined) {
+    if (input.accountId !== undefined || !Array.isArray(input.accountIds) || input.accountIds.length < 1 || input.accountIds.length > 50 ||
+        !input.accountIds.every(id => Number.isSafeInteger(id) && id > 0) || new Set(input.accountIds).size !== input.accountIds.length) throw new AccessDeniedError();
+    return withAccounts(input.accountIds as number[], run);
+  }
   let selected: number | undefined;
   if (input.accountId !== undefined) {
     if (typeof input.accountId !== 'number') throw new AccessDeniedError();

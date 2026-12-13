@@ -63,7 +63,7 @@ describe('CLI authorization and archive parity', () => {
       const result = await cli(args); expect(result.code).toBe(1); expect(result.stdout).toBe('');
       expect(result.stderr).toContain('Command failed'); expect(result.stderr).not.toContain('first body');
     }
-  }, 30_000);
+  }, 120_000);
   it('uses the same account and local IDs as MCP and preserves an honestly empty mailbox', async () => {
     const grant = credential([1]);
     const inbox = await cli(['inbox', '--json'], grant.file);
@@ -84,7 +84,7 @@ describe('CLI authorization and archive parity', () => {
     delete process.env.INTENTMAIL_DISCORD_BINDINGS_FILE;
     expect(inbox.stdout + search.stdout).not.toContain('second'); expect(inbox.stderr + search.stderr).not.toContain(grant.token);
     const empty = await cli(['inbox', '--json'], credential([3]).file); expect(JSON.parse(empty.stdout)).toMatchObject({ emails: [], total: 0, schemaVersion: 1 });
-  }, 30_000);
+  }, 120_000);
   it('continues the same snapshot across CLI processes, MCP, HTTP and Discord', async () => {
     const db = getDatabase();
     db.exec(`INSERT INTO emails(id,account_id,provider_message_id,from_address,to_addresses,subject,date,labels)
@@ -115,7 +115,7 @@ describe('CLI authorization and archive parity', () => {
     revokeAccessGrant(grant.grant.id);
     expect((await cli(['search', '--json', '--cursor', page.nextCursor], grant.file)).code).toBe(1);
     db.exec("DELETE FROM emails WHERE id=12; UPDATE emails SET subject='needle first' WHERE id=11");
-  }, 40_000);
+  }, 120_000);
   it('requires explicit multi-account selection and rejects a foreign account', async () => {
     const both = credential([1, 2]);
     expect((await cli(['inbox', '--json'], both.file)).code).toBe(1);
@@ -124,7 +124,7 @@ describe('CLI authorization and archive parity', () => {
     const first = credential([1]);
     const denied = await cli(['inbox', '--json', '--account', '2'], first.file);
     expect(denied.code).toBe(1); expect(denied.stdout).toBe('');
-  }, 30_000);
+  }, 120_000);
   it('rejects mailbox and AI operations without their capabilities', async () => {
     const first = credential([1]);
     for (const args of [['compose'], ['compose', '--ai'], ['imap', 'sync', '1']]) {

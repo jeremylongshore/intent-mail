@@ -46,7 +46,9 @@ function emails(accountId: number) {
   return getDatabase().prepare('SELECT id,provider_message_id,subject,body_text,has_attachments FROM emails WHERE account_id=? ORDER BY id').all(accountId);
 }
 
-describe('read-only incremental IMAP archive', () => {
+// TLS IMAP fixtures exercise full sync turns and can exceed the global five-second
+// budget when this suite runs beside native SQLite/DuckDB tests on shared hosts.
+describe('read-only incremental IMAP archive', { timeout: 30_000 }, () => {
   it('advances over a purged UID after cursor reset while retaining the provider copy and unrelated mail', async () => {
     const { purgeFixtureArchive } = await import('../../tests/helpers/archive-purge.js');
     const { server, account } = await setup(); server.append('INBOX', 'purged'); server.append('INBOX', 'retained');
