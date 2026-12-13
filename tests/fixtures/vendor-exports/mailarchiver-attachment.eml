@@ -1,0 +1,22 @@
+From: Synthetic Sender <sender@example.test>
+To: synthetic-gmail@example.test
+Subject: Solar shipment 17
+Date: Sat, 20 Sep 2025 17:15:00 GMT
+Message-ID: <synthetic-17@example.test>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="fixture-17-d4dc9e73"
+
+--fixture-17-d4dc9e73
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Synthetic shipment for project Solar. Reference FIXTURE-17.
+No real people or business records.
+
+--fixture-17-d4dc9e73
+Content-Type: text/plain; charset=utf-8
+Content-Disposition: attachment; filename="fixture-17.txt"
+Content-Transfer-Encoding: base64
+
+U3ludGhldGljIGF0dGFjaG1lbnQgMTc6IFNvbGFyIHNoaXBtZW50Lg==
+--fixture-17-d4dc9e73--

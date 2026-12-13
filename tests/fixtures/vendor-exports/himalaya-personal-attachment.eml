@@ -1,0 +1,22 @@
+From: Synthetic Sender <sender@example.test>
+To: synthetic-gmail@example.test
+Subject: Cedar support 102
+Date: Tue, 22 Apr 2025 05:49:00 GMT
+Message-ID: <synthetic-102@example.test>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="fixture-102-3fba68ed"
+
+--fixture-102-3fba68ed
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Synthetic support for project Cedar. Reference FIXTURE-102.
+No real people or business records.
+
+--fixture-102-3fba68ed
+Content-Type: text/plain; charset=utf-8
+Content-Disposition: attachment; filename="fixture-102.txt"
+Content-Transfer-Encoding: base64
+
+U3ludGhldGljIGF0dGFjaG1lbnQgMTAyOiBDZWRhciBzdXBwb3J0Lg==
+--fixture-102-3fba68ed--

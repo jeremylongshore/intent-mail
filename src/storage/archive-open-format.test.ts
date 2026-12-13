@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -29,6 +29,26 @@ beforeAll(async () => { await initDatabase(); runMigrations(); });
 afterAll(() => { closeDatabase(); process.umask(mask); rmSync(root, { recursive: true, force: true }); });
 
 describe('open-format original exports', () => {
+  it('imports raw MIME samples exported by pinned external mail clients byte-for-byte', async () => {
+    const destination = createAccount({ provider: EmailProvider.IMAP, email: 'vendor-fixture@example.invalid' });
+    approveFixtureAccount(destination.id);
+    const fixtureRoot = new URL('../../tests/fixtures/vendor-exports/', import.meta.url);
+    const files = ['himalaya-business-attachment.eml', 'himalaya-personal-unicode.eml', 'himalaya-work-plain.eml',
+      'mailarchiver-attachment.eml', 'mailarchiver-unicode.eml', 'mailarchiver-plain.eml'];
+    const directory = join(EXPORTS_DIR, 'vendor-format-samples'); preparePrivateDirectory(EXPORTS_DIR);
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    for (const file of files) cpSync(new URL(file, fixtureRoot), join(directory, file));
+    const importer = issueAccessGrant({ label: 'synthetic vendor format samples', accountIds: [destination.id], capabilities: ['read', 'sync'] });
+    const imported = await withAccessToken(importer.token, () => importOpenArchive(destination.id, directory));
+    expect(imported).toMatchObject({ imported: files.length, skipped: 0, errors: [] });
+    const records = await withAccessToken(importer.token, () => listSourceArchives(destination.id));
+    expect(records.items).toHaveLength(files.length);
+    for (const file of files) {
+      const expected = readFileSync(new URL(file, fixtureRoot));
+      expect(records.items.some(item => item.sha256 === createHash('sha256').update(expected).digest('hex'))).toBe(true);
+    }
+  });
+
   it('exports exact EML, Maildir and mboxrd bytes with a content-free integrity manifest', async () => {
     const account = createAccount({ provider: EmailProvider.IMAP, email: 'synthetic@example.invalid' });
     approveFixtureAccount(account.id);

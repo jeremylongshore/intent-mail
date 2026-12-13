@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, statSync, readdirSync, existsSync } from 'node:fs';
 import { simpleParser } from 'mailparser';
 import { EXPORTS_DIR } from '../../config.js';
+import { MAX_ARCHIVE_BYTES } from '../blob-store.js';
 import { requireAccess, requireAccount } from '../../security/access.js';
 import { requireExportPolicy, requireIngestionPolicy } from '../../security/content-policy.js';
 import { assertPrivateStatePath, preparePrivateDirectory, writePrivateFile } from '../private-state.js';
@@ -217,7 +218,7 @@ export async function importOpenArchive(accountId: number, requestedDirectory: s
             flags: [], labels: [folderId], inReplyTo: parsed.inReplyTo, references: Array.isArray(parsed.references) ? parsed.references.join(' ') : parsed.references,
             rawHeaders: Object.fromEntries(parsed.headerLines.map(h => [h.key, h.line])), sizeBytes: bytes.length, hasAttachments: parsed.attachments.length > 0 });
           for (let part = 0; part < parsed.attachments.length; part++) await captureArchivePart(accountId, archiveId, `${providerMessageId}:attachment:${part + 1}`,
-            [parsed.attachments[part].content], { expectedSize: parsed.attachments[part].size, maxBytes: MAX_IMPORT_FILE_BYTES });
+            [parsed.attachments[part].content], { expectedSize: parsed.attachments[part].size, maxBytes: MAX_ARCHIVE_BYTES });
           const db = getDatabase(); db.transaction(() => {
             commitSourceArchive(accountId, archiveId, email.id);
             if (parsed.attachments.length) upsertAttachmentsForEmail(email.id, parsed.attachments.map((a, part) => ({ filename: a.filename ?? `attachment-${part + 1}`,

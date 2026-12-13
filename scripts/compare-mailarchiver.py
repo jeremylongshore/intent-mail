@@ -11,8 +11,12 @@ from bs4 import BeautifulSoup
 parser = argparse.ArgumentParser()
 parser.add_argument('fixture', type=Path)
 parser.add_argument('runtime', type=Path)
+parser.add_argument('--capture-dir', type=Path, help='store selected synthetic raw MIME exports')
 args = parser.parse_args()
 root = args.fixture.resolve()
+capture_dir = args.capture_dir.resolve() if args.capture_dir else None
+if capture_dir:
+    capture_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
 runtime = json.loads(args.runtime.read_text())
 base = f'http://127.0.0.1:{runtime["port"]}'
 fixture = json.loads((root / 'fixture.json').read_text())
@@ -84,6 +88,7 @@ expected = sorted(m['subject'] for m in messages if m['topic'] == 'invoice')
 observed = sorted(m['subject'] for m in result['items'])
 assert expected == observed, {'expected': expected, 'observed': observed}
 report['search'] = {'expected': expected, 'observed': observed, 'elapsedMs': round((time.monotonic()-start)*1000, 2)}
+captured = set()
 for item in all_items:
     response = requests.get(base + f'/api/v1/emails/{item["id"]}/raw', headers=headers, timeout=30)
     if response.status_code == 429:
@@ -94,6 +99,18 @@ for item in all_items:
     actual = hashlib.sha256(response.content).hexdigest()
     report['exports'].append({'id': item['id'], 'subject': item['subject'], 'sha256': actual,
                               'exact': any(m['mimeSha256'] == actual for m in possible)})
+    original = next((m for m in possible if m['mimeSha256'] == actual), None)
+    if capture_dir and original:
+        wanted = next((tag for tag in ('attachment', 'unicode', 'plain')
+                       if tag not in captured and (tag in original['tags'] if tag != 'plain' else not original['hasAttachments'])), None)
+        if wanted:
+            name = f'mailarchiver-{wanted}.eml'
+            path = capture_dir / name
+            path.write_bytes(response.content)
+            path.chmod(0o600)
+            captured.add(wanted)
+            report.setdefault('capturedSamples', []).append({'file': name, 'account': original['account'],
+                'kind': wanted, 'sha256': actual, 'exactSourceBytes': True})
 
 post(admin, '/Users/Create', {'Username': 'synthetic-reader', 'Email': 'reader@example.test',
     'IsAdmin': 'false', 'IsActive': 'true', 'password': 'SyntheticComparison!2026'})
@@ -118,4 +135,5 @@ report['scope'] = {'visibleAccountIds': [a['id'] for a in visible], 'visibleMess
 (root / 'mailarchiver-keys.json').write_text(json.dumps({'admin': admin_key, 'reader': reader_key}))
 (root / 'mailarchiver-results.json').write_text(json.dumps(report, indent=2) + '\n')
 print(json.dumps({'messages': len(all_items), 'searchMatches': len(observed),
-                  'exactExports': sum(x['exact'] for x in report['exports']), 'scope': report['scope']}))
+                  'exactExports': sum(x['exact'] for x in report['exports']), 'scope': report['scope'],
+                  'capturedSamples': len(report.get('capturedSamples', []))}))
