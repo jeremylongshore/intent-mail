@@ -58,7 +58,7 @@ export async function getProviderClientForAccount(accountId: number, capability:
     );
   }
 
-  const consent = requireConsent(accountId, capability === 'send' ? 'send' : ['flags', 'delete'].includes(capability) ? 'write' : 'read');
+  const consent = requireConsent(accountId, capability === 'send' ? 'send' : ['draft', 'flags', 'delete'].includes(capability) ? 'write' : 'read');
   const tokens = await refreshAccountTokens(accountId);
   if (account.provider === EmailProvider.GMAIL) {
     const oauth = createGmailOAuth(getGmailOAuthConfigFromEnv(consent.profile));

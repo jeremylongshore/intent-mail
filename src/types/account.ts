@@ -38,8 +38,8 @@ export function defaultBackend(provider: EmailProvider): AccountBackend {
 /** Implemented adapter operations, NOT consent or authorization to invoke them. */
 export function backendCapabilities(backend: AccountBackend): ProviderCapability[] {
   switch (backend) {
-    case AccountBackend.GMAIL_API: return ['read', 'attachments', 'raw', 'flags', 'folders', 'send', 'delete', 'watch', 'oauth-api'];
-    case AccountBackend.MICROSOFT_GRAPH: return ['read', 'attachments', 'flags', 'folders', 'send', 'delete', 'oauth-api'];
+    case AccountBackend.GMAIL_API: return ['read', 'attachments', 'raw', 'flags', 'folders', 'draft', 'send', 'delete', 'watch', 'oauth-api'];
+    case AccountBackend.MICROSOFT_GRAPH: return ['read', 'attachments', 'flags', 'folders', 'draft', 'send', 'delete', 'oauth-api'];
     // Generic IMAP account storage precedes adapter qualification (e23.6/e23.7).
     case AccountBackend.IMAP: return [];
   }

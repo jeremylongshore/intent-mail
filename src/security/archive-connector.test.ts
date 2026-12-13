@@ -5,8 +5,8 @@ import { join } from 'node:path';
 const root = mkdtempSync(join(tmpdir(), 'intentmail-archive-connector-'));
 const mask = process.umask();
 process.env.INTENTMAIL_DB_PATH = join(root, 'mail.db');
-const effects = vi.hoisted(() => ({ labels: vi.fn(), trash: vi.fn() }));
-vi.mock('../connectors/provider-client.js', () => ({ getProviderClientForAccount: async (id: number) => ({ accountId: id, provider: 'gmail', gmail: { modifyMessageLabels: effects.labels, trashMessage: effects.trash } }) }));
+const effects = vi.hoisted(() => ({ labels: vi.fn(), trash: vi.fn(), createDraft: vi.fn(async () => 'draft-id'), updateDraft: vi.fn(), deleteDraft: vi.fn(), send: vi.fn() }));
+vi.mock('../connectors/provider-client.js', () => ({ getProviderClientForAccount: async (id: number) => ({ accountId: id, provider: 'gmail', gmail: { modifyMessageLabels: effects.labels, trashMessage: effects.trash, createDraftMessage: effects.createDraft, updateDraftMessage: effects.updateDraft, deleteDraftMessage: effects.deleteDraft, sendMessage: effects.send } }) }));
 const { initDatabase, getDatabase, closeDatabase } = await import('../storage/database.js');
 const { runMigrations } = await import('../storage/migrations.js');
 const { issueAccessGrant, revokeAccessGrant } = await import('./access.js');
@@ -76,6 +76,23 @@ describe('callbacks over the scoped archive', () => {
     expect(effects.labels).toHaveBeenCalledWith('a-one', undefined, ['UNREAD']);
     await writer.markAsUnread(['11']);
   });
+  it('saves, updates and deletes provider drafts under explicit draft permission without sending', async () => {
+    const writer = await openArchiveConnector({ credentialFile: ownerFile });
+    const draft = { to: [{ email: 'recipient@example.invalid' }], cc: [{ email: 'copy@example.invalid' }],
+      bcc: [{ email: 'blind@example.invalid' }], subject: 'Résumé — café', body: 'Synthetic body',
+      bodyHtml: '<p>Synthetic body</p>', attachments: [{ id: 'part-1', filename: 'fixture.txt', mimeType: 'text/plain', size: 9,
+        content: Buffer.from('synthetic').toString('base64') }] };
+    expect(await writer.createDraft(draft)).toBe('draft-id');
+    const raw = Buffer.from(effects.createDraft.mock.calls[0][0], 'base64url').toString('utf8');
+    expect(raw).toContain('From: a@example.invalid'); expect(raw).toContain('To: recipient@example.invalid');
+    expect(raw).toContain('Cc: copy@example.invalid'); expect(raw).toContain('Bcc: blind@example.invalid');
+    expect(raw).toContain('Résumé — café'); expect(raw).toContain('filename="fixture.txt"');
+    await writer.updateDraft('draft-id', draft); await writer.deleteDraft('draft-id');
+    expect(effects.updateDraft).toHaveBeenCalledWith('draft-id', expect.any(String));
+    expect(effects.deleteDraft).toHaveBeenCalledWith('draft-id');
+    expect(effects.send).not.toHaveBeenCalled();
+  });
+
   it('rereads credentials at callback time, rejects revoked in-flight results, and checks AI separately', async () => {
     const grant = credential([1]); const connector = await openArchiveConnector({ credentialFile: grant.file });
     const operation = vi.fn(async () => 'must not run');

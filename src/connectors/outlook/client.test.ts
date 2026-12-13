@@ -208,6 +208,32 @@ describe('OutlookClient flag / importance / folders', () => {
     expect(JSON.parse(init.body)).toEqual({ destinationId: 'archive' });
   });
 
+  it('creates, updates and deletes provider drafts without using the send endpoint', async () => {
+    const draft = { subject: 'café', body: { contentType: 'Text' as const, content: 'synthetic body' },
+      toRecipients: [{ emailAddress: { address: 'recipient@example.invalid' } }] };
+    fetchMock.mockResolvedValueOnce(resp(201, { id: 'draft-1', isDraft: true }));
+    fetchMock.mockResolvedValueOnce(resp(200, { id: 'draft-1', isDraft: true }));
+    fetchMock.mockResolvedValueOnce(resp(204, undefined));
+    const client = new OutlookClient(makeOAuth());
+    expect((await client.createDraftMessage(draft)).isDraft).toBe(true);
+    expect((await client.updateDraftMessage('draft/1', draft)).id).toBe('draft-1');
+    await client.deleteDraftMessage('draft/1');
+    expect(fetchMock.mock.calls.map(([url, init]) => [url, init.method])).toEqual([
+      [`${GRAPH_BASE}/me/messages`, 'POST'],
+      [`${GRAPH_BASE}/me/messages/draft%2F1`, 'PATCH'],
+      [`${GRAPH_BASE}/me/messages/draft%2F1`, 'DELETE'],
+    ]);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual(draft);
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/sendMail'))).toBe(false);
+  });
+
+  it('rejects malformed provider draft IDs before issuing a request', async () => {
+    const client = new OutlookClient(makeOAuth());
+    await expect(client.updateDraftMessage('', { subject: 'x', body: { contentType: 'Text', content: 'x' }, toRecipients: [] })).rejects.toThrow('Invalid draft ID');
+    await expect(client.deleteDraftMessage('x'.repeat(2049))).rejects.toThrow('Invalid draft ID');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('listFolders returns the value array', async () => {
     fetchMock.mockResolvedValueOnce(
       resp(200, { value: [{ id: 'f1', displayName: 'Inbox' }] })
