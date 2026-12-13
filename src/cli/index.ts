@@ -74,6 +74,19 @@ program.command('doctor <accountId>').alias('status')
     await showHealth(Number(accountId));
   });
 const archive = program.command('archive').description('Inspect and read preserved originals from private local storage');
+archive.command('snapshot <destination>').description('Create a private consistent local archive bundle for encryption and backup tooling')
+  .action(async (destination: string) => {
+    const { initDatabase, closeDatabase } = await import('../storage/database.js');
+    const { runMigrations } = await import('../storage/migrations.js');
+    const { createArchiveSnapshot } = await import('../storage/services/archive-snapshot.js');
+    await initDatabase();
+    try {
+      runMigrations();
+      const manifest = await createArchiveSnapshot(destination);
+      console.log(JSON.stringify({ destination, state: manifest.state, database: manifest.database,
+        blobs: manifest.blobs.length, attachments: manifest.attachments.length, counts: manifest.counts }));
+    } finally { closeDatabase(); }
+  });
 archive.command('purge-list <accountId>').description('Find interrupted purge jobs after restart; defaults to purging state')
   .option('--state <state>', 'preview, purging, or complete', 'purging').option('--after-id <id>', 'Continue after this plan ID')
   .option('--limit <count>', 'Plans to list, 1–100', '20')
@@ -184,6 +197,17 @@ program.command('runtime-check <accountId>').description('Validate unattended co
     await initDatabase();
     try { runMigrations(); console.log(JSON.stringify(await checkCollectorRuntime(Number(accountId)))); }
     finally { closeDatabase(); }
+  });
+program.command('disk-preflight').description('Check private archive filesystem free space before unattended startup')
+  .action(async () => {
+    const { statfsSync } = await import('node:fs');
+    const { DATA_DIR } = await import('../config.js');
+    const required = Number(process.env.INTENTMAIL_MIN_FREE_BYTES ?? 1_073_741_824);
+    if (!Number.isSafeInteger(required) || required < 1_048_576) throw new Error('Invalid archive free-space threshold');
+    const filesystem = statfsSync(DATA_DIR);
+    const availableBytes = filesystem.bavail * filesystem.bsize;
+    if (!Number.isSafeInteger(availableBytes) || availableBytes < required) throw new Error('Insufficient archive free space');
+    console.log(JSON.stringify({ ready: true, availableBytes, requiredBytes: required }));
   });
 program.command('diagnostics').description('Print an owner-only support receipt with no mail, identities, secrets or paths')
   .action(async () => {
