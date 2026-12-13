@@ -47,6 +47,8 @@ import { mailDeletionLogTool } from './tools/mail-deletion-log.js';
 import { mailAnalyticsSummaryTool } from './tools/mail-analytics-summary.js';
 import { mailAnalyticsQueryTool } from './tools/mail-analytics-query.js';
 import { mailExportParquetTool } from './tools/mail-export-parquet.js';
+import { mailExportOpenFormatTool } from './tools/mail-export-open-format.js';
+import { mailImportOpenFormatTool } from './tools/mail-import-open-format.js';
 import { mailWatchStartTool } from './tools/mail-watch-start.js';
 import { mailWatchStopTool } from './tools/mail-watch-stop.js';
 import { mailWatchStatusTool } from './tools/mail-watch-status.js';
@@ -109,6 +111,8 @@ export const allTools = [
   mailAnalyticsSummaryTool,
   mailAnalyticsQueryTool,
   mailExportParquetTool,
+  mailExportOpenFormatTool,
+  mailImportOpenFormatTool,
   mailWatchStartTool,
   mailWatchStopTool,
   mailWatchStatusTool,

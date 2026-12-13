@@ -11,8 +11,12 @@ import time
 parser = argparse.ArgumentParser()
 parser.add_argument('fixture', type=Path)
 parser.add_argument('binary', type=Path)
+parser.add_argument('--capture-dir', type=Path, help='store selected synthetic raw MIME exports')
 args = parser.parse_args()
 root, binary = args.fixture.resolve(), args.binary.resolve()
+capture_dir = args.capture_dir.resolve() if args.capture_dir else None
+if capture_dir:
+    capture_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
 fixture = json.loads((root / 'fixture.json').read_text())
 messages = json.loads((root / 'messages.json').read_text())
 config = root / 'himalaya.toml'
@@ -32,6 +36,7 @@ for account in fixture['accounts']:
                               'elapsedMs': round((time.monotonic() - start) * 1000, 2), 'coverage': result['coverage']})
     all_mail = json.loads(run(account, ['pimdir', 'search', '--json', '-s', '100', 'from:sender@example.test']))
     assert len(all_mail['hits']) == 40 and all_mail['nextPage'] is None
+    captured = set()
     for hit in all_mail['hits']:
         original = next(m for m in messages if m['account'] == account and m['subject'] == hit['subject'])
         raw = run(account, ['message', 'read', '--raw', '-m', hit['mailboxes'][0], hit['id']])
@@ -39,6 +44,16 @@ for account in fixture['accounts']:
         report['exports'].append({'account': account, 'id': hit['id'], 'subject': hit['subject'],
                                   'expectedSha256': original['mimeSha256'], 'observedSha256': actual_hash,
                                   'exact': original['mimeSha256'] == actual_hash})
+        wanted = next((tag for tag in ('attachment', 'unicode', 'plain')
+                       if tag not in captured and (tag in original['tags'] if tag != 'plain' else not original['hasAttachments'])), None)
+        if capture_dir and wanted:
+            name = f'himalaya-{account}-{wanted}.eml'
+            path = capture_dir / name
+            path.write_bytes(raw)
+            path.chmod(0o600)
+            captured.add(wanted)
+            report.setdefault('capturedSamples', []).append({'file': name, 'account': account,
+                'kind': wanted, 'sha256': actual_hash, 'exactSourceBytes': actual_hash == original['mimeSha256']})
 
 # Cold copy after Neverest exited; recover into a fresh container with no provider/network access.
 recovered = root / 'recovered-pimdir'
@@ -72,4 +87,5 @@ finally:
 (root / 'pimalaya-results.json').write_text(json.dumps(report, indent=2) + '\n')
 print(json.dumps({'searchMatches': sum(len(q['observed']) for q in report['queries']),
                   'exports': len(report['exports']), 'exactExports': sum(x['exact'] for x in report['exports']),
-                  'recovered': sum(x['messages'] for x in report['recovery']['accounts'])}))
+                  'recovered': sum(x['messages'] for x in report['recovery']['accounts']),
+                  'capturedSamples': len(report.get('capturedSamples', []))}))

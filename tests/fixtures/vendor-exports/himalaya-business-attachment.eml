@@ -1,0 +1,22 @@
+From: Synthetic Sender <sender@example.test>
+To: synthetic-gmail@example.test
+Subject: Orbit invoice 85
+Date: Tue, 01 Apr 2025 03:59:00 GMT
+Message-ID: <synthetic-85@example.test>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="fixture-85-121f4d5b"
+
+--fixture-85-121f4d5b
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Synthetic invoice for project Orbit. Reference FIXTURE-85.
+No real people or business records.
+
+--fixture-85-121f4d5b
+Content-Type: text/plain; charset=utf-8
+Content-Disposition: attachment; filename="fixture-85.txt"
+Content-Transfer-Encoding: base64
+
+U3ludGhldGljIGF0dGFjaG1lbnQgODU6IE9yYml0IGludm9pY2Uu
+--fixture-85-121f4d5b--

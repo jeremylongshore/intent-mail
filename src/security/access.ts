@@ -23,7 +23,7 @@ interface GrantRow {
   id: string; label: string; token_hash: string; capabilities: string;
   created_at: number; expires_at: number; revoked_at: number | null;
 }
-interface RequestAccess { readonly hash: string; readonly accountId?: number; readonly audience: ClientAudience }
+interface RequestAccess { readonly hash: string; readonly accountId?: number; readonly accountIds?: readonly number[]; readonly audience: ClientAudience }
 const requests = new AsyncLocalStorage<RequestAccess>();
 const TOKEN_PATTERN = /^im1_[A-Za-z0-9_-]{43}$/;
 const DAY = 86_400_000;
@@ -114,8 +114,10 @@ export function requireAccess(...required: Capability[]): AccessGrant {
   const grant = lookup(context.hash);
   if (!required.every(c => grant.capabilities.includes(c))) deny();
   if (context.accountId !== undefined && !grant.accountIds.includes(context.accountId)) deny();
-  if (required.includes('export')) requireExportPolicy(context.accountId === undefined ? grant.accountIds : [context.accountId]);
-  requireClientDisclosure(context.accountId === undefined ? grant.accountIds : [context.accountId], context.audience);
+  if (context.accountIds !== undefined && !context.accountIds.every(id => grant.accountIds.includes(id))) deny();
+  const scope = context.accountId !== undefined ? [context.accountId] : context.accountIds ?? grant.accountIds;
+  if (required.includes('export')) requireExportPolicy(scope);
+  requireClientDisclosure(scope, context.audience);
   return grant;
 }
 export function hasAccessContext(): boolean { return requests.getStore() !== undefined; }
@@ -123,25 +125,40 @@ export function hasAccessContext(): boolean { return requests.getStore() !== und
 /** Discovery respects an existing narrowed account context too. */
 export function visibleAccountIds(): readonly number[] {
   const grant = requireAccess('read');
-  const selected = requests.getStore()?.accountId;
-  return selected === undefined ? grant.accountIds : [requireAccount(selected)];
+  const context = requests.getStore()!;
+  if (context.accountId !== undefined) return [requireAccount(context.accountId)];
+  return context.accountIds ?? grant.accountIds;
 }
 
 /** Ambiguous multi-account requests must select an account, never fall back to all. */
 export function requireAccount(requested?: number): number {
   const grant = requireAccess();
-  const selected = requests.getStore()?.accountId;
-  const id = requested ?? selected ?? (grant.accountIds.length === 1 ? grant.accountIds[0] : undefined);
-  if (!positiveId(id) || !grant.accountIds.includes(id) || (selected !== undefined && selected !== id)) deny();
+  const context = requests.getStore()!;
+  const selected = context.accountId;
+  const fallback = context.accountIds ?? grant.accountIds;
+  const id = requested ?? selected ?? (fallback.length === 1 ? fallback[0] : undefined);
+  if (!positiveId(id) || !grant.accountIds.includes(id) || (selected !== undefined && selected !== id) || (context.accountIds !== undefined && !context.accountIds.includes(id))) deny();
   if (!getDatabase().prepare('SELECT id FROM accounts WHERE id = ? AND is_active = 1').get(id)) deny();
   return id;
 }
 export async function withAccount<T>(accountId: number, operation: () => Promise<T> | T): Promise<T> {
   const id = requireAccount(accountId);
   const context = requests.getStore()!;
-  return requests.run(Object.freeze({ hash: context.hash, accountId: id, audience: context.audience }), async () => {
+  return requests.run(Object.freeze({ hash: context.hash, accountId: id, accountIds: context.accountIds, audience: context.audience }), async () => {
     const result = await operation();
     requireAccount(id);
+    return result;
+  });
+}
+
+/** Narrow a request to an explicitly authorized set for cross-account exports. */
+export async function withAccounts<T>(accountIds: number[], operation: () => Promise<T> | T): Promise<T> {
+  if (!Array.isArray(accountIds) || accountIds.length < 1 || accountIds.length > 50 || new Set(accountIds).size !== accountIds.length) deny();
+  const ids = accountIds.map(id => requireAccount(id));
+  const context = requests.getStore()!;
+  return requests.run(Object.freeze({ hash: context.hash, accountIds: Object.freeze(ids), audience: context.audience }), async () => {
+    const result = await operation();
+    for (const id of ids) requireAccount(id);
     return result;
   });
 }
