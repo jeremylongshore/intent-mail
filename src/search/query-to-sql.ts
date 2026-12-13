@@ -50,8 +50,11 @@ function build(condition: QueryCondition, ctx: Context, depth: number): string {
       if (typeof condition.value !== 'string' || !condition.value || condition.value.length > QUERY_LIMITS.value) throw new Error('Invalid text term');
       // FTS5 strings escape embedded quotes by doubling them; backslashes do not escape its grammar.
       const phrase = '"' + condition.value.replace(/"/g, '""') + '"';
-      ctx.fts.push(phrase); ctx.params.push(phrase);
-      sql = 'e.id IN (SELECT rowid FROM emails_fts WHERE emails_fts MATCH ?)'; break;
+      ctx.fts.push(phrase); ctx.params.push(phrase, phrase);
+      sql = `(e.id IN (SELECT rowid FROM emails_fts WHERE emails_fts MATCH ?)
+        OR (e.id IN (SELECT CAST(email_id AS INTEGER) FROM attachment_text_fts WHERE attachment_text_fts MATCH ?)
+          AND EXISTS (SELECT 1 FROM account_content_policy p WHERE p.account_id=e.account_id
+            AND json_extract(p.policy, '$.attachmentTextSearch')=1)))`; break;
     }
     case 'has': {
       if (condition.what === 'attachment') { sql = 'e.has_attachments = 1'; break; }

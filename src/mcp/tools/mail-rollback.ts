@@ -14,6 +14,7 @@ import {
   previewRollback,
   getRollbackStats,
 } from '../../storage/services/rollback.js';
+import { rollbackProviderAction } from '../../connectors/email-actions.js';
 
 /**
  * Input schema for mail_rollback
@@ -38,6 +39,7 @@ const MailRollbackInputSchema = z
       .positive()
       .optional()
       .describe('Rollback all executions for this email'),
+    providerActionReceiptId: z.number().int().positive().optional().describe('Compensate one completed provider-action receipt'),
     preview: z
       .boolean()
       .default(false)
@@ -55,9 +57,9 @@ const MailRollbackInputSchema = z
       .describe('Max entries to rollback (for ruleId/emailId)'),
   })
   .refine(
-    (data) => data.stats || data.auditLogId !== undefined || data.ruleId !== undefined || data.emailId !== undefined,
+    (data) => data.stats || data.auditLogId !== undefined || data.ruleId !== undefined || data.emailId !== undefined || data.providerActionReceiptId !== undefined,
     {
-      message: 'Either auditLogId, ruleId, emailId, or stats must be specified',
+      message: 'Specify an audit entry, rule, email, provider action receipt, or stats',
     }
   )
   .refine(
@@ -142,7 +144,9 @@ const MailRollbackOutputSchema = z.object({
     })
     .optional(),
   dryRun: z.boolean(),
+  providerActionResult: z.object({ emailId: z.number(), provider: z.string(), isRead: z.boolean(), flagged: z.boolean(), labels: z.array(z.string()), flags: z.array(z.string()), staged: z.boolean(), receiptId: z.number().optional() }).optional(),
   totalRolledBack: z.number().int().nonnegative().optional(),
+  receiptId: z.number().int().positive().optional(),
   message: z.string(),
 });
 
@@ -155,6 +159,7 @@ export const mailRollbackTool = secureTool({
     description:
       'Rollback rule executions to restore email states. ' +
       'Supports rollback by audit log ID, rule ID, or email ID. ' +
+      'A completed provider action can be compensated by receipt ID; compensation receives its own result receipt. ' +
       'Use preview mode to see changes before applying. ' +
       'Dry run enabled by default for safety.',
     inputSchema: {
@@ -172,6 +177,7 @@ export const mailRollbackTool = secureTool({
           type: 'number',
           description: 'Rollback all executions for this email',
         },
+        providerActionReceiptId: { type: 'number', description: 'Completed provider action receipt ID to compensate' },
         preview: {
           type: 'boolean',
           description: 'Preview rollback changes without applying (requires auditLogId)',
@@ -224,6 +230,13 @@ export const mailRollbackTool = secureTool({
             },
           ],
         };
+      }
+
+      if (input.providerActionReceiptId !== undefined) {
+        const state = await rollbackProviderAction(input.providerActionReceiptId, input.dryRun);
+        const output = { success: true, providerActionResult: state, dryRun: input.dryRun,
+          message: input.dryRun ? 'Provider compensation preview only; no writes were made.' : 'Provider compensation completed and recorded.' };
+        return { content: [{ type: 'text' as const, text: JSON.stringify(MailRollbackOutputSchema.parse(output), null, 2) }] };
       }
 
       // Preview mode - show what would be changed
@@ -322,6 +335,7 @@ export const mailRollbackTool = secureTool({
       const output = {
         success: false,
         dryRun: input.dryRun,
+        receiptId: error instanceof Error && 'receiptId' in error && typeof error.receiptId === 'number' ? error.receiptId : undefined,
         message: `Rollback failed: ${errorMessage}`,
       };
 

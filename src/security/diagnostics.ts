@@ -3,6 +3,7 @@ import { ZodError } from 'zod';
 import { AccessDeniedError } from './access.js';
 const messages: Readonly<Record<string, string>> = Object.freeze({
   ACCESS_DENIED: 'Access denied',
+  ACCOUNT_UNAVAILABLE: 'Account is unavailable',
   HEALTH_SCHEMA_REQUIRED: 'Health reporting requires the current archive schema; doctor never runs migrations',
   OAUTH_REAUTHORIZE_REQUIRED: 'Account consent needs renewal; run auth connect for this account',
   OAUTH_REFRESH_BUSY: 'Account token refresh is busy; retry shortly',
@@ -67,6 +68,9 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
   GROUP_INDEX_INCOMPLETE: 'Grouping index is incomplete; run archive rebuild-groups for each selected account until remaining is zero',
   GROUP_REVISION_CONFLICT: 'Grouping state changed; read the current state and retry',
   MOVE_DESTINATION_REQUIRED: 'move requires a destination',
+  ACTION_FAILED: 'Provider action failed; inspect the content-free action receipt',
+  ACTION_STALE_STATE: 'Message state changed while the provider action was running; inspect the content-free action receipt before retrying',
+  LOCAL_STATE_CONFLICT: 'Provider action succeeded but the local archive changed; inspect the content-free action receipt before retrying',
   INVALID_EXPORT_PATH: 'Invalid output directory',
   ADD_LABEL_REQUIRED: 'ADD_LABEL action requires a label name',
   AUDIT_ENTRY_NOT_FOUND: 'Audit log entry not found',

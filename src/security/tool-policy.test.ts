@@ -9,6 +9,7 @@ process.env.INTENTMAIL_DB_PATH = join(root, 'mail.db');
 const { initDatabase, closeDatabase, getDatabase } = await import('../storage/database.js');
 const { runMigrations } = await import('../storage/migrations.js');
 const { issueAccessGrant, revokeAccessGrant, withAccessToken, CAPABILITIES } = await import('./access.js');
+const { flagAction, markReadAction, moveAction, archiveAction, stageDeleteAction } = await import('../connectors/email-actions.js');
 const { TOOL_POLICIES, canDiscoverTool, secureTool } = await import('./tool-policy.js');
 const { allTools } = await import('../mcp/registry.js');
 let readToken: string;
@@ -42,7 +43,7 @@ function body(result: { content: { text: string }[] }) { return JSON.parse(resul
 const readOnlyNames = ['health_check', 'mail_list_accounts', 'mail_parse_query', 'mail_search', 'mail_get_thread',
   'mail_message_group', 'mail_health', 'mail_preview',
   'mail_list_originals', 'mail_get_original', 'mail_list_labels', 'mail_list_attachments', 'mail_get_attachment', 'mail_list_rules', 'mail_get_audit_log',
-  'mail_attachment_stats', 'mail_find_duplicates', 'mail_list_staged', 'mail_deletion_log', 'mail_analytics_summary',
+  'mail_attachment_stats', 'mail_find_duplicates', 'mail_list_staged', 'mail_deletion_log', 'mail_action_receipts', 'mail_analytics_summary',
   'mail_analytics_query', 'mail_watch_status', 'mail_list_folders', 'mail_sync_stats', 'mail_sync_failures', 'mail_sync_schedule'];
 
 describe('every exported MCP handler', () => {
@@ -75,6 +76,13 @@ describe('every exported MCP handler', () => {
     await withAccessToken(readToken, () => expect(allTools.filter(t => canDiscoverTool(t.definition.name)).map(t => t.definition.name).sort()).toEqual([...readOnlyNames].sort()));
     expect(() => canDiscoverTool('mail_search')).toThrow('Access denied');
     expect(() => secureTool({ definition: { name: '__proto__', inputSchema: {} }, handler: async () => 'unsafe' })).toThrow('Access denied');
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+  it('rejects direct provider-action service calls with a read-only grant before any provider access', async () => {
+    for (const operation of [
+      () => flagAction(11, true), () => markReadAction(11, true), () => moveAction(11, 'archive'),
+      () => archiveAction(11), () => stageDeleteAction(11),
+    ]) await expect(withAccessToken(readToken, operation)).rejects.toMatchObject({ code: 'ACCESS_DENIED' });
     expect(fetchSpy).not.toHaveBeenCalled();
   });
   it('returns only the allowed account, messages, thread members and counts', async () => {

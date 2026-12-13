@@ -8,16 +8,11 @@ import { safeDiagnostic, diagnosticError } from '../../security/diagnostics.js';
 import {
   getAuditLogEntryById,
   getRollbackableEntries,
-  markAsRolledBack,
   EmailState,
 } from './audit-log.js';
-import {
-  getEmailById,
-  updateEmailFlags,
-  addLabels,
-  removeLabels,
-} from './email-storage.js';
-import { EmailFlag } from '../../types/email.js';
+import { getEmailById } from './email-storage.js';
+import { getDatabase } from '../database.js';
+import { guardStorageCapability, guardResource } from '../../security/storage-scope.js';
 
 /**
  * Rollback result
@@ -176,22 +171,23 @@ export async function executeRollback(
       };
     }
 
-    // Apply rollback changes
-    // 1. Restore flags (cast from string[] to EmailFlag[] since they were validated on storage)
-    await updateEmailFlags(entry.emailId, entry.stateBefore.flags as EmailFlag[]);
-
-    // 2. Remove labels that were added
-    if (changes.labelsToRemove.length > 0) {
-      await removeLabels(entry.emailId, changes.labelsToRemove);
+    // Rule actions are local-only. Restore only if the current state still
+    // matches the recorded post-rule state, and commit the audit result with it.
+    if (JSON.stringify(email.flags) !== JSON.stringify(entry.stateAfter.flags)
+      || JSON.stringify(email.labels) !== JSON.stringify(entry.stateAfter.labels)) {
+      throw diagnosticError('ACTION_STALE_STATE');
     }
-
-    // 3. Add labels that were removed
-    if (changes.labelsToAdd.length > 0) {
-      await addLabels(entry.emailId, changes.labelsToAdd);
-    }
-
-    // Mark as rolled back in audit log
-    markAsRolledBack(entry.id!);
+    guardStorageCapability('write'); guardResource('email', entry.emailId); guardResource('audit', entry.id!);
+    const db = getDatabase();
+    db.transaction(() => {
+      const restored = db.prepare(`UPDATE emails SET flags=?, labels=?, updated_at=datetime('now')
+        WHERE id=? AND flags=? AND labels=?`).run(entry.stateBefore.flags.join(','), JSON.stringify(entry.stateBefore.labels),
+        entry.emailId, email.flags.join(','), JSON.stringify(email.labels));
+      if (restored.changes !== 1) throw diagnosticError('ACTION_STALE_STATE');
+      const marked = db.prepare(`UPDATE audit_log SET rolled_back=1, rolled_back_at=datetime('now')
+        WHERE id=? AND rolled_back=0`).run(entry.id!);
+      if (marked.changes !== 1) throw diagnosticError('ACTION_STALE_STATE');
+    })();
 
     // Get final state
     const restoredEmail = await getEmailById(entry.emailId);

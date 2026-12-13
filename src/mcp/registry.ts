@@ -36,6 +36,7 @@ import { mailTriageTool } from './tools/mail-triage.js';
 import { mailComposeSuggestTool } from './tools/mail-compose-suggest.js';
 import { mailParseQueryTool } from './tools/mail-parse-query.js';
 import { mailExtractAttachmentsTool } from './tools/mail-extract-attachments.js';
+import { mailIndexAttachmentTextTool } from './tools/mail-index-attachment-text.js';
 import { mailAttachmentStatsTool } from './tools/mail-attachment-stats.js';
 import { mailFindDuplicatesTool } from './tools/mail-find-duplicates.js';
 import { mailStageDeleteTool } from './tools/mail-stage-delete.js';
@@ -56,6 +57,8 @@ import { mailMoveTool } from './tools/mail-move.js';
 import { mailListFoldersTool } from './tools/mail-list-folders.js';
 import { mailDailyDigestTool } from './tools/mail-daily-digest.js';
 import { mailActionTool } from './tools/mail-action.js';
+import { mailActionReceiptsTool } from './tools/mail-action-receipts.js';
+import { mailActionBatchTool } from './tools/mail-action-batch.js';
 import { mailListContextsTool } from './tools/mail-list-contexts.js';
 
 export const allTools = [
@@ -97,6 +100,7 @@ export const allTools = [
   mailComposeSuggestTool,
   mailParseQueryTool,
   mailExtractAttachmentsTool,
+  mailIndexAttachmentTextTool,
   mailAttachmentStatsTool,
   mailFindDuplicatesTool,
   mailStageDeleteTool,
@@ -117,5 +121,7 @@ export const allTools = [
   mailListFoldersTool,
   mailDailyDigestTool,
   mailActionTool,
+  mailActionReceiptsTool,
+  mailActionBatchTool,
   mailListContextsTool,
 ];
