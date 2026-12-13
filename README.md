@@ -280,6 +280,20 @@ message IDs. JSON searches return versioned metadata pages with grant-bound
 continuation cursors. See the [query and pagination guide](000-docs/282-DR-GUID-shared-archive-search.md)
 for exact-address semantics, timezone handling, limits and migration examples.
 
+CLI automation can save a query for one explicit account and credential, then
+list, run, page or delete it without opening the TUI:
+
+```sh
+intentmail saved-search save invoices 'from:billing@example.com subject:invoice' --account 1
+intentmail saved-search list --account 1
+intentmail saved-search run invoices --account 1 --limit 25
+intentmail saved-search run invoices --account 1 --cursor '<nextCursor>'
+intentmail saved-search delete invoices --account 1
+```
+
+Saved queries remain in the local archive across CLI restarts and are not
+visible to a different credential, even when it can read the same account.
+
 ## Architecture
 
 ```

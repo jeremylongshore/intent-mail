@@ -14,6 +14,7 @@ import { GRAPH_RECOVERY_SCHEMA } from './schema-v22.js';
 import { HEALTH_OBSERVATIONS_SCHEMA } from './schema-v23.js';
 import { ARCHIVE_RETENTION_SCHEMA } from './schema-v24.js';
 import { ARCHIVE_PURGE_SCHEMA } from './schema-v25.js';
+import { SAVED_SEARCHES_SCHEMA } from './schema-v26.js';
 
 /**
  * Calculate SHA-256 checksum of SQL string
@@ -411,6 +412,7 @@ migrations.push({ version: 22, name: 'graph_historical_copies', checksum: '', up
 migrations.push({ version: 23, name: 'content_free_health_observations', checksum: '', up: HEALTH_OBSERVATIONS_SCHEMA });
 migrations.push({ version: 24, name: 'independent_archive_retention', checksum: '', up: ARCHIVE_RETENTION_SCHEMA });
 migrations.push({ version: 25, name: 'recoverable_local_archive_purge', checksum: '', up: ARCHIVE_PURGE_SCHEMA });
+migrations.push({ version: 26, name: 'grant_scoped_saved_archive_searches', checksum: '', up: SAVED_SEARCHES_SCHEMA });
 
 // Calculate checksums for all migrations
 migrations.forEach((migration) => {

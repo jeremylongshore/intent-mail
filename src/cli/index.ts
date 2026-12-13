@@ -254,6 +254,29 @@ program
     await runSearchCommand(query ?? '', { accountId: options.account, json: options.json, cursor: options.cursor, limit: options.limit });
   });
 
+const savedSearch = program.command('saved-search').description('Manage private, account-scoped saved archive queries');
+savedSearch.command('save <name> <query>').option('--account <id>', 'Select an authorized account ID', Number)
+  .action(async (name: string, query: string, options: { account?: number }) => {
+    const { saveSearchCommand } = await import('./commands/saved-search.js');
+    await saveSearchCommand(name, query, { accountId: options.account });
+  });
+savedSearch.command('list').option('--account <id>', 'Select an authorized account ID', Number)
+  .action(async (options: { account?: number }) => {
+    const { listSavedSearchesCommand } = await import('./commands/saved-search.js');
+    await listSavedSearchesCommand({ accountId: options.account });
+  });
+savedSearch.command('run <name>').option('--account <id>', 'Select an authorized account ID', Number)
+  .option('--cursor <cursor>', 'Continue a stable search snapshot').option('--limit <count>', 'Page size (1–100)', Number)
+  .action(async (name: string, options: { account?: number; cursor?: string; limit?: number }) => {
+    const { runSavedSearchCommand } = await import('./commands/saved-search.js');
+    await runSavedSearchCommand(name, { accountId: options.account, cursor: options.cursor, limit: options.limit });
+  });
+savedSearch.command('delete <name>').option('--account <id>', 'Select an authorized account ID', Number)
+  .action(async (name: string, options: { account?: number }) => {
+    const { deleteSavedSearchCommand } = await import('./commands/saved-search.js');
+    await deleteSavedSearchCommand(name, { accountId: options.account });
+  });
+
 program
   .command('config')
   .description('Configure IntentMail (AI provider, email accounts)')
