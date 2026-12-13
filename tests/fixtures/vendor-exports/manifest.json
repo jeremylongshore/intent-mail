@@ -1,0 +1,97 @@
+{
+  "schemaVersion": 1,
+  "scope": "synthetic-only",
+  "fixtureSeed": "operator-comparison-v1",
+  "sourceCorpus": {
+    "messages": 120,
+    "accounts": 3,
+    "sha256": "68a6f3e5d7216057693ea82c5852fe07d42b2a17b51fd6ab3647728d898ae7e4"
+  },
+  "imapServer": {
+    "image": "dovecot/dovecot@sha256:6b9904b24238f93539a54e409a0b93afe19fe03775844102a17b45a79e2d4ff5",
+    "version": "2.4.5"
+  },
+  "clients": [
+    {
+      "name": "Himalaya",
+      "version": "3.0.0",
+      "sourceRevision": "24f28e0f0a98d646cc72f68680891e8e1aa5ff29",
+      "binarySha256": "34c7652c17cea256874144ac203606509a800a720f6b59c7efe804f7be735804",
+      "procedure": "Neverest 1.0.0 synchronized the fixture into pimdir; Himalaya read raw MIME from pimdir; 120 of 120 hashes exact; offline recovery 120 of 120 exact."
+    },
+    {
+      "name": "Neverest",
+      "version": "1.0.0",
+      "sourceRevision": "83115f3a1e07f74d51ae2a648d3873100e9a4e41",
+      "binarySha256": "acaedef8d44a2c8a3cce7fdaa00564b446804211b8058f1e993726ec7f40b4b1",
+      "procedure": "Initialized and synchronized the synthetic IMAP fixture into the shared pimdir read by Himalaya."
+    },
+    {
+      "name": "Mail Archiver",
+      "image": "s1t5/mailarchiver@sha256:5d1e1a2b210f92186aade29bfecbac9001733ae9f51ea7a8375c9d23df24caaa",
+      "procedure": "API raw export; 120 of 120 hashes exact; scoped account saw 40 messages, cross-account folder lookup returned 404."
+    }
+  ],
+  "samples": [
+    {
+      "file": "himalaya-business-attachment.eml",
+      "bytes": 707,
+      "sha256": "ba7e9a140647c7e99b6748b13082778729f77e2020bc9ac6172988483d7127b0"
+    },
+    {
+      "file": "himalaya-business-plain.eml",
+      "bytes": 378,
+      "sha256": "2c7acefb6931264f571b137b8b609f26a21f42d48d6d27d41caacbb838d53ee4"
+    },
+    {
+      "file": "himalaya-business-unicode.eml",
+      "bytes": 474,
+      "sha256": "dca8f675250a46b39c58100eca37f41a9b092ec9d871a8c92bf5b50893e4ffc2"
+    },
+    {
+      "file": "himalaya-personal-attachment.eml",
+      "bytes": 719,
+      "sha256": "9f24542f7085e54cc83b49926290fa5529c7e2d650b5bfd0f5c14b86b245ceea"
+    },
+    {
+      "file": "himalaya-personal-plain.eml",
+      "bytes": 379,
+      "sha256": "de2f74c1db5398c89776556c6e717fb64e0249c479d83c0df24f6acc148c94c0"
+    },
+    {
+      "file": "himalaya-personal-unicode.eml",
+      "bytes": 475,
+      "sha256": "40fa14f6bbe08f434ece48f52304014b3949568e79d7442f875bd26a65b6caec"
+    },
+    {
+      "file": "himalaya-work-attachment.eml",
+      "bytes": 713,
+      "sha256": "93a8baf84bdde40f905f23fc23da2baecae06a3b4b0e7edbbc4cc46af7bf2121"
+    },
+    {
+      "file": "himalaya-work-plain.eml",
+      "bytes": 377,
+      "sha256": "592135f40f48f01cd602dc5129336ff9803fc081328812e5ab953f5c16510fd4"
+    },
+    {
+      "file": "himalaya-work-unicode.eml",
+      "bytes": 474,
+      "sha256": "9f26d63d76432900f31d5fe36801c4ae7055474153cd006c7eafe9fbd7a319ff"
+    },
+    {
+      "file": "mailarchiver-attachment.eml",
+      "bytes": 713,
+      "sha256": "93a8baf84bdde40f905f23fc23da2baecae06a3b4b0e7edbbc4cc46af7bf2121"
+    },
+    {
+      "file": "mailarchiver-plain.eml",
+      "bytes": 378,
+      "sha256": "2c7acefb6931264f571b137b8b609f26a21f42d48d6d27d41caacbb838d53ee4"
+    },
+    {
+      "file": "mailarchiver-unicode.eml",
+      "bytes": 475,
+      "sha256": "40fa14f6bbe08f434ece48f52304014b3949568e79d7442f875bd26a65b6caec"
+    }
+  ]
+}

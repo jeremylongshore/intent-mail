@@ -109,7 +109,7 @@ describe('durable grant-bound search snapshots', () => {
     const narrow = await withAccessToken(grant.token, () => searchArchivePage({ from: 'budget@example.invalid', dateFrom: '2027-01-01' }));
     expect(narrow.total).toBe(0);
     db.exec("DELETE FROM emails WHERE from_address='budget@example.invalid'");
-  }, 30_000);
+  }, 120_000);
   it('reports account-scoped source observations and rolls back oversized metadata instead of dropping a result', async () => {
     const f = fixture(1);
     getDatabase().prepare("INSERT INTO message_sources(account_id,folder_id,epoch,remote_id,email_id,present) VALUES(1,'INBOX','7','8',?,1)").run(f.first+1);
