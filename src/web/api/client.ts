@@ -57,8 +57,14 @@ export const api = {
     return request('/accounts');
   },
 
-  messages(accountId: number, query = '', cursor?: string): Promise<ArchiveSearchPage> {
-    return request(`/messages?${new URLSearchParams(cursor ? { accountId: String(accountId), cursor } : { accountId: String(accountId), query })}`);
+  folders(accountId: number): Promise<{ folders: Array<{ id: string; name: string; role: string | null }> }> {
+    return request(`/folders?${new URLSearchParams({ accountId: String(accountId) })}`);
+  },
+
+  messages(accountId: number, query = '', cursor?: string, folder?: string): Promise<ArchiveSearchPage> {
+    const params = cursor ? { accountId: String(accountId), cursor }
+      : { accountId: String(accountId), query, ...(folder ? { folder } : {}) };
+    return request(`/messages?${new URLSearchParams(params)}`);
   },
 
   digest(params: DigestParams = {}): Promise<Digest> {
@@ -79,7 +85,7 @@ export const api = {
     });
   },
 
-  draft(body: Record<string, unknown>): Promise<unknown> {
+  draft<T = unknown>(body: Record<string, unknown>): Promise<T> {
     return request('/draft', { method: 'POST', body: JSON.stringify(body) });
   },
 };

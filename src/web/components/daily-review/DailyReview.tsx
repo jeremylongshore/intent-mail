@@ -58,6 +58,8 @@ export function QuickActions({
     <div className="im-actions">
       {email.actions.map((op) => (
         <button
+          type="button"
+          aria-label={`${op.replace('_', ' ')}: ${email.subject || 'no subject'}`}
           key={op}
           className={`im-act${op === 'stage_delete' ? ' danger' : ''}`}
           onClick={() => onAction(op)}
@@ -79,7 +81,7 @@ export function EmailRow({
   onAction: (op: DigestAction) => void;
 }) {
   return (
-    <div className={`im-row${done ? ' done' : ''}`}>
+    <article className={`im-row${done ? ' done' : ''}`} aria-label={`Message: ${email.subject || 'no subject'}`}>
       <div className="im-row-top">
         <PriorityChip priority={email.priority} />
         <div className="im-subjwrap">
@@ -99,7 +101,7 @@ export function EmailRow({
           <QuickActions email={email} onAction={onAction} />
         </div>
       </div>
-    </div>
+    </article>
   );
 }
 
@@ -115,13 +117,14 @@ export function CategoryGroup({
   const [open, setOpen] = useState(true);
   return (
     <div className="im-group">
-      <div className="im-group-head" onClick={() => setOpen((o) => !o)}>
+      <button className="im-group-head" type="button" aria-expanded={open} aria-controls={`group-${group.category}`}
+        onClick={() => setOpen((o) => !o)}>
         <span>{open ? '▾' : '▸'}</span>
         <span className="im-group-title">{group.label}</span>
         <span className="im-group-count">{group.emails.length}</span>
-      </div>
+      </button>
       {open && (
-        <div className="im-group-body">
+        <div className="im-group-body" id={`group-${group.category}`}>
           {group.emails.map((e) => (
             <EmailRow
               key={e.emailId}
@@ -139,23 +142,23 @@ export function CategoryGroup({
 export function DailyReview({ accountId, canWrite = false }: { accountId?: number; canWrite?: boolean }) {
   const { digest, loading, error, doneIds, act, reload } = useDigest({ accountId });
 
-  if (loading) return <div className="im-wrap"><div className="im-empty">Loading your daily review…</div></div>;
+  if (loading) return <div className="im-wrap"><p className="im-empty" role="status" aria-live="polite">Loading your daily review…</p></div>;
   if (error) {
     return (
       <div className="im-wrap">
-        <div className="im-empty">
+        <div className="im-empty" role="alert">
           {error}
-          <div><button className="im-act" onClick={reload}>Retry</button></div>
+          <div><button className="im-act" type="button" onClick={reload}>Retry</button></div>
         </div>
       </div>
     );
   }
   if (!digest || digest.groups.length === 0) {
-    return <div className="im-wrap"><div className="im-empty">Nothing to review. Sync an account to get started.</div></div>;
+    return <div className="im-wrap"><p className="im-empty" role="status">Nothing to review. Sync an account to get started.</p></div>;
   }
 
   return (
-    <div className="im-wrap">
+    <div className="im-wrap" aria-label="Daily review">
       <StatsHeader stats={digest.stats} />
       {digest.suggestions.map((s, i) => (
         <div className="im-suggestion" key={i}>💡 {s}</div>
