@@ -65,8 +65,30 @@ policy.command('set <accountId>').requiredOption('--file <path>', 'JSON policy r
     const { manageContentPolicy } = await import('./commands/policy.js'); await manageContentPolicy(accountId, options.file);
   });
 
-const imap = program.command('imap').description('Register and synchronize a private read-only IMAP archive');
+const imap = program.command('imap').description('Preview, verify, register and synchronize a private read-only IMAP archive');
+imap.command('presets').description('List secret-free IMAP provider defaults').action(async () => {
+  const { IMAP_PRESETS } = await import('../connectors/imap-config.js'); console.log(JSON.stringify(IMAP_PRESETS));
+});
+imap.command('setup <profile>').description('Show a network-free plan, paths, scope and permission requirements')
+  .action(async (profile: string) => {
+    const { previewImapSetup } = await import('./commands/imap.js'); console.log(JSON.stringify(previewImapSetup(profile)));
+  });
+imap.command('verify <profile>').description('Test TLS login and folder access without creating or changing an account')
+  .action(async (profile: string) => {
+    const { verifyImapSetup } = await import('./commands/imap.js'); console.log(JSON.stringify(await verifyImapSetup(profile)));
+  });
 const sync = program.command('sync').description('Inspect and retry failed archive messages');
+const accounts = program.command('accounts').description('List configured accounts and their available local capabilities');
+accounts.command('list').action(async () => {
+  const { initDatabase, closeDatabase } = await import('../storage/database.js');
+  const { runMigrations } = await import('../storage/migrations.js');
+  const { listConfiguredAccounts } = await import('./commands/accounts.js');
+  await initDatabase();
+  try {
+    runMigrations();
+    console.log(JSON.stringify(listConfiguredAccounts()));
+  } finally { closeDatabase(); }
+});
 program.command('doctor <accountId>').alias('status')
   .description('Read account coverage, sync freshness, capacity and recovery evidence as JSON; exit 2 when attention is required')
   .action(async (accountId: string) => {
@@ -236,7 +258,7 @@ keys.command('rotate').requiredOption('--next-reference <path>', 'Private JSON r
 imap.command('register <profile>').description('Register a private JSON profile containing secret references')
   .action(async (profile: string) => {
     const { registerImapAccount } = await import('./commands/imap.js');
-    console.log(JSON.stringify({ accountId: await registerImapAccount(profile) }));
+    console.log(JSON.stringify(await registerImapAccount(profile)));
   });
 imap.command('sync <accountId>').option('--watch', 'Continue collecting with IDLE and periodic polling')
   .action(async (accountId: string, options: { watch?: boolean }) => {
@@ -303,7 +325,10 @@ program
     await startApiServer({ port: options.port ? Number(options.port) : undefined });
   });
 
-program.parseAsync().catch(() => {
-  console.error('Command failed. Check the selected account, private credential file and required capabilities.');
+program.parseAsync().catch((error: unknown) => {
+  const diagnostic = safeDiagnostic(error);
+  console.error(diagnostic === 'Operation failed'
+    ? 'Command failed. Check the selected account, private credential file and required capabilities.'
+    : diagnostic);
   process.exitCode = 1;
 });

@@ -51,6 +51,12 @@ export async function imapServer(credentials: { key: Buffer; cert: Buffer }, sup
             for (const [path, box] of boxes) socket.write(`* LIST (\\HasNoChildren ${[...(box.flags ?? []), box.specialUse ?? (path === 'Sent' ? '\\Sent' : '')].join(' ')}) "/" "${path}"\r\n`);
             ok(); break;
           case 'LSUB': ok(); break;
+          case 'STATUS': {
+            const path = args.match(/^"([^"]+)"/)?.[1] ?? args.split(' ')[0];
+            const box = boxes.get(path);
+            if (!box || box.deny) { socket.write(`${tag} NO missing or forbidden\r\n`); break; }
+            socket.write(`* STATUS "${path}" (MESSAGES ${box.messages.length})\r\n`); ok(); break;
+          }
           case 'EXAMINE': {
             peer.folder = args.replace(/^"|"$/g, ''); const box = boxes.get(peer.folder);
             if (!box || box.deny) { socket.write(`${tag} NO missing or forbidden\r\n`); break; }
