@@ -127,9 +127,8 @@ describe('open-format original exports', () => {
 
   it('survives an OS process kill after a committed item and resumes without loss or duplication', async () => {
     const source = createAccount({ provider: EmailProvider.IMAP, email: 'kill-source@example.invalid' });
-    const destination = createAccount({ provider: EmailProvider.IMAP, email: 'kill-destination@example.invalid' });
-    approveFixtureAccount(source.id); approveFixtureAccount(destination.id);
-    const originals = [1, 2].map(index => Buffer.from(
+    approveFixtureAccount(source.id);
+    const originals = [1, 2, 3].map(index => Buffer.from(
       `From: sender${index}@example.invalid\r\nTo: user@example.invalid\r\nSubject: kill fixture ${index}\r\nDate: Tue, 01 Jan 2019 00:00:00 +0000\r\nMessage-ID: <kill-${index}@example.invalid>\r\n\r\nSynthetic body ${index}\r\n`));
     const capture = issueAccessGrant({ label: 'process-kill source capture', accountIds: [source.id], capabilities: ['read', 'sync'] });
     await withAccessToken(capture.token, () => runAccountSync(source.id, async () => {
@@ -139,34 +138,39 @@ describe('open-format original exports', () => {
     }));
     const exporter = issueAccessGrant({ label: 'process-kill source export', accountIds: [source.id], capabilities: ['read', 'export'] });
     const archive = await withAccessToken(exporter.token, () => exportOpenArchive(source.id, 'eml'));
-    const importer = issueAccessGrant({ label: 'process-kill destination import', accountIds: [destination.id], capabilities: ['read', 'sync'] });
     const worker = `
       const { initDatabase } = await import('./src/storage/database.ts');
       const { withAccessToken } = await import('./src/security/access.ts');
       const { importOpenArchive } = await import('./src/storage/services/archive-open-format.ts');
       await initDatabase();
       await withAccessToken(process.env.INTENTMAIL_TEST_GRANT, () => importOpenArchive(Number(process.env.INTENTMAIL_TEST_ACCOUNT), process.env.INTENTMAIL_TEST_ARCHIVE, {
-        onItemComplete(progress) { if (progress.item === 1 && progress.outcome === 'imported') process.kill(process.pid, 'SIGKILL'); },
+        onItemComplete(progress) { if (progress.item === Number(process.env.INTENTMAIL_TEST_KILL_AFTER)) process.kill(process.pid, 'SIGKILL'); },
       }));
       process.exit(9);
     `;
-    const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', worker], {
-      cwd: process.cwd(),
-      env: { ...process.env, INTENTMAIL_TEST_GRANT: importer.token, INTENTMAIL_TEST_ACCOUNT: String(destination.id), INTENTMAIL_TEST_ARCHIVE: archive.directory },
-      stdio: ['ignore', 'ignore', 'pipe'],
-    });
-    let childStderr = '';
-    child.stderr.setEncoding('utf8'); child.stderr.on('data', chunk => { childStderr += chunk; });
-    const exit = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
-      child.once('error', reject); child.once('close', (code, signal) => resolve({ code, signal }));
-    });
-    expect(exit, childStderr).toEqual({ code: null, signal: 'SIGKILL' });
+    for (const killAfter of [1, 2, 3]) {
+      const destination = createAccount({ provider: EmailProvider.IMAP, email: `kill-destination-${killAfter}@example.invalid` });
+      approveFixtureAccount(destination.id);
+      const importer = issueAccessGrant({ label: `process-kill destination ${killAfter}`, accountIds: [destination.id], capabilities: ['read', 'sync'] });
+      const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', worker], {
+        cwd: process.cwd(),
+        env: { ...process.env, INTENTMAIL_TEST_GRANT: importer.token, INTENTMAIL_TEST_ACCOUNT: String(destination.id),
+          INTENTMAIL_TEST_ARCHIVE: archive.directory, INTENTMAIL_TEST_KILL_AFTER: String(killAfter) },
+        stdio: ['ignore', 'ignore', 'pipe'],
+      });
+      let childStderr = '';
+      child.stderr.setEncoding('utf8'); child.stderr.on('data', chunk => { childStderr += chunk; });
+      const exit = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
+        child.once('error', reject); child.once('close', (code, signal) => resolve({ code, signal }));
+      });
+      expect(exit, childStderr).toEqual({ code: null, signal: 'SIGKILL' });
 
-    const resumed = await withAccessToken(importer.token, () => importOpenArchive(destination.id, archive.directory));
-    expect(resumed).toEqual({ imported: 1, skipped: 1, errors: [] });
-    const imported = await withAccessToken(importer.token, () => listSourceArchives(destination.id));
-    expect(imported.items).toHaveLength(2);
-    expect(imported.items.map(item => item.sha256).sort()).toEqual(originals.map(bytes => createHash('sha256').update(bytes).digest('hex')).sort());
+      const resumed = await withAccessToken(importer.token, () => importOpenArchive(destination.id, archive.directory));
+      expect(resumed).toEqual({ imported: originals.length - killAfter, skipped: killAfter, errors: [] });
+      const imported = await withAccessToken(importer.token, () => listSourceArchives(destination.id));
+      expect(imported.items).toHaveLength(originals.length);
+      expect(imported.items.map(item => item.sha256).sort()).toEqual(originals.map(bytes => createHash('sha256').update(bytes).digest('hex')).sort());
+    }
   }, 30_000);
 
   it('imports raw EML from a private Maildir-style folder without an IntentMail manifest', async () => {
