@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   sendHandler: vi.fn(),
   contextsHandler: vi.fn(),
   listAccounts: vi.fn(),
+  listArchiveFolders: vi.fn(),
 }));
 
 vi.mock('../../ai/daily-digest.js', () => ({ buildDailyDigest: mocks.buildDailyDigest }));
@@ -21,6 +22,7 @@ vi.mock('../../mcp/tools/mail-draft.js', () => ({ mailDraftTool: { handler: mock
 vi.mock('../../mcp/tools/mail-send.js', () => ({ mailSendTool: { handler: mocks.sendHandler } }));
 vi.mock('../../mcp/tools/mail-list-contexts.js', () => ({ mailListContextsTool: { handler: mocks.contextsHandler } }));
 vi.mock('../../storage/services/account-storage.js', () => ({ listAccounts: mocks.listAccounts }));
+vi.mock('../../storage/services/folder-storage.js', () => ({ listArchiveFolders: mocks.listArchiveFolders }));
 
 import { route as rawRoute, type ApiRequest } from './router.js';
 import { issueAccessGrant, withAccessToken } from '../../security/access.js';
@@ -51,6 +53,13 @@ describe('web API router', () => {
     mocks.listAccounts.mockReturnValue([{ id: 2, email: 'a@b.com' }]);
     const r = await route({ method: 'GET', path: '/api/accounts', query: {} });
     expect(r.body).toEqual({ accounts: [{ id: 2, email: 'a@b.com' }] });
+  });
+
+  it('GET /api/folders -> account-scoped local folder inventory', async () => {
+    mocks.listArchiveFolders.mockReturnValue([{ id: 'inbox', name: 'Inbox', role: 'inbox' }]);
+    const r = await route({ method: 'GET', path: '/api/folders', query: { accountId: '2' } });
+    expect(mocks.listArchiveFolders).toHaveBeenCalledWith(2);
+    expect(r.body).toEqual({ folders: [{ id: 'inbox', name: 'Inbox', role: 'inbox' }] });
   });
 
   it('GET /api/digest -> buildDailyDigest with parsed query', async () => {
