@@ -37,7 +37,7 @@ describe('account table rebuild rollback', () => {
     expectLegacyIntact();
     storage.getDatabase().exec('DROP TABLE mail_folders');
     migrations.runMigrations();
-    expect(migrations.getCurrentVersion()).toBe(25);
+    expect(migrations.getCurrentVersion()).toBe(27);
     expect(storage.getDatabase().pragma('foreign_key_check')).toEqual([]);
     expect(storage.getDatabase().prepare('SELECT access_token FROM accounts WHERE id=1').get()).toEqual({ access_token: 'unchanged-token' });
   });
@@ -62,5 +62,22 @@ describe('account table rebuild rollback', () => {
     storage.getDatabase().exec("UPDATE migrations SET checksum='tampered' WHERE version=1");
     expect(() => migrations.runMigrations()).toThrow('checksum mismatch');
     expectLegacyIntact();
+  });
+
+  it('rejects a newer archive schema without applying older migrations', () => {
+    migrations.runMigrations();
+    storage.getDatabase().prepare(`INSERT INTO migrations (version,name,checksum) VALUES (26,'future','fixture')`).run();
+    expect(() => migrations.runMigrations()).toThrow(/newer than this application supports/);
+    expect(migrations.getCurrentVersion()).toBe(26);
+    expect(storage.getDatabase().pragma('table_info(accounts)')).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'backend' }),
+    ]));
+  });
+
+  it('rejects incomplete migration history instead of applying later versions over it', () => {
+    migrations.runMigrations();
+    storage.getDatabase().prepare('DELETE FROM migrations WHERE version=3').run();
+    expect(() => migrations.runMigrations()).toThrow(/history is incomplete: expected v3, found v4/);
+    expect(storage.getDatabase().prepare('SELECT COUNT(*) AS count FROM migrations WHERE version=4').get()).toEqual({ count: 1 });
   });
 });

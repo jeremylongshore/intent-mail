@@ -139,6 +139,12 @@ LOG_LEVEL=info
 
 **Important:** Mount volumes to preserve data:
 
+SQLite WAL archives must reside on a local filesystem on one host. Do not place
+the live database on NFS, SMB, or another network filesystem; WAL relies on
+same-host shared-memory and locking behavior. Keep the database and its
+`-wal`/`-shm` sidecars together. Stop the service before copying or relocating
+the archive and its blob directory.
+
 ```yaml
 volumes:
   - ./data:/app/data              # SQLite database + attachments
@@ -169,8 +175,8 @@ docker-compose logs intentmail
 # Stop container
 docker-compose down
 
-# Remove lock file
-rm ./data/intentmail.db-shm ./data/intentmail.db-wal
+# Check that no other process is using the database before restarting.
+# Do not manually delete SQLite WAL/SHM sidecars; SQLite manages them.
 
 # Restart
 docker-compose up -d

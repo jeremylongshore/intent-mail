@@ -15,6 +15,12 @@ export const ImapConfigSchema = z.object({
 }).strict();
 export type ImapConfig = z.infer<typeof ImapConfigSchema>;
 
+/** Public, secret-free provider defaults; callers may override only via a validated profile. */
+export const IMAP_PRESETS = Object.freeze([
+  Object.freeze({ id: 'generic', host: null, port: 993, tls: 'implicit' as const, readOnly: true }),
+  Object.freeze({ id: 'gmail', host: 'imap.gmail.com', port: 993, tls: 'implicit' as const, readOnly: true }),
+]);
+
 export class ImapConfigurationError extends Error {
   readonly code = 'IMAP_CONFIGURATION_INVALID';
   constructor() { super('Invalid IMAP configuration; check host, port, TLS mode, user and secret reference'); }

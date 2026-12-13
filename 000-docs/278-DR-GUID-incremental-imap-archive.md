@@ -16,7 +16,9 @@ capabilities or replace the provider's originals. It never deletes provider mail
 ## Register and run
 
 Create a private JSON profile outside every Git repository, with mode `0600`.
-Use a `0700` parent directory. The example uses synthetic identity and paths:
+Use a `0700` parent directory. Start with a no-network preview, then verify
+credentials/TLS and folder access before registering. These commands print only
+secret references, never resolved passwords:
 
 ```json
 {
@@ -34,6 +36,8 @@ Use a `0700` parent directory. The example uses synthetic identity and paths:
   },
   "sync": {
     "backfillDays": 30,
+    "folderSelection": { "include": ["INBOX", "Sent"], "exclude": [] },
+    "aliases": ["explicit-alias@example.test"],
     "pageSize": 50,
     "uidWindow": 1000,
     "maxPages": 20,
@@ -44,6 +48,9 @@ Use a `0700` parent directory. The example uses synthetic identity and paths:
 ```
 
 ```bash
+intentmail imap presets
+intentmail imap setup /private/config/mail-profile.json  # no network, no database writes
+intentmail imap verify /private/config/mail-profile.json # TLS login, LIST and bounded STATUS only
 intentmail imap register /private/config/mail-profile.json
 # Substitute the account ID returned by registration.
 intentmail access issue --label collector --accounts 1 --capabilities read,sync \
@@ -51,7 +58,31 @@ intentmail access issue --label collector --accounts 1 --capabilities read,sync 
 export INTENTMAIL_ACCESS_TOKEN_FILE="$HOME/.intentmail/credentials/collector.token"
 intentmail imap sync 1
 intentmail imap sync 1 --watch
+intentmail accounts list
+intentmail archive disconnect 1
 ```
+
+`imap setup` reports the database, blob, index and export paths; the read and
+sync capabilities granted by this setup; TLS policy; folder and backfill scope;
+and the separate account-owner decision required for archive and export policy.
+It does not resolve the secret, create the database, or make a network request.
+`imap verify` authenticates over verified TLS, lists selectable folders and
+requests only each selected folder's message count. The counts are all-time
+upper bounds, not an exact count inside the configured backfill window. It does
+not fetch message bodies or change provider state. Wrong credentials, invalid
+certificate trust and an unavailable host return distinct fixed diagnostics;
+provider error text and secrets are never printed. Registration runs the same
+verification again, prints its folder/count receipt, and persists the
+account/profile only after it succeeds.
+The count preflight covers at most 256 selected folders per verification; use
+an explicit narrower selection if a server exposes more than that.
+
+The generic IMAP protocol does not expose verified aliases. `sync.aliases` is
+explicit owner-supplied metadata; aliases do not create accounts or imply
+forwarding rights. Do not infer separate accounts from `To`/`Cc` addresses or
+forwarding destinations. Check the account owner's managed-mail permission
+before enabling archive export; setup never assumes that permission. The local
+`archive disconnect` command stops collection while retaining stored mail.
 
 Use the account ID returned by registration. Re-registering the same account
 updates its secret reference and operational limits; no plaintext password is
