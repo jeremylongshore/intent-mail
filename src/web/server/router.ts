@@ -23,6 +23,7 @@ import { mailListContextsTool } from '../../mcp/tools/mail-list-contexts.js';
 import { mailSearchTool } from '../../mcp/tools/mail-search.js';
 import { mailPreviewTool } from '../../mcp/tools/mail-preview.js';
 import { listAccounts } from '../../storage/services/account-storage.js';
+import { listArchiveFolders } from '../../storage/services/folder-storage.js';
 
 export interface ApiRequest {
   method: string;
@@ -62,6 +63,12 @@ export async function route(req: ApiRequest): Promise<ApiResponse> {
   // Accounts
   if (method === 'GET' && path === '/api/accounts') {
     return authorizeToolCall('mail_list_accounts', {}, async () => ({ status: 200, body: { accounts: listAccounts() } }));
+  }
+
+  if (method === 'GET' && path === '/api/folders') {
+    return authorizeToolCall('mail_search', { accountId: num(req.query.accountId) }, async args => ({
+      status: 200, body: { folders: listArchiveFolders(args.accountId as number) },
+    }));
   }
 
   // Daily digest — the read surface for the daily-review.

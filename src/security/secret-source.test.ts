@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it, vi } from 'vitest';
-import { chmodSync, linkSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { readPrivateText, resolveSecret, resolveSecretSync } from './secret-source.js';
@@ -12,6 +12,20 @@ function command(script: string) {
   return { kind: 'command' as const, path };
 }
 describe('private headless secret sources', () => {
+  it('reads only named, private systemd credentials from the unit credential directory', async () => {
+    const directory = join(root, 'credentials'); mkdirSync(directory, { mode: 0o700 });
+    const path = join(directory, 'imap-password'); writeFileSync(path, 'synthetic systemd secret\n', { mode: 0o400 });
+    const ref = { kind: 'systemd' as const, name: 'imap-password' };
+    const env = { CREDENTIALS_DIRECTORY: directory, IMAP_PASSWORD: 'UNRELATED_CANARY' };
+    expect(resolveSecretSync(ref, env)).toBe('synthetic systemd secret');
+    await expect(resolveSecret(ref, env)).resolves.toBe('synthetic systemd secret');
+    expect(() => resolveSecretSync({ ...ref, name: '../imap-password' } as never, env)).toThrow('unsafe');
+    chmodSync(directory, 0o500);
+    expect(resolveSecretSync(ref, env)).toBe('synthetic systemd secret');
+    chmodSync(directory, 0o755);
+    expect(() => resolveSecretSync(ref, env)).toThrow('unsafe');
+  });
+
   it('reads only private single-link files and notices revocation without restart', async () => {
     const path = join(root, 'password'); writeFileSync(path, 'synthetic password\n', { mode: 0o600 });
     const ref = { kind: 'file' as const, path };
