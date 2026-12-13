@@ -110,6 +110,8 @@ Use `intentmail archive preview <emailId>`, `mail_preview`, or the web archive's
 [Archive retention, disconnect and purge](000-docs/302-DR-GUID-archive-retention-and-disconnect.md) describes stopping collection while retaining local mail, resuming after credential renewal, and explicitly previewing and confirming local purge with separate `purge` authority. Interrupted cleanup is resumable; provider mail and separately retained backups/exports remain unchanged.
 [Consistent private archive snapshots](000-docs/303-DR-GUID-consistent-private-archive-snapshots.md) documents `intentmail archive snapshot`, integrity and hash manifests, incomplete snapshot handling, and the distinction between local staging and configured encrypted offsite coverage.
 
+[Provider qualification](000-docs/303-DR-GUID-provider-qualification.md) documents the shared synthetic replay, process-crash recovery checks, provider write-call assertions and optional consented live smoke with private receipts.
+
 [Duplicate and thread grouping](000-docs/298-DR-GUID-message-grouping.md) explains source-preserving display relationships, account-scoped membership and reversible preferences. The grouping workstream remains in development while legacy Graph identity-collision recovery is completed.
 
 ### Prerequisites

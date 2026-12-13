@@ -212,7 +212,9 @@ export class OutlookSync {
     const result = { messagesAdded: 0, messagesDeleted: 0, labelsChanged: 0 };
     const state = { ...job.state, index: job.state.index + Number(done) };
     if (state.index >= state.folders.length) state.phase = 'ready';
-    commitFolderPage(this.accountId, folderId, stored?.revision ?? 0, cursor, () => {
+    // Reused delta links still belong to this newly observed inventory cycle.
+    // Publish its generation with the same fenced page, including pending/retry state.
+    commitFolderPage(this.accountId, folderId, stored?.revision ?? 0, { ...cursor, cycle: job.state.cycle }, () => {
       this.active(); writeGraphJob(this.accountId, job.revision, state);
       const db = getDatabase();
       for (const record of records) {

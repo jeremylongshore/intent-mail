@@ -7,6 +7,24 @@ on:
     branches: [main]
 
 jobs:
+  provider-replay:
+    name: Synthetic 10k replay (${{ matrix.provider }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        provider: [imap, gmail, graph]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22.23.1'
+          cache: 'npm'
+      - run: npm ci
+      - name: Replay changes and print content-free synthetic receipt
+        run: npm run test:providers -- --provider ${{ matrix.provider }} --changes 10000
+
   browser-security:
     name: Hostile mail browser qualification
     runs-on: ubuntu-latest
@@ -66,6 +84,9 @@ jobs:
 
       - name: Type check
         run: npm run typecheck
+
+      - name: Type check provider qualification harness
+        run: npm run typecheck:qualification
 
       - name: Test + coverage
         run: npm run test:cov
