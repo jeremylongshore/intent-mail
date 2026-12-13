@@ -27,6 +27,7 @@ const MailFlagOutputSchema = z.object({
   provider: z.string(),
   flagged: z.boolean(),
   flags: z.array(z.nativeEnum(EmailFlag)),
+  receiptId: z.number().int().positive().optional(),
 });
 
 export const mailFlagTool = secureTool({
@@ -59,6 +60,7 @@ export const mailFlagTool = secureTool({
       provider: state.provider,
       flagged: input.flagged,
       flags: state.flags,
+      receiptId: state.receiptId,
     };
 
     return {

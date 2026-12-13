@@ -11,13 +11,14 @@
 import { getProviderClientForAccount } from './provider-client.js';
 import {
   getEmailById,
-  updateEmailFlags,
-  addLabels,
-  removeLabels,
+  updateEmailFlagsIfUnchanged,
+  updateEmailLabelsIfUnchanged,
 } from '../storage/services/email-storage.js';
 import { stageForDeletion } from '../storage/services/deletion-staging.js';
 import { EmailFlag, Email } from '../types/email.js';
 import { requireAccess, requireAccount } from '../security/access.js';
+import { diagnosticError, safePublicError } from '../security/diagnostics.js';
+import { completeProviderAction, failProviderAction, providerActionSucceeded, startProviderActionReceipt, type ProviderActionOperation } from '../storage/services/provider-action-receipts.js';
 
 /** The post-action state of an email row. */
 export interface ActionState {
@@ -28,6 +29,7 @@ export interface ActionState {
   labels: string[];
   flags: EmailFlag[];
   staged: boolean;
+  receiptId?: number;
 }
 
 /** Destinations that mean "remove from inbox" on Gmail. */
@@ -52,7 +54,9 @@ function requireWriteForEmail(email: Email): void {
   requireAccount(email.accountId);
 }
 
-function stateOf(email: Email, provider: string, staged = false): ActionState {
+interface StoredActionState { flags: string; labels: string }
+
+function stateOf(email: Email, provider: string, staged = false, receiptId?: number): ActionState {
   return {
     emailId: email.id,
     provider,
@@ -61,98 +65,94 @@ function stateOf(email: Email, provider: string, staged = false): ActionState {
     labels: email.labels,
     flags: email.flags,
     staged,
+    ...(receiptId === undefined ? {} : { receiptId }),
   };
+}
+
+async function runProviderAction(email: Email, operation: ProviderActionOperation, apply: (client: Awaited<ReturnType<typeof getProviderClientForAccount>>) => Promise<void>, commitLocal: (expected: StoredActionState, client: Awaited<ReturnType<typeof getProviderClientForAccount>>) => void | boolean = () => undefined) {
+  // Derive the compare-and-set token from the same row version used to compute
+  // the proposed next state. A newer DB state therefore cannot be overwritten.
+  const expected = { flags: email.flags.join(','), labels: JSON.stringify(email.labels) };
+  const receipt = startProviderActionReceipt(email.id, operation);
+  let providerSucceeded = false;
+  try {
+    const client = await getProviderClientForAccount(email.accountId, 'flags');
+    requireWriteForEmail(email); // Revalidate after token refresh and immediately before the provider effect.
+    await apply(client);
+    providerActionSucceeded(receipt.id);
+    providerSucceeded = true;
+    if (commitLocal(expected, client) === false) throw diagnosticError('ACTION_STALE_STATE');
+    completeProviderAction(receipt.id);
+    return { client, receiptId: receipt.id };
+  } catch (error) {
+    const publicFailure = safePublicError(error);
+    const stale = error instanceof Error && 'code' in error && error.code === 'ACTION_STALE_STATE';
+    const failure = providerSucceeded ? (stale ? error : diagnosticError('LOCAL_STATE_CONFLICT'))
+      : 'code' in publicFailure && publicFailure.code === 'OPERATION_FAILED' ? diagnosticError('ACTION_FAILED') : publicFailure;
+    try { failProviderAction(receipt.id, failure); } catch { /* retain the primary safe provider/local error */ }
+    throw failure;
+  }
 }
 
 /** Flag or unflag for follow-up. */
 export async function flagAction(emailId: number, flagged: boolean): Promise<ActionState> {
   const email = requireEmail(emailId);
   requireWriteForEmail(email);
-  const client = await getProviderClientForAccount(email.accountId, 'flags');
-
-  if (client.provider === 'outlook') {
-    if (flagged) {
-      await client.outlook!.setFlag(email.providerMessageId);
-    } else {
-      await client.outlook!.clearFlag(email.providerMessageId);
-    }
-  } else {
-    await client.gmail!.modifyMessageLabels(
-      email.providerMessageId,
-      flagged ? ['STARRED'] : undefined,
-      flagged ? undefined : ['STARRED']
-    );
-  }
-
   const flags = new Set(email.flags);
   if (flagged) flags.add(EmailFlag.FLAGGED);
   else flags.delete(EmailFlag.FLAGGED);
   const newFlags = Array.from(flags);
-  updateEmailFlags(emailId, newFlags);
-
-  return stateOf({ ...email, flags: newFlags }, client.provider);
+  const { client, receiptId } = await runProviderAction(email, 'flag', async client => {
+    if (client.provider === 'outlook') {
+      if (flagged) await client.outlook!.setFlag(email.providerMessageId);
+      else await client.outlook!.clearFlag(email.providerMessageId);
+    } else await client.gmail!.modifyMessageLabels(email.providerMessageId, flagged ? ['STARRED'] : undefined, flagged ? undefined : ['STARRED']);
+  }, expected => updateEmailFlagsIfUnchanged(emailId, expected.flags, newFlags));
+  return stateOf({ ...email, flags: newFlags }, client.provider, false, receiptId);
 }
 
 /** Mark read or unread. */
 export async function markReadAction(emailId: number, isRead: boolean): Promise<ActionState> {
   const email = requireEmail(emailId);
   requireWriteForEmail(email);
-  const client = await getProviderClientForAccount(email.accountId, 'flags');
-
-  if (client.provider === 'outlook') {
-    await client.outlook!.setRead(email.providerMessageId, isRead);
-  } else {
-    // Gmail: read state is the UNREAD label.
-    await client.gmail!.modifyMessageLabels(
-      email.providerMessageId,
-      isRead ? undefined : ['UNREAD'],
-      isRead ? ['UNREAD'] : undefined
-    );
-  }
-
   const flags = new Set(email.flags);
   if (isRead) flags.add(EmailFlag.SEEN);
   else flags.delete(EmailFlag.SEEN);
   const newFlags = Array.from(flags);
-  updateEmailFlags(emailId, newFlags);
-
-  return stateOf({ ...email, flags: newFlags }, client.provider);
+  const { client, receiptId } = await runProviderAction(email, 'mark_read', async client => {
+    if (client.provider === 'outlook') await client.outlook!.setRead(email.providerMessageId, isRead);
+    else await client.gmail!.modifyMessageLabels(email.providerMessageId, isRead ? undefined : ['UNREAD'], isRead ? ['UNREAD'] : undefined);
+  }, expected => updateEmailFlagsIfUnchanged(emailId, expected.flags, newFlags));
+  return stateOf({ ...email, flags: newFlags }, client.provider, false, receiptId);
 }
 
 /** Move to a folder (Outlook) or relabel (Gmail). */
 export async function moveAction(emailId: number, destination: string): Promise<ActionState> {
   const email = requireEmail(emailId);
   requireWriteForEmail(email);
-  const client = await getProviderClientForAccount(email.accountId, 'flags');
   const isArchive = ARCHIVE_ALIASES.has(destination.trim().toLowerCase());
-
-  if (client.provider === 'outlook') {
-    await client.outlook!.moveMessage(email.providerMessageId, destination);
-  } else if (isArchive) {
-    await client.gmail!.modifyMessageLabels(email.providerMessageId, undefined, ['INBOX']);
-    removeLabels(emailId, ['INBOX']);
-  } else {
-    await client.gmail!.modifyMessageLabels(email.providerMessageId, [destination], undefined);
-    addLabels(emailId, [destination]);
-  }
-
-  return stateOf(requireEmail(emailId), client.provider);
+  const { client, receiptId } = await runProviderAction(email, 'move', async client => {
+    if (client.provider === 'outlook') await client.outlook!.moveMessage(email.providerMessageId, destination);
+    else if (isArchive) await client.gmail!.modifyMessageLabels(email.providerMessageId, undefined, ['INBOX']);
+    else await client.gmail!.modifyMessageLabels(email.providerMessageId, [destination], undefined);
+  }, (expected, client) => {
+    if (client.provider === 'outlook') return true;
+    const labels = isArchive ? email.labels.filter(label => label !== 'INBOX') : [...new Set([...email.labels, destination])];
+    return updateEmailLabelsIfUnchanged(emailId, expected.labels, labels);
+  });
+  return stateOf(requireEmail(emailId), client.provider, false, receiptId);
 }
 
 /** Archive (Outlook Archive folder / Gmail remove-from-inbox). */
-export async function archiveAction(emailId: number): Promise<ActionState> {
+export async function archiveAction(emailId: number, operation: 'archive' | 'unsubscribe' = 'archive'): Promise<ActionState> {
   const email = requireEmail(emailId);
   requireWriteForEmail(email);
-  const client = await getProviderClientForAccount(email.accountId, 'flags');
-
-  if (client.provider === 'outlook') {
-    await client.outlook!.archiveMessage(email.providerMessageId);
-  } else {
-    await client.gmail!.modifyMessageLabels(email.providerMessageId, undefined, ['INBOX']);
-    removeLabels(emailId, ['INBOX']);
-  }
-
-  return stateOf(requireEmail(emailId), client.provider);
+  const { client, receiptId } = await runProviderAction(email, operation, async client => {
+    if (client.provider === 'outlook') await client.outlook!.archiveMessage(email.providerMessageId);
+    else await client.gmail!.modifyMessageLabels(email.providerMessageId, undefined, ['INBOX']);
+  }, (expected, client) => client.provider === 'outlook' ? true
+    : updateEmailLabelsIfUnchanged(emailId, expected.labels, email.labels.filter(label => label !== 'INBOX')));
+  return stateOf(requireEmail(emailId), client.provider, false, receiptId);
 }
 
 /**
@@ -175,5 +175,5 @@ export function stageDeleteAction(emailId: number): ActionState {
  * this keeps the inbox clean without making an unverified outbound request.
  */
 export async function unsubscribeAction(emailId: number): Promise<ActionState> {
-  return archiveAction(emailId);
+  return archiveAction(emailId, 'unsubscribe');
 }

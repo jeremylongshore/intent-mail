@@ -30,6 +30,7 @@ const MailMoveOutputSchema = z.object({
   provider: z.string(),
   destination: z.string(),
   labels: z.array(z.string()),
+  receiptId: z.number().int().positive().optional(),
 });
 
 export const mailMoveTool = secureTool({
@@ -62,6 +63,7 @@ export const mailMoveTool = secureTool({
       provider: state.provider,
       destination: input.destination,
       labels: state.labels,
+      receiptId: state.receiptId,
     };
 
     return {

@@ -45,6 +45,7 @@ const MailActionOutputSchema = z.object({
     labels: z.array(z.string()),
     flags: z.array(z.string()),
     staged: z.boolean(),
+    receiptId: z.number().int().positive().optional(),
   }),
 });
 
