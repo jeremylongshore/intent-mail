@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { spawn } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -37,7 +37,7 @@ describe('open-format original exports', () => {
       'mailarchiver-attachment.eml', 'mailarchiver-unicode.eml', 'mailarchiver-plain.eml'];
     const directory = join(EXPORTS_DIR, 'vendor-format-samples'); preparePrivateDirectory(EXPORTS_DIR);
     mkdirSync(directory, { recursive: true, mode: 0o700 });
-    for (const file of files) cpSync(new URL(file, fixtureRoot), join(directory, file));
+    for (const file of files) writePrivateFile(join(directory, file), readFileSync(new URL(file, fixtureRoot)));
     const importer = issueAccessGrant({ label: 'synthetic vendor format samples', accountIds: [destination.id], capabilities: ['read', 'sync'] });
     const imported = await withAccessToken(importer.token, () => importOpenArchive(destination.id, directory));
     expect(imported).toMatchObject({ imported: files.length, skipped: 0, errors: [] });
