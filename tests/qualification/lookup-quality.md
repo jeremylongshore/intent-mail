@@ -25,3 +25,5 @@ systemd-run --user --scope -p MemoryMax=8G -p MemorySwapMax=0 taskset -c 0-3 \
 ```
 
 The receipt includes latency for all 100 queries, the number of writes committed while all four readers were active, and the number that entered the vector index. Fixture validation warms the archive cache. CPU and memory figures cover the archive clients and writer. The loopback inference service runs outside their cgroup. This measures hybrid search under concurrent archive writes, including any inference queue delay at the local model service.
+
+The 1,000-message run recorded 2,133 ms p95 for 100 queries. Seventy-three collector writes overlapped all four readers and 73 new messages entered the vector index. The 100,000-message relevance run shared the same model service during this measurement. This smaller run exceeded the proposed 2,000 ms threshold and does not establish the release-scale result.
