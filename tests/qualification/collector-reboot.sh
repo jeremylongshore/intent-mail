@@ -10,8 +10,9 @@ for _ in {1..60}; do
 done
 multipass list
 multipass launch 24.04 --name "$vm" --cpus 2 --memory 3G --disk 12G --timeout 360
-bundle=$(mktemp "$PWD/reboot-release.XXXXXXXX")
-trap 'rm -f "$bundle"; multipass delete --purge "$vm"' EXIT
+staging=$(mktemp -d "$PWD/reboot-release.XXXXXXXX")
+bundle="$staging/release.tgz"
+trap 'rm -rf "$staging"; multipass delete --purge "$vm"' EXIT
 guest() { multipass exec "$vm" -- "$@"; }
 guest sudo cloud-init status --wait
 guest sudo apt-get update -qq
@@ -20,7 +21,8 @@ guest sudo install -d /opt/intentmail
 tar -czf "$bundle" dist node_modules package.json deploy/systemd
 multipass transfer "$bundle" "$vm:/home/ubuntu/release.tgz"
 guest sudo tar -xzf /home/ubuntu/release.tgz -C /opt/intentmail
-multipass transfer "$(command -v node)" "$vm:/home/ubuntu/node"
+cp "$(command -v node)" "$staging/node"
+multipass transfer "$staging/node" "$vm:/home/ubuntu/node"
 multipass transfer tests/qualification/reboot-fixture.mjs "$vm:/home/ubuntu/reboot-fixture.mjs"
 guest sudo install -m 0755 /home/ubuntu/node /usr/bin/node
 guest sudo install /home/ubuntu/reboot-fixture.mjs /opt/intentmail/reboot-fixture.mjs
