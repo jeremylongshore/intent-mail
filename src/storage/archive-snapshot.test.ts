@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import Database from 'better-sqlite3';
@@ -14,7 +14,7 @@ const { runMigrations } = await import('./migrations.js');
 const { createAccount } = await import('./services/account-storage.js');
 const { storeBlob } = await import('./blob-store.js');
 const { preparePrivateDirectory, writePrivateFile } = await import('./private-state.js');
-const { createArchiveSnapshot, verifyArchiveSnapshot } = await import('./services/archive-snapshot.js');
+const { createArchiveSnapshot, restoreArchiveSnapshot, verifyArchiveSnapshot } = await import('./services/archive-snapshot.js');
 let emailId: number;
 let accountId: number;
 let attachmentPath: string;
@@ -101,6 +101,49 @@ describe('private archive snapshots', () => {
     expect(() => verifyArchiveSnapshot(bundle)).toThrow('artifact digest mismatch');
     rmSync(part);
     expect(() => verifyArchiveSnapshot(bundle)).toThrow(/ENOENT/);
+  });
+
+  it('restores blob and cache paths, full-text indexes and cursor into an exclusive offline directory', async () => {
+    const bundle = join(root, 'snapshots', 'relocation');
+    const dest = join(root, 'recovered');
+    getDatabase().prepare("UPDATE emails SET subject='after snapshot' WHERE id=?").run(emailId);
+    getDatabase().prepare("UPDATE attachments SET text_extraction_status='indexed',extracted_text='recoverablephrase' WHERE id=1").run();
+    getDatabase().prepare('DELETE FROM attachment_text_fts WHERE rowid=1').run();
+    const manifest = await createArchiveSnapshot(bundle);
+    const cli = fileURLToPath(new URL('../cli/index.ts', import.meta.url));
+    const receipt = execFileSync(process.execPath, ['--import', 'tsx', cli, 'archive', 'restore-snapshot', bundle, dest], {
+      encoding: 'utf8', env: { ...process.env, INTENTMAIL_DB_PATH: '/unavailable/archive/intentmail.db' },
+    });
+    expect(JSON.parse(receipt)).toMatchObject({ state: 'restored', counts: manifest.counts });
+    const recovered = new Database(join(dest, 'intentmail.db'), { readonly: true, fileMustExist: true });
+    try {
+      const path = recovered.prepare('SELECT local_path FROM attachments WHERE id=1').pluck().get() as string;
+      expect(path.startsWith(join(dest, 'attachment-cache') + '/')).toBe(true);
+      expect(readFileSync(path).toString()).toBe('synthetic attachment bytes');
+      expect(recovered.prepare("SELECT rowid FROM attachment_text_fts WHERE attachment_text_fts MATCH 'recoverablephrase'").pluck().get()).toBe(1);
+      expect(recovered.prepare("SELECT rowid FROM emails_fts WHERE emails_fts MATCH 'snapshot'").pluck().get()).toBe(emailId);
+      expect(recovered.prepare('SELECT revision FROM sync_cursors').pluck().get()).toBe(1);
+      const sha = blob.sha256;
+      expect(readFileSync(join(dest, 'blobs','objects','sha256',sha.slice(0,2),sha.slice(2,4),sha)).toString()).toBe('synthetic original RFC 5322 bytes');
+    } finally { recovered.close(); }
+    expect(() => restoreArchiveSnapshot(bundle, dest)).toThrow(/EEXIST/);
+    rmSync(join(bundle, manifest.blobs[0]!.path));
+    const failed = join(root, 'failed');
+    expect(() => restoreArchiveSnapshot(bundle, failed)).toThrow();
+    expect(existsSync(failed)).toBe(false);
+  });
+
+  it('refuses to install a snapshot from a newer schema and preserves its original bytes', async () => {
+    const bundle = join(root, 'snapshots', 'future-schema');
+    const dest = join(root, 'incompatible');
+    const db = getDatabase();
+    db.prepare("INSERT INTO migrations(version,name,checksum) VALUES (10000,'future','synthetic')").run();
+    try { await createArchiveSnapshot(bundle); }
+    finally { db.prepare('DELETE FROM migrations WHERE version=10000').run(); }
+    const before = verifyArchiveSnapshot(bundle);
+    expect(() => restoreArchiveSnapshot(bundle, dest)).toThrow('matching application version');
+    expect(existsSync(dest)).toBe(false);
+    expect(verifyArchiveSnapshot(bundle).databaseSha256).toBe(before.databaseSha256);
   });
 
   it('does not publish a completion manifest when artifact copying is interrupted', async () => {

@@ -111,12 +111,41 @@ try {
   }
   assert.equal(sudo('-u', 'intentmail', 'sqlite3', '-readonly', db,
     "SELECT json_extract(cursor_json,'$.lastUid') FROM sync_cursors WHERE account_id=1 AND folder_id='INBOX'"), '4');
+  sudo('systemctl', 'stop', unit);
+  const recovery = sudo('-u', 'intentmail', 'mktemp', '-d', '/tmp/intentmail-recovery-XXXXXXXX');
+  const bundle = join(recovery, 'bundle');
+  const cli = (databasePath: string, ...args: string[]) => sudo('-u', 'intentmail', 'env',
+    'INTENTMAIL_DB_PATH=' + databasePath, '/usr/bin/node', '/opt/intentmail/dist/cli/index.js', 'archive', ...args);
+  cli(db, 'snapshot', bundle);
+  // Remove the original state from the service's reach while preserving it for diagnosis.
+  sudo('mv', state, join(scratch, 'original-state'));
+  sudo('install', '-d', '-m', '0700', '-o', 'intentmail', '-g', 'intentmail', state);
+  const restored = join(state, 'restored');
+  const restoredDb = join(restored, 'intentmail.db');
+  const receipt = JSON.parse(cli(join(recovery, 'unused.db'), 'restore-snapshot', bundle, restored));
+  assert.equal(receipt.counts.messages, 4);
+  const query = (sql: string) => sudo('-u', 'intentmail', 'sqlite3', '-readonly', restoredDb, sql);
+  assert.equal(query('SELECT MIN(id) FROM emails'), originalId);
+  assert.equal(query("SELECT json_extract(cursor_json,'$.lastUid') FROM sync_cursors WHERE folder_id='INBOX'"), '4');
+  const override = join(scratch, 'restore.conf');
+  writeFileSync(override, '[Service]\nEnvironment=INTENTMAIL_DB_PATH=' + restoredDb + '\n');
+  sudo('install', '-m', '0644', override, '/etc/systemd/system/' + unit + '.d/restore.conf');
+  sudo('systemctl', 'daemon-reload');
+  await admin.append('INBOX', rawMessage('synthetic collector 5'));
+  sudo('systemctl', 'start', unit);
+  const lastUid = "SELECT json_extract(cursor_json,'$.lastUid') FROM sync_cursors WHERE folder_id='INBOX'";
+  for (let i = 0; i < 120 && query(lastUid) !== '5'; i++) await delay(500);
+  assert.equal(query(lastUid), '5');
+  assert.equal(query('SELECT COUNT(*) FROM emails'), '5');
+  assert.equal(query('SELECT MIN(id) FROM emails'), originalId);
+  console.log(JSON.stringify({ ...receipt, resumedUid: 5, keySource: 'separately installed synthetic systemd credentials' }));
   console.log('Two abrupt main-process crashes restarted automatically, reaped detached children and resumed to UID 4.');
   console.log('Three start/SIGTERM cycles preserved INBOX UID progression 1,2,3 and the original local ID.');
 } finally {
   try { sudo('systemctl', 'stop', unit); } finally {
     admin.close();
     await server.close();
+    if (existsSync(join(scratch, 'original-state'))) sudo('rm', '-rf', '--', join(scratch, 'original-state'));
     rmSync(scratch, { recursive: true, force: true });
   }
 }

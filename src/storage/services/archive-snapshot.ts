@@ -2,6 +2,8 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { constants, closeSync, existsSync, fstatSync, fsyncSync, mkdirSync, mkdtempSync, readFileSync, openSync, readSync, readdirSync, renameSync, rmSync, writeSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { assertCurrentRestoreSchema } from '../migrations.js';
+import { attachmentCachePath } from './attachment-cache.js';
 import Database from 'better-sqlite3';
 import { tmpdir } from 'node:os';
 import { z } from 'zod';
@@ -199,6 +201,10 @@ const snapshotManifest = z.object({
 
 /** Verify a decrypted bundle without opening its database in place or accessing live state. */
 export function verifyArchiveSnapshot(directory: string) {
+  return inspectSnapshot(directory);
+}
+
+function inspectSnapshot(directory: string, restoreTo?: string) {
   const started = performance.now();
   const source = assertPrivateStatePath(directory, true);
   const databaseFiles = readdirSync(source).filter(name => name.startsWith('intentmail.db-'));
@@ -207,10 +213,10 @@ export function verifyArchiveSnapshot(directory: string) {
   const manifest = snapshotManifest.parse(JSON.parse(encoded.toString('utf8')));
   const temp = mkdtempSync(join(tmpdir(), 'intentmail-verify-'));
   try {
-    const databasePath = join(temp, 'intentmail.db');
+    const databasePath = restoreTo ? join(restoreTo, '.restoring.db') : join(temp, 'intentmail.db');
     const copied = copyPrivate(join(source, manifest.database.path), databasePath);
     if (copied.sha256 !== manifest.database.sha256 || copied.bytes !== manifest.database.bytes) throw new Error('Snapshot database digest mismatch');
-    const db = new Database(databasePath, { readonly: true, fileMustExist: true });
+    const db = new Database(databasePath, { readonly: !restoreTo, fileMustExist: true });
     try {
       const scalar = (sql: string) => db.prepare(sql).pluck().get();
       if (db.pragma('integrity_check', { simple: true }) !== 'ok' || (db.pragma('foreign_key_check') as unknown[]).length ||
@@ -219,27 +225,71 @@ export function verifyArchiveSnapshot(directory: string) {
       for (const key of Object.keys(tables) as Array<keyof typeof tables>) {
         if (scalar(`SELECT COUNT(*) FROM ${tables[key]}`) !== manifest.counts[key]) throw new Error('Snapshot count mismatch');
       }
-      const verifyArtifact = (entry: z.infer<typeof artifact>, path: string, bytes: number | undefined) => {
+      const verifyArtifact = (entry: z.infer<typeof artifact>, path: string, bytes: number | undefined, output?: string) => {
         if (entry.path !== path || entry.bytes !== bytes) throw new Error('Snapshot artifact reference mismatch');
-        const actual = hashPrivateFile(join(source, path));
+        if (output) preparePrivateDirectory(dirname(output));
+        const actual = output ? copyPrivate(join(source, path), output) : hashPrivateFile(join(source, path));
         if (actual.bytes !== bytes || actual.sha256 !== entry.sha256) throw new Error('Snapshot artifact digest mismatch');
       };
       const blobs = referencedBlobs(db);
       for (const entry of manifest.blobs) {
         const sha = entry.sha256;
-        verifyArtifact(entry, `blobs/sha256/${sha.slice(0, 2)}/${sha.slice(2, 4)}/${sha}`, blobs.get(sha));
+        verifyArtifact(entry, `blobs/sha256/${sha.slice(0, 2)}/${sha.slice(2, 4)}/${sha}`, blobs.get(sha),
+          restoreTo && join(restoreTo, 'blobs', 'objects', 'sha256', sha.slice(0, 2), sha.slice(2, 4), sha));
         blobs.delete(sha);
       }
-      const rows = db.prepare('SELECT id, size_bytes FROM attachments WHERE local_path IS NOT NULL').all() as Array<{ id: number; size_bytes: number }>;
-      const attachments = new Map(rows.map(row => [row.id, row.size_bytes]));
+      const rows = db.prepare('SELECT id, filename, size_bytes FROM attachments WHERE local_path IS NOT NULL').all() as Array<{ id: number; filename: string; size_bytes: number }>;
+      const attachments = new Map(rows.map(row => [row.id, row]));
       for (const entry of manifest.attachments) {
-        verifyArtifact(entry, `attachments/${entry.id}`, attachments.get(entry.id));
+        const row = attachments.get(entry.id);
+        const output = restoreTo && row ? attachmentCachePath(restoreTo, entry.id, row.filename) : undefined;
+        verifyArtifact(entry, `attachments/${entry.id}`, row?.size_bytes, output);
         attachments.delete(entry.id);
       }
       if (blobs.size || attachments.size) throw new Error('Snapshot manifest omits referenced artifacts');
-      return { state: 'verified', snapshotTime: manifest.createdAt, manifestSha256: createHash('sha256').update(encoded).digest('hex'),
+      if (restoreTo) {
+        assertCurrentRestoreSchema(db);
+        db.pragma('journal_mode = DELETE');
+        db.pragma('synchronous = FULL');
+        db.transaction(() => {
+          const relocate = db.prepare('UPDATE attachments SET local_path=? WHERE id=?');
+          for (const row of rows) relocate.run(attachmentCachePath(restoreTo, row.id, row.filename), row.id);
+          db.exec(`INSERT INTO emails_fts(emails_fts) VALUES('rebuild');
+            INSERT INTO emails_fts(emails_fts,rank) VALUES('integrity-check',1);
+            DELETE FROM attachment_text_fts;
+            INSERT INTO attachment_text_fts(rowid,attachment_id,email_id,extracted_text)
+              SELECT id,id,email_id,extracted_text FROM attachments
+              WHERE text_extraction_status='indexed' AND extracted_text IS NOT NULL;`);
+        })();
+        if (db.pragma('integrity_check', { simple: true }) !== 'ok' || (db.pragma('foreign_key_check') as unknown[]).length) {
+          throw new Error('Restored archive integrity check failed');
+        }
+      }
+      return { state: restoreTo ? 'restored' : 'verified', snapshotTime: manifest.createdAt, manifestSha256: createHash('sha256').update(encoded).digest('hex'),
         databaseSha256: copied.sha256, counts: manifest.counts, blobs: manifest.blobs.length, attachments: manifest.attachments.length,
         elapsedMs: Math.ceil(performance.now() - started) };
     } finally { db.close(); }
   } finally { rmSync(temp, { recursive: true, force: true }); }
+}
+
+/** Reserve a fresh offline destination. Publish the database only after restoring every object. */
+export function restoreArchiveSnapshot(directory: string, destination: string) {
+  const target = resolve(destination);
+  const source = resolve(directory);
+  if (target === source || target.startsWith(source + '/') || target === resolve(DATA_DIR) || target.startsWith(resolve(DATA_DIR) + '/')) {
+    throw new Error('Restore destination must be outside the snapshot and live archive');
+  }
+  const parent = preparePrivateDirectory(dirname(target));
+  mkdirSync(target, { mode: 0o700 });
+  try {
+    const receipt = inspectSnapshot(source, target);
+    syncDirectoryTree(target);
+    renameSync(join(target, '.restoring.db'), join(target, 'intentmail.db'));
+    syncDirectory(target);
+    syncDirectory(parent);
+    return receipt;
+  } catch (error) {
+    rmSync(target, { recursive: true, force: true });
+    throw error;
+  }
 }

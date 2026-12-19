@@ -42,7 +42,7 @@ export async function initAttachmentCache(): Promise<void> {
 /**
  * Generate cache file path for an attachment
  */
-function getCachePath(attachmentId: number, filename: string): string {
+export function attachmentCachePath(dataDir: string, attachmentId: number, filename: string): string {
   // Use hash of ID + filename for unique cache file
   const hash = crypto
     .createHash('sha256')
@@ -52,7 +52,7 @@ function getCachePath(attachmentId: number, filename: string): string {
   // Untrusted filename extensions never determine cache paths or executable associations.
   const cacheFilename = `${hash}.bin`;
 
-  return path.join(CACHE_DIR, cacheFilename);
+  return path.join(dataDir, 'attachment-cache', cacheFilename);
 }
 
 /**
@@ -110,7 +110,7 @@ export async function cacheAttachment(
   const cachePath = getDatabase().transaction(() => {
     const current = getAttachmentById(attachmentId);
     if (!current) throw new StorageError('Attachment not found', 'ATTACHMENT_NOT_FOUND');
-    const target = getCachePath(attachmentId, current.filename);
+    const target = attachmentCachePath(DATA_DIR, attachmentId, current.filename);
     writePrivateFile(target, buffer);
     updateAttachmentLocalPath(attachmentId, target);
     return target;

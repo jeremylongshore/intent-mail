@@ -116,6 +116,11 @@ archive.command('snapshot <destination>').description('Create a private consiste
         blobs: manifest.blobs.length, attachments: manifest.attachments.length, counts: manifest.counts }));
     } finally { closeDatabase(); }
   });
+archive.command('restore-snapshot <directory> <destination>').description('Restore a verified decrypted bundle into a new offline archive directory')
+  .action(async (directory: string, destination: string) => {
+    const { restoreArchiveSnapshot } = await import('../storage/services/archive-snapshot.js');
+    console.log(JSON.stringify(restoreArchiveSnapshot(directory, destination)));
+  });
 archive.command('verify-snapshot <directory>').description('Verify a decrypted snapshot against its SQLite records and artifact hashes')
   .action(async (directory: string) => {
     const { verifyArchiveSnapshot } = await import('../storage/services/archive-snapshot.js');

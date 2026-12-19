@@ -468,6 +468,15 @@ migrations.forEach((migration) => {
   migration.checksum = calculateChecksum(migration.up);
 });
 
+/** Refuse offline restore writes unless this binary recognizes the entire archive schema. */
+export function assertCurrentRestoreSchema(db: Database.Database): void {
+  const rows = db.prepare('SELECT version, checksum FROM migrations ORDER BY version').all() as MigrationRow[];
+  if (rows.length !== migrations.length || !rows.every((row, index) =>
+    row.version === migrations[index]?.version && row.checksum === migrations[index]?.checksum)) {
+    throw new StorageError('Use a matching application version for this snapshot', 'RESTORE_SCHEMA_MISMATCH');
+  }
+}
+
 /**
  * Get applied migrations from database
  */
