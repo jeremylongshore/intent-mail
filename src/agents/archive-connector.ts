@@ -101,19 +101,29 @@ export class ArchiveEmailConnector implements EmailConnector {
       removeLabels(id, ['INBOX']); addLabels(id, ['TRASH']);
     });
   }
-  async send(draft: EmailDraft): Promise<string> {
+  async reviewSend(draft: EmailDraft, draftId: string): Promise<string> {
+    return this.submission(draft,draftId);
+  }
+  async send(draft: EmailDraft, approvalId?: string, draftId?: string): Promise<string> {
+    if (!approvalId) {
+      return this.session.run(['read','send'], () => { throw new Error('Review the draft before sending'); });
+    }
+    return this.submission(draft,draftId,approvalId);
+  }
+  private async submission(draft: EmailDraft, draftId?: string, approvalId?: string): Promise<string> {
     return this.session.run(['read', 'send'], async () => {
       if (!this.connected) throw new Error('Archive connector is disconnected');
       const reply = draft.replyToMessageId ? getEmailById(localId(draft.replyToMessageId)) : undefined;
       const address = (a: { email: string; name?: string }) => ({ address: a.email, name: a.name });
-      const result = JSON.parse((await mailSendTool.handler({ accountId: this.session.accountId,
+      const result = JSON.parse((await mailSendTool.handler({ accountId: this.session.accountId, draftId, approvalId,
         to: draft.to.map(address), cc: draft.cc?.map(address), bcc: draft.bcc?.map(address), subject: draft.subject,
         bodyText: draft.body, bodyHtml: draft.bodyHtml, threadId: reply?.threadId ?? draft.threadId,
         inReplyTo: reply?.rawHeaders?.['message-id'], references: reply?.references,
         attachments: draft.attachments?.map(a => { if (!a.content) throw new Error('Attachment content is required'); return { filename: a.filename, mimeType: a.mimeType, content: a.content }; }),
-      })).content[0].text) as { success: boolean; messageId?: string };
-      if (!result.success || !result.messageId) throw new Error('Provider submission failed');
-      return result.messageId;
+      })).content[0].text) as { success: boolean; messageId?: string; approvalId?:string };
+      if (result.success && !approvalId && result.approvalId) return result.approvalId;
+      if (!result.success || !result.approvalId) throw new Error('Provider submission failed');
+      return result.messageId ?? result.approvalId;
     });
   }
   async createLabel(_label: string): Promise<void> { await this.session.run(['read', 'write'], () => unavailable('Creating provider folders')); }

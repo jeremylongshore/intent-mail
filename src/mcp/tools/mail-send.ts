@@ -1,3 +1,8 @@
+import { createTransport } from 'nodemailer';
+import { getImapProfile } from '../../storage/services/imap-profile.js';
+import { resolveImapSecret } from '../../connectors/imap-config.js';
+import { isAccountDisconnected } from '../../storage/retention-state.js';
+import { prepareSubmission, sendDigest, beginSubmission, acceptSubmission, submissionReceipt, recordSentCopy, findArchivedSentCopy } from '../../storage/services/send-outbox.js';
 import { getProviderClientForAccount } from '../../connectors/provider-client.js';
 import { safeDiagnostic } from '../../security/diagnostics.js';
 import { secureTool } from '../../security/tool-policy.js';
@@ -17,13 +22,15 @@ import { AttachmentInputSchema } from '../../types/email.js';
  */
 const EmailAddressInputSchema = z.object({
   address: z.string().email().describe('Email address'),
-  name: z.string().optional().describe('Display name'),
+  name: z.string().regex(/^[^\r\n\0]*$/).optional().describe('Display name'),
 });
 
 /**
  * Input schema for mail_send
  */
 export const MailSendInputSchema = z.object({
+  draftId: z.string().uuid().optional(),
+  approvalId: z.string().uuid().optional(),
   accountId: z.number().int().positive().describe('Account ID to send from'),
   to: z
     .array(EmailAddressInputSchema)
@@ -31,13 +38,18 @@ export const MailSendInputSchema = z.object({
     .describe('Recipient email addresses (at least one required)'),
   cc: z.array(EmailAddressInputSchema).optional().describe('CC recipients'),
   bcc: z.array(EmailAddressInputSchema).optional().describe('BCC recipients'),
-  subject: z.string().min(1).describe('Email subject'),
+  subject: z.string().min(1).regex(/^[^\r\n\0]+$/).describe('Email subject'),
   bodyText: z.string().optional().describe('Plain text body'),
   bodyHtml: z.string().optional().describe('HTML body'),
-  inReplyTo: z.string().optional().describe('Message ID this is replying to'),
-  references: z.string().optional().describe('References header for threading'),
+  inReplyTo: z.string().regex(/^[^\r\n\0]+$/).optional().describe('Message ID this is replying to'),
+  references: z.string().regex(/^[^\r\n\0]+$/).optional().describe('References header for threading'),
   threadId: z.string().optional().describe('Gmail thread ID to add message to'),
-  attachments: z.array(AttachmentInputSchema).optional().describe('File attachments'),
+  attachments: z.array(AttachmentInputSchema.extend({
+    filename:z.string().min(1).regex(/^[^\r\n\0]+$/),
+    mimeType:z.string().regex(/^[\w!#$&^.+-]+\/[\w!#$&^.+-]+$/),
+    content:z.string().regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/),
+    contentId:z.string().regex(/^[^<>\r\n\0]+$/).optional(),
+  })).optional().describe('File attachments'),
 }).refine(
   (data) => data.bodyText || data.bodyHtml,
   {
@@ -55,7 +67,10 @@ const MailSendOutputSchema = z.object({
   provider: z.nativeEnum(EmailProvider),
   messageId: z.string().optional(),
   threadId: z.string().optional(),
-  sentAt: z.string(),
+  sentAt: z.string().optional(),
+  approvalId: z.string().optional(),
+  expiresAt: z.number().optional(),
+  state: z.enum(['review','unknown','accepted','sent_copy']).optional(),
   message: z.string(),
 });
 
@@ -64,7 +79,7 @@ const MailSendOutputSchema = z.object({
  */
 function formatEmailAddress(addr: { address: string; name?: string }): string {
   if (addr.name) {
-    return `${addr.name} <${addr.address}>`;
+    return '"' + addr.name.replaceAll('\\','\\\\').replaceAll('"','\\"') + '" <' + addr.address + '>';
   }
   return addr.address;
 }
@@ -74,13 +89,15 @@ function formatEmailAddress(addr: { address: string; name?: string }): string {
  */
 export function composeMessage(
   from: string,
-  input: z.infer<typeof MailSendInputSchema>
+  input: z.infer<typeof MailSendInputSchema>,
+  submissionId?: string
 ): string {
   const lines: string[] = [];
   const hasAttachments = input.attachments && input.attachments.length > 0;
 
   // From header
   lines.push(`From: ${from}`);
+  if (submissionId) lines.push(`Message-ID: <${submissionId}@intentmail.invalid>`);
 
   // To header
   lines.push(`To: ${input.to.map(formatEmailAddress).join(', ')}`);
@@ -141,10 +158,11 @@ export function composeMessage(
 
     // Attachment parts
     for (const attachment of input.attachments!) {
+      const filename = attachment.filename.replaceAll('\\','\\\\').replaceAll('"','\\"');
       lines.push(`--${mixedBoundary}`);
-      lines.push(`Content-Type: ${attachment.mimeType}; name="${attachment.filename}"`);
+      lines.push(`Content-Type: ${attachment.mimeType}; name="${filename}"`);
       lines.push('Content-Transfer-Encoding: base64');
-      lines.push(`Content-Disposition: attachment; filename="${attachment.filename}"`);
+      lines.push(`Content-Disposition: attachment; filename="${filename}"`);
       if (attachment.contentId) {
         lines.push(`Content-ID: <${attachment.contentId}>`);
       }
@@ -170,10 +188,13 @@ export const mailSendTool = secureTool({
   definition: {
     name: 'mail_send',
     description:
-      'Send an email via Gmail or Outlook. Supports HTML and plain text, threading (replies), multiple recipients (to/cc/bcc), and file attachments.',
+      'Review a Gmail or Outlook submission. Call again with the exact same fields and approvalId to submit once.',
     inputSchema: {
       type: 'object' as const,
       properties: {
+        receiptId: {type:'string',description:'Read or reconcile this outbox receipt without submitting'},
+        draftId: {type:'string',description:'Optional UUID identifying a separate composition with identical contents'},
+        approvalId: {type: 'string', description: 'ID from a prior review of the exact fields; omit to review without sending'},
         accountId: {
           type: 'number',
           description: 'Account ID to send from',
@@ -253,14 +274,31 @@ export const mailSendTool = secureTool({
           description: 'File attachments (base64-encoded)',
         },
       },
-      required: ['accountId', 'to', 'subject'],
+      required: ['accountId'],
     },
   },
 
   handler: async (args: unknown) => {
-    // Validate input
+    if (args && typeof args === 'object' && 'receiptId' in args) {
+      const request = z.object({accountId:z.number().int().positive(),receiptId:z.string().uuid()}).strict().parse(args);
+      const {accountId,receiptId} = request;
+      const prior = submissionReceipt(accountId,receiptId);
+      const provider = (await getAccountById(accountId))?.provider;
+      const unresolved = prior.state === 'unknown' || prior.state === 'accepted';
+      if (unresolved && provider === EmailProvider.IMAP) {
+        const copy = findArchivedSentCopy(accountId,receiptId);
+        if (copy) recordSentCopy(accountId,receiptId,copy);
+      }
+      if (unresolved && provider === EmailProvider.GMAIL) {
+        const client = (await getProviderClientForAccount(accountId,'oauth-api')).gmail!;
+        const sent = await client.listMessages({query:'rfc822msgid:' + receiptId + '@intentmail.invalid',labelIds:['SENT'],maxResults:2});
+        if (sent.messages.length === 1 && !sent.nextPageToken && sent.messages[0].id) recordSentCopy(accountId,receiptId,sent.messages[0].id);
+      }
+      return {content:[{type:'text' as const,text:JSON.stringify({accountId,receiptId,...submissionReceipt(accountId,receiptId)})}]};
+    }
     const input = MailSendInputSchema.parse(args);
 
+    let attempted = false;
     try {
       // Read metadata; provider credentials are loaded by the shared factory.
       console.error(`Fetching account ${input.accountId}...`);
@@ -274,16 +312,30 @@ export const mailSendTool = secureTool({
         throw new Error(`Account ${account.email} is inactive`);
       }
 
-      console.error(`Sending from: ${account.email} (${account.provider})`);
+      const smtpProfile = account.provider === EmailProvider.IMAP ? getImapProfile(account.id)?.connection : undefined;
+      if (account.provider === EmailProvider.IMAP && (!smtpProfile || smtpProfile.preset !== 'gmail' || smtpProfile.readOnly ||
+          smtpProfile.user.toLowerCase() !== account.email.toLowerCase() || isAccountDisconnected(account.id))) {
+        throw new Error('SMTP submission unavailable for this archive profile');
+      }
+      const {approvalId, ...content} = input;
+      const digest = sendDigest(account.id, account.provider, account.email, content);
+      if (!approvalId) {
+        const receipt = prepareSubmission(account.id,digest,input.draftId);
+        const review = MailSendOutputSchema.parse({success:true,state:'review',approvalId:receipt.id,
+          expiresAt:receipt.expires_at,accountId:account.id,email:account.email,provider:account.provider,
+          message:'Review the supplied recipients and content. Confirm this exact version with the returned approvalId.'});
+        return {content:[{type:'text' as const,text:JSON.stringify(review)}]};
+      }
+      let sentCopyId: string | undefined;
 
-      let messageId: string;
+      let messageId: string | undefined;
       let threadId: string | undefined;
 
       if (account.provider === EmailProvider.GMAIL) {
         // Gmail sending flow
 
         // Compose RFC 2822 message
-        const rawMessage = composeMessage(account.email, input);
+        const rawMessage = composeMessage(account.email, input, approvalId);
 
         // Encode as base64url (required by Gmail API)
         const encodedMessage = Buffer.from(rawMessage)
@@ -295,7 +347,10 @@ export const mailSendTool = secureTool({
         // Create Gmail client and send
         const client = (await getProviderClientForAccount(account.id, 'send')).gmail!;
         console.error('Sending email via Gmail...');
-        const sentMessage = await client.sendMessage(encodedMessage);
+        beginSubmission(account.id,digest,approvalId);
+        attempted = true;
+        const sentMessage = await client.sendMessage(encodedMessage,input.threadId);
+        if (sentMessage.labelIds?.includes('SENT')) sentCopyId = sentMessage.id;
 
         messageId = sentMessage.id!;
         threadId = sentMessage.threadId;
@@ -345,15 +400,36 @@ export const mailSendTool = secureTool({
         // Create Outlook client and send
         const client = (await getProviderClientForAccount(account.id, 'send')).outlook!;
         console.error('Sending email via Outlook...');
+        beginSubmission(account.id,digest,approvalId);
+        attempted = true;
         await client.sendMessage(message);
 
-        messageId = 'sent'; // Outlook sendMail doesn't return message ID
+        // Graph accepts the request without returning a message identifier.
         console.error('Email sent successfully via Outlook');
+      } else if (smtpProfile) {
+        const password = await resolveImapSecret(smtpProfile.password);
+        const transport = createTransport({host:'smtp.gmail.com',port:587,secure:false,requireTLS:true,
+          auth:{user:smtpProfile.user,pass:password}});
+        try {
+          if (isAccountDisconnected(account.id) || getImapProfile(account.id)?.connection.readOnly !== false) throw new Error('SMTP profile changed');
+          beginSubmission(account.id,digest,approvalId);
+          attempted = true;
+          const submitted = await transport.sendMail({from:account.email,to:input.to.map(a=>({name:a.name ?? '',address:a.address})),
+            cc:input.cc?.map(a=>({name:a.name ?? '',address:a.address})),bcc:input.bcc?.map(a=>({name:a.name ?? '',address:a.address})),
+            subject:input.subject,text:input.bodyText,html:input.bodyHtml,inReplyTo:input.inReplyTo,references:input.references,
+            messageId:'<' + approvalId + '@intentmail.invalid>',
+            attachments:input.attachments?.map(file=>({filename:file.filename,contentType:file.mimeType,
+              content:Buffer.from(file.content,'base64'),cid:file.contentId}))});
+          if (submitted.rejected?.length) throw new Error('SMTP recipients partially rejected');
+          messageId = submitted.messageId;
+        } finally { transport.close(); }
       } else {
         throw new Error(`Unsupported provider: ${account.provider}`);
       }
 
+      acceptSubmission(account.id,approvalId,sentCopyId);
       const output = {
+        state:sentCopyId ? 'sent_copy' : 'accepted', approvalId,
         success: true,
         accountId: account.id,
         email: account.email,
@@ -361,7 +437,7 @@ export const mailSendTool = secureTool({
         messageId,
         threadId,
         sentAt: new Date().toISOString(),
-        message: `Successfully sent email from ${account.email}. Message ID: ${messageId}`,
+        message: sentCopyId ? 'Provider confirmed the Sent copy.' : 'Provider accepted the submission.',
       };
 
       // Validate output
@@ -387,7 +463,7 @@ export const mailSendTool = secureTool({
         accountId: input.accountId,
         email: 'unknown',
         provider: EmailProvider.GMAIL,
-        sentAt: new Date().toISOString(),
+        approvalId: input.approvalId, state: attempted ? 'unknown' : undefined,
         message: `Send failed: ${errorMessage}`,
       };
 

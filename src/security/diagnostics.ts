@@ -79,6 +79,8 @@ const messages: Readonly<Record<string, string>> = Object.freeze({
   ACTION_STALE_STATE: 'Message state changed while the provider action was running; inspect the content-free action receipt before retrying',
   LOCAL_STATE_CONFLICT: 'Provider action succeeded but the local archive changed; inspect the content-free action receipt before retrying',
   INVALID_EXPORT_PATH: 'Invalid output directory',
+  SEND_ALREADY_ATTEMPTED: 'This exact message already has a submission attempt. Check its outbox receipt before taking any further action.',
+  SEND_REVIEW_CONFLICT: 'Submission approval expired, was consumed, or does not match these exact message fields and account.',
   ADD_LABEL_REQUIRED: 'ADD_LABEL action requires a label name',
   AUDIT_ENTRY_NOT_FOUND: 'Audit log entry not found',
 });

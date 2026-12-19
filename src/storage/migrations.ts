@@ -1,3 +1,4 @@
+import { SEND_OUTBOX_SCHEMA } from './schema-v32.js';
 /**
  * Database Migration System
  *
@@ -479,6 +480,8 @@ CREATE TABLE draft_mutation_generations (
   PRIMARY KEY (account_id, provider, provider_draft_id)
 );
 ` });
+
+migrations.push({version:32,name:'reviewed_send_outbox',checksum:'',up:SEND_OUTBOX_SCHEMA});
 
 // Calculate checksums for all migrations
 migrations.forEach((migration) => {
