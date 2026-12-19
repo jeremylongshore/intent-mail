@@ -161,7 +161,8 @@ export interface EmailConnector {
   deleteDraft(draftId: string): Promise<void>;
 
   /** Send an email */
-  send(draft: EmailDraft): Promise<string>;
+  reviewSend?(draft: EmailDraft, draftId: string): Promise<string>;
+  send(draft: EmailDraft, approvalId?: string, draftId?: string): Promise<string>;
 
   // ---- Modification Operations ----
 

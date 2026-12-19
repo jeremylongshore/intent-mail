@@ -240,13 +240,14 @@ export class GmailClient {
   /**
    * Send a message
    */
-  async sendMessage(rawMessage: string): Promise<GmailMessage> {
+  async sendMessage(rawMessage: string, threadId?: string): Promise<GmailMessage> {
     const response = await this.gmail.users.messages.send({
       userId: this.userId,
       requestBody: {
         raw: rawMessage, // Base64url encoded RFC 2822 message
+        ...(threadId ? {threadId} : {}),
       },
-    });
+    }, { retry: false });
 
     return response.data as GmailMessage;
   }
