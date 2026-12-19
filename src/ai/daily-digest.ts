@@ -144,7 +144,7 @@ interface CachedEntry {
     | 'reason'
     | 'suggestedNextStep'
   >;
-  summary: { oneLiner: string; category: EmailCategory; keyPoints: string[] };
+  summary: { available: boolean; oneLiner: string; category: EmailCategory; keyPoints: string[] };
   evidenceFingerprint: string;
   sources: DigestCitationSource[];
 }
@@ -156,7 +156,7 @@ function readCache(emailId: number, updatedAt: string, evidenceFingerprint: stri
   if (!row) return null;
   try {
     const entry = JSON.parse(row.payload) as CachedEntry;
-    return entry.evidenceFingerprint === evidenceFingerprint && Array.isArray(entry.sources) ? entry : null;
+    return entry.summary?.available === true && entry.evidenceFingerprint === evidenceFingerprint && Array.isArray(entry.sources) ? entry : null;
   } catch {
     return null;
   }
@@ -247,6 +247,7 @@ async function computeEntry(rep: Representative): Promise<CachedEntry> {
       suggestedNextStep: triage.suggestedNextStep,
     },
     summary: {
+      available: !summary.unavailable,
       oneLiner: summary.oneLiner,
       category: summary.category,
       keyPoints: summary.keyPoints,
@@ -289,8 +290,7 @@ function toEntry(rep: Representative, cached: CachedEntry): DigestEmailEntry {
     collapsed: rep.collapsed,
     suggestedAction: triage.suggestedNextStep,
     citations: [
-      summary.oneLiner,
-      ...summary.keyPoints,
+      ...(summary.available ? [summary.oneLiner, ...summary.keyPoints] : []),
       triage.reason,
       ...(triage.suggestedNextStep ? [triage.suggestedNextStep] : []),
     ].filter(claim => claim.trim().length > 0)
@@ -329,7 +329,7 @@ export async function buildDailyDigest(options: DailyDigestOptions = {}): Promis
       const fingerprint = evidenceFingerprint(rep.sources);
       const cached = useCache ? readCache(rep.email.id, rep.email.updatedAt, fingerprint) : null;
       const unit = cached ?? (await computeEntry(rep));
-      if (!cached && useCache) {
+      if (!cached && useCache && unit.summary.available) {
         writeCache(rep.email.id, rep.email.accountId, epochs.get(rep.email.accountId)!, rep.email.updatedAt, unit);
       }
       entries.push(toEntry(rep, unit));

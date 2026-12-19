@@ -143,6 +143,19 @@ describe('buildDailyDigest', () => {
     expect(summarizeEmail).toHaveBeenCalledTimes(1);
   });
 
+  it('retries unavailable summaries without citing the failure in the digest', async () => {
+    vi.mocked(summarizeThread).mockResolvedValueOnce({
+      unavailable: true, oneLiner: 'Unable to generate summary', keyPoints: ['Email content could not be analyzed'],
+      actionItems: [], sentiment: 'neutral', category: 'other',
+    });
+    const digest = await buildDailyDigest({ useCache: true });
+    const thread = digest.groups.flatMap(group => group.emails).find(entry => entry.emailId === 1)!;
+    expect(thread.citations.map(citation => citation.claim)).toEqual(['because 1']);
+    await buildDailyDigest({ useCache: true });
+    expect(summarizeThread).toHaveBeenCalledTimes(2);
+    expect(summarizeEmail).toHaveBeenCalledTimes(1);
+  });
+
   it('respects unreadOnly', async () => {
     const digest = await buildDailyDigest({ useCache: false, unreadOnly: true });
     // e2 is read but it is not a representative anyway; both reps are unread.

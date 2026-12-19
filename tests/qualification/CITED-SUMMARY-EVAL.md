@@ -34,3 +34,11 @@ npx tsx tests/qualification/run-cited-summary-eval.ts /private/path/responses.js
 The evaluator reports Recall@10, retrieval authorization rate, unsupported-answer rate, citation resolution, supported answer coverage, and abstention recall. It rejects unknown/duplicate case IDs, unknown response fields, stale or cross-account retrieval/citations, claims with no citations, wrong fact values, answers to gold abstain keys, and missing expected answers. The normalized claim annotations are a human review input; this harness does not infer entailment from arbitrary prose.
 
 The evaluator's oracle test checks metric behavior only. Its 100% oracle smoke is not a model score. `intent-mail-vlf` remains open until an actual run over this held-out set records model identity/version, policy route, reviewed responses, metric report, and review evidence. A green evaluator unit test alone does not satisfy that gate.
+
+## Local run on 2026-12-18
+
+At revision `88f0770`, the five-case run used loopback Ollama with `qwen2.5:0.5b` (model ID `a8b0c5157701`). Search retrieved all six judged messages in the top ten. Of 33 retrieved messages, 32 were current and authorized. The remaining message was the superseded same-account revision in the stale-revision case. There were zero cross-account retrievals and zero remote request attempts.
+
+All 11 model metadata requests succeeded. None of the 11 generation requests returned an HTTP response. Each case displayed the summary-unavailable fallback. Review found zero factual claims, zero of three answerable facts covered and zero of two required explicit abstentions. Unsupported-answer and citation-resolution rates have no denominator in this run. The scorer emits JSON `null` for unobserved rates.
+
+A second local run used the same base model with two inference threads and a 4096-token context. Four of 11 generation requests returned HTTP 200. Two queries retrieved nothing, reducing recall to 3/6. The other three summaries were unavailable. All five outputs contained zero citations and zero factual claims, with no remote requests. This configuration also failed the answer coverage and abstention criteria.

@@ -196,7 +196,11 @@ describe('real structured feature paths', () => {
   it('retains honest parser fallbacks without treating invalid output as executable instructions', async () => {
     outbound.mockImplementation(async () => response(HOSTILE_INSTRUCTION));
     await withAccessToken(token, async () => {
-      expect((await summary.summarizeEmail(getEmailById(11)!)).oneLiner).toBe('Unable to generate summary');
+      const tool = allTools.find(tool => tool.definition.name === 'mail_summarize')!;
+      const result = await tool.handler({ emailId: 11 });
+      expect(JSON.parse(result.content[0].text).summary).toMatchObject({
+        unavailable: true, oneLiner: 'Unable to generate summary', citations: [],
+      });
       expect((await triage.triageEmail(getEmailById(11)!)).confidence).toBe(0.3);
       expect(await compose.checkGrammar('teh')).toEqual([]);
     });

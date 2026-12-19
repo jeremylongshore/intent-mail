@@ -23,7 +23,7 @@ export function citationSources(emails: readonly Email[]): CitationSource[] {
 
 /** Attach every generated summary claim to the exact authorized messages used to produce it. */
 export function citeSummary(summary: EmailSummary, emails: readonly Email[]): ClaimCitation[] {
-  if (emails.length === 0) return [];
+  if (summary.unavailable || emails.length === 0) return [];
   const sources = citationSources(emails);
   const claims = [
     summary.oneLiner,

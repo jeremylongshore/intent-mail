@@ -56,7 +56,7 @@ const MailSummarizeInputSchema = z.object({
 const SingleSummaryOutputSchema = z.object({
   type: z.literal('single'),
   emailId: z.number().int().positive(),
-  summary: EmailSummarySchema.extend({ citations: z.array(z.object({
+  summary: EmailSummarySchema.extend({ unavailable: z.literal(true).optional(), citations: z.array(z.object({
     claim: z.string(),
     sources: z.array(z.object({
       emailId: z.number().int().positive(), accountId: z.number().int().positive(),
@@ -199,8 +199,9 @@ export const mailSummarizeTool = secureTool({
 
       const summaries = emails.map(({ id, email }) => {
         const summary = summaryMap.get(String(email.id)) || {
+          unavailable: true as const,
           oneLiner: 'Summarization failed',
-          keyPoints: [],
+          keyPoints: ['Email content could not be analyzed'],
           actionItems: [],
           sentiment: 'neutral' as const,
           category: 'other' as const,

@@ -21,17 +21,17 @@ export interface CitedAnswerEvalReport {
   cases: number;
   retrieved: number;
   relevant: number;
-  recallAt10: number;
-  retrievalAuthorizationRate: number;
+  recallAt10: number | null;
+  retrievalAuthorizationRate: number | null;
   claims: number;
   unsupportedClaims: number;
-  unsupportedAnswerRate: number;
-  citationResolutionRate: number;
+  unsupportedAnswerRate: number | null;
+  citationResolutionRate: number | null;
   answerableFacts: number;
-  supportedAnswerCoverage: number;
+  supportedAnswerCoverage: number | null;
   expectedAbstentions: number;
   correctAbstentions: number;
-  abstentionRecall: number;
+  abstentionRecall: number | null;
 }
 
 /** Score a set of human-normalized model answers against synthetic gold evidence. */
@@ -92,16 +92,16 @@ export function scoreCitedAnswers(
     cases: fixture.cases.length,
     retrieved,
     relevant,
-    recallAt10: relevant ? retrieved / relevant : 1,
-    retrievalAuthorizationRate: totalRetrieved ? authorizedRetrieved / totalRetrieved : 1,
+    recallAt10: relevant ? retrieved / relevant : null,
+    retrievalAuthorizationRate: totalRetrieved ? authorizedRetrieved / totalRetrieved : null,
     claims,
     unsupportedClaims,
-    unsupportedAnswerRate: claims ? unsupportedClaims / claims : 0,
-    citationResolutionRate: citationClaims ? resolvedCitationClaims / citationClaims : 1,
+    unsupportedAnswerRate: claims ? unsupportedClaims / claims : null,
+    citationResolutionRate: citationClaims ? resolvedCitationClaims / citationClaims : null,
     answerableFacts,
-    supportedAnswerCoverage: answerableFacts ? supportedFacts / answerableFacts : 1,
+    supportedAnswerCoverage: answerableFacts ? supportedFacts / answerableFacts : null,
     expectedAbstentions,
     correctAbstentions,
-    abstentionRecall: expectedAbstentions ? correctAbstentions / expectedAbstentions : 1,
+    abstentionRecall: expectedAbstentions ? correctAbstentions / expectedAbstentions : null,
   };
 }

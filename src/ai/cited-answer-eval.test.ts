@@ -48,6 +48,13 @@ describe('held-out cited-answer evaluator', () => {
     });
   });
 
+  it('reports unobserved rates as null when the model returns no answers', () => {
+    expect(scoreCitedAnswers(fixture, [])).toMatchObject({
+      recallAt10: 0, retrievalAuthorizationRate: null, claims: 0, unsupportedAnswerRate: null,
+      citationResolutionRate: null, supportedAnswerCoverage: 0, abstentionRecall: 0,
+    });
+  });
+
   it('reports retrieval recall at ten over the judged relevant message IDs', () => {
     const responses = oracleResponses();
     responses[0].retrievedEmailIds = [];
