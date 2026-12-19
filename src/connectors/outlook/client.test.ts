@@ -212,7 +212,9 @@ describe('OutlookClient flag / importance / folders', () => {
     const draft = { subject: 'café', body: { contentType: 'Text' as const, content: 'synthetic body' },
       toRecipients: [{ emailAddress: { address: 'recipient@example.invalid' } }] };
     fetchMock.mockResolvedValueOnce(resp(201, { id: 'draft-1', isDraft: true }));
+    fetchMock.mockResolvedValueOnce(resp(200, { isDraft: true, '@odata.etag': 'W/"one"' }));
     fetchMock.mockResolvedValueOnce(resp(200, { id: 'draft-1', isDraft: true }));
+    fetchMock.mockResolvedValueOnce(resp(200, { isDraft: true, '@odata.etag': 'W/"two"' }));
     fetchMock.mockResolvedValueOnce(resp(204, undefined));
     const client = new OutlookClient(makeOAuth());
     expect((await client.createDraftMessage(draft)).isDraft).toBe(true);
@@ -220,11 +222,24 @@ describe('OutlookClient flag / importance / folders', () => {
     await client.deleteDraftMessage('draft/1');
     expect(fetchMock.mock.calls.map(([url, init]) => [url, init.method])).toEqual([
       [`${GRAPH_BASE}/me/messages`, 'POST'],
+      [`${GRAPH_BASE}/me/messages/draft%2F1?$select=isDraft`, undefined],
       [`${GRAPH_BASE}/me/messages/draft%2F1`, 'PATCH'],
+      [`${GRAPH_BASE}/me/messages/draft%2F1?$select=isDraft`, undefined],
       [`${GRAPH_BASE}/me/messages/draft%2F1`, 'DELETE'],
     ]);
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual(draft);
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/sendMail'))).toBe(false);
+  });
+
+  it('refuses to delete a non-draft and does not retry a failed version precondition', async () => {
+    const client = new OutlookClient(makeOAuth());
+    fetchMock.mockResolvedValueOnce(resp(200, { isDraft: false, '@odata.etag': '"one"' }));
+    await expect(client.deleteDraftMessage('ordinary-message')).rejects.toThrow('draft is required');
+    fetchMock.mockResolvedValueOnce(resp(200, { isDraft: true, '@odata.etag': '"one"' }));
+    fetchMock.mockResolvedValueOnce(resp(412, { error: { code: 'ErrorIrresolvableConflict' } }));
+    await expect(client.deleteDraftMessage('edited')).rejects.toThrow();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock.mock.calls[2][1].headers['If-Match']).toBe('"one"');
   });
 
   it('creates an in-thread reply draft with MIME and never sends it', async () => {

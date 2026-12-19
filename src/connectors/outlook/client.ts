@@ -559,19 +559,31 @@ export class OutlookClient {
     });
   }
 
+  /** Bind a draft write to the version just observed on Graph. */
+  private async draftWriteHeaders(draftId: string): Promise<Record<string, string>> {
+    if (!draftId || draftId.length > 2048) throw new Error('Invalid draft ID');
+    const current = await this.request<{ isDraft?: boolean; '@odata.etag'?: string }>(
+      `/me/messages/${encodeURIComponent(draftId)}?$select=isDraft`);
+    const etag = current['@odata.etag'];
+    if (!current.isDraft || typeof etag !== 'string' || !/^(?:W\/)?"[!#-~]+"$/.test(etag) || etag.includes(',')) {
+      throw new Error('A versioned Outlook draft is required');
+    }
+    return { 'If-Match': etag };
+  }
+
   /** Update an existing provider draft in place, preserving its provider identity. */
   async updateDraftMessage(draftId: string, draft: GraphDraftInput): Promise<GraphMessage> {
-    if (!draftId || draftId.length > 2048) throw new Error('Invalid draft ID');
+    const headers = await this.draftWriteHeaders(draftId);
     return this.request<GraphMessage>(`/me/messages/${encodeURIComponent(draftId)}`, {
-      method: 'PATCH',
+      method: 'PATCH', headers,
       body: JSON.stringify(draft),
     });
   }
 
   /** Delete an existing provider draft; this operation cannot send it. */
   async deleteDraftMessage(draftId: string): Promise<void> {
-    if (!draftId || draftId.length > 2048) throw new Error('Invalid draft ID');
-    await this.request<void>(`/me/messages/${encodeURIComponent(draftId)}`, { method: 'DELETE' });
+    const headers = await this.draftWriteHeaders(draftId);
+    await this.request<void>(`/me/messages/${encodeURIComponent(draftId)}`, { method: 'DELETE', headers });
   }
 
   /**
