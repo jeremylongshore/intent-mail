@@ -41,3 +41,13 @@ On 100,000 synthetic messages, notmuch 0.38.3 found all 100 targets by ID. Verba
 ### Concurrent search across all held-out questions
 
 The current load harness assigns each of the 100 questions to one of four readers and checks the expected provider message ID. The earlier 1,000-message latency receipts repeated the roof-leak question across ten sites. On the full question set at 1,000 messages, all 100 targets appeared in the first ten results under concurrent writes. Warm p95 was 1,801 ms, 59 writes overlapped all four readers, and 56 new messages entered the index. The receipt in `hybrid-load-1k-heldout.json` records the rank and latency for each question. The inference service also served the ongoing 100,000-message build.
+
+### 100,000-message results
+
+The full corpus fingerprint matched the notmuch run. On the 100 known-item questions, the hybrid search found all targets in the first ten and scored 0.809 nDCG@10. The token-disjunction BM25 control found 80 and scored 0.459. The archive's verbatim lexical query found zero. These gains apply to the ten event wordings crossed with ten locations in this fixture. Individual ranks, the model digest and corpus fingerprint are in `lookup-quality-100k.json`.
+
+The first complete vector index occupied 205,307,904 bytes of SQLite pages, including 153,600,000 vector payload bytes. A 15-second polling observer saw 100,000 rows 6,468 seconds after the process started (about 64.7 seconds per 1,000 rows including fixture creation and shared-host contention). The archive client was limited to four CPUs, 8 GiB of RAM and zero swap, with 279,662,592 bytes of cgroup peak memory by this observation. The inference service was outside this limit. This relevance run used the exact ranker from before the optimization at `9b8f809`.
+
+Four concurrent readers on the revised ranker found all 100 known targets while a fifth process committed writes. Warm p95 was 3,127 ms, above the 2,000 ms target. During that run, 116 commits overlapped all readers and 120 new messages entered the index. The separate relevance process was active on the same host. The full latency and rank samples are in `hybrid-load-100k-overlap.json`.
+
+A second run after the relevance process exited found all 100 targets with 106 overlapping commits and 103 newly indexed messages. Warm p95 was 2,874 ms and maximum latency was 3,602 ms. Both measurements missed the 2,000 ms threshold. The second run's samples are in `hybrid-load-100k.json`.
