@@ -76,6 +76,39 @@ try {
     assert.equal(sudo('systemctl', 'show', '--value', '-p', 'Result', unit), 'success');
     assert.equal(sudo('systemctl', 'show', '--value', '-p', 'MainPID', unit), '0');
   }
+  // Kill only the main process. systemd must reap its detached child and start a fresh collector.
+  sudo('systemctl', 'reset-failed', unit);
+  sudo('systemctl', 'start', unit);
+  const property = (name: string) => sudo('systemctl', 'show', '--value', '-p', name, unit);
+  const workerFile = state + '/qualification-worker.pid';
+  for (let cycle = 0; cycle < 2; cycle++) {
+    const main = property('MainPID');
+    for (let i = 0; i < 50 && !existsSync('/proc/' + sudo('cat', workerFile)); i++) await delay(100);
+    const worker = sudo('cat', workerFile);
+    assert.equal(sudo('cat', '/proc/' + worker + '/cgroup'), sudo('cat', '/proc/' + main + '/cgroup'));
+    sudo('kill', '-KILL', main);
+    for (let i = 0; i < 240; i++) {
+      const next = property('MainPID');
+      if (next !== '0' && next !== main && property('ActiveState') === 'active' &&
+          sudo('cat', workerFile) !== worker) break;
+      await delay(250);
+    }
+    assert.equal(property('ActiveState'), 'active');
+    assert.notEqual(property('MainPID'), main);
+    assert.notEqual(sudo('cat', workerFile), worker);
+    assert.equal(existsSync('/proc/' + worker), false);
+  }
+  assert.equal(Number(property('NRestarts')), 2);
+  await admin.append('INBOX', rawMessage('synthetic collector 4'));
+  for (let i = 0; i < 120; i++) {
+    const last = sudo('-u', 'intentmail', 'sqlite3', '-readonly', db,
+      "SELECT json_extract(cursor_json,'$.lastUid') FROM sync_cursors WHERE account_id=1 AND folder_id='INBOX'");
+    if (last === '4') break;
+    await delay(500);
+  }
+  assert.equal(sudo('-u', 'intentmail', 'sqlite3', '-readonly', db,
+    "SELECT json_extract(cursor_json,'$.lastUid') FROM sync_cursors WHERE account_id=1 AND folder_id='INBOX'"), '4');
+  console.log('Two abrupt main-process crashes restarted automatically, reaped detached children and resumed to UID 4.');
   console.log('Three start/SIGTERM cycles preserved INBOX UID progression 1,2,3 and the original local ID.');
 } finally {
   try { sudo('systemctl', 'stop', unit); } finally {

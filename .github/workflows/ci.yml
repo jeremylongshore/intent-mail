@@ -93,7 +93,7 @@ jobs:
           sudo systemctl disable intentmail-imap@1.service
           sudo rm /etc/systemd/system/intentmail-imap@.service /etc/sysusers.d/intentmail.conf
           sudo systemctl daemon-reload
-          test "$(sudo -u intentmail sqlite3 -readonly /var/lib/intentmail/intentmail.db 'SELECT count(*) FROM emails')" = 3
+          test "$(sudo -u intentmail sqlite3 -readonly /var/lib/intentmail/intentmail.db 'SELECT count(*) FROM emails')" = 4
       - name: Collector status on failure
         if: failure()
         run: sudo journalctl -b -u intentmail-imap@1.service --no-pager -n 100
