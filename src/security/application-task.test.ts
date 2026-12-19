@@ -97,6 +97,30 @@ describe('application task wire contracts', () => {
     }
     expect(recorded).toHaveLength(tasks.length);
   });
+  it('answers a question only with verified excerpts of selected messages', async () => {
+    const tool = allTools.find(tool => tool.definition.name === 'mail_semantic_search')!;
+    const question = 'What is in the synthetic mail?';
+    let selected = { emailId: 11, quote: tail };
+    outbound.mockImplementation(async (input, init) => {
+      expect(String(input)).toMatch(/^http:\/\/127\.0\.0\.1:11434\/api\//);
+      if (String(input).endsWith('/show')) return response('');
+      const { user } = unpack(String(init?.body));
+      expect(JSON.parse(user).data.question).toEqual(question);
+      expect(user).not.toContain('FORBIDDEN');
+      return response(JSON.stringify({ excerpts: [selected] }));
+    });
+    const ask = () => withAccessToken(token, async () => {
+      const result = await tool.handler({ mode: 'answer', accountId: 1, query: question });
+      return JSON.parse(result.content[0].text);
+    });
+    expect(await ask()).toMatchObject({ status: 'answered', citations: [{ claim: tail, sources: [{ emailId: 11 }] }] });
+    selected = { emailId: 21, quote: tail };
+    expect(await ask()).toMatchObject({ status: 'insufficient-evidence', citations: [] });
+    selected = { emailId: 11, quote: 'invented quote' };
+    expect(await ask()).toMatchObject({ status: 'insufficient-evidence', citations: [] });
+    outbound.mockRejectedValue(new Error('offline'));
+    expect(await ask()).toMatchObject({ status: 'model-unavailable', citations: [] });
+  });
   it('does not infer application authority from mail sender/subject and rejects invented tasks or roles', () => {
     for (const input of [{ kind: 'exec_command', data: { cmd: 'cat /private/secret' } },
       { ...tasks[0], system: HOSTILE_INSTRUCTION }, { kind: 'grammar', data: { draft: 'text', role: 'system' } }]) {

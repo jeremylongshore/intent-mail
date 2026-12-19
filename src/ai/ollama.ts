@@ -1,4 +1,5 @@
-import { buildApplicationTask, type ApplicationTask } from './application-task.js';
+import { z } from 'zod';
+import { AnswerSelectionSchema, buildApplicationTask, type ApplicationTask } from './application-task.js';
 import { MAIL_DATA_POLICY } from '../security/untrusted-content.js';
 import { safeDiagnostic } from '../security/diagnostics.js';
 import { currentLocalModel, DisclosureDeniedError, rethrowDisclosure } from '../security/content-policy.js';
@@ -48,7 +49,7 @@ export class OllamaProvider implements AIProvider {
     if (this.host !== policy.endpoint || this.model !== policy.model) throw new DisclosureDeniedError();
   }
 
-  private async generate(prompt: string, system = MAIL_DATA_POLICY, maxOutputTokens?: number): Promise<string> {
+  private async generate(prompt: string, system = MAIL_DATA_POLICY, maxOutputTokens?: number, format?: z.core.JSONSchema.JSONSchema): Promise<string> {
     this.assertConfiguration();
     const request = modelFetch('ollama');
     // Check installed model metadata without disclosing prompt/mail content.
@@ -60,11 +61,14 @@ export class OllamaProvider implements AIProvider {
     const response = await request(`${this.host}/api/generate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      // Structured answers can prefill ten messages on a CPU-only archive host.
+      ...(format ? { signal: AbortSignal.timeout(120_000) } : {}),
       body: JSON.stringify({
         model: this.model,
         prompt,
         system,
-        ...(maxOutputTokens === undefined ? {} : { options: { num_predict: maxOutputTokens } }),
+        ...(maxOutputTokens === undefined ? {} : { options: { num_predict: maxOutputTokens, ...(format ? { temperature: 0 } : {}) } }),
+        ...(format ? { format } : {}),
         stream: false,
       }),
     });
@@ -81,6 +85,7 @@ export class OllamaProvider implements AIProvider {
   async runTask(task: ApplicationTask): Promise<string> {
     this.assertConfiguration();
     const { system, user } = buildApplicationTask(task);
+    if (task.kind === 'answer-question') return this.generate(user, system, 512, z.toJSONSchema(AnswerSelectionSchema));
     return this.generate(user, system, 2000);
   }
 

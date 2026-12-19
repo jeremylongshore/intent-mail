@@ -21,11 +21,10 @@ process.once('SIGINT', () => { interrupted = true; cancellation.abort(); });
 
 try {
   const [{ initDatabase, getDatabase, closeDatabase: close }, { runMigrations }, access, policy,
-    { upsertEmail }, { semanticSearch }, { summarizeThread }, { citeSummary }] = await Promise.all([
+    { upsertEmail }, { answerArchiveQuestion }] = await Promise.all([
     import('../../src/storage/database.js'), import('../../src/storage/migrations.js'), import('../../src/security/access.js'),
     import('../../src/security/content-policy.js'), import('../../src/storage/services/email-storage.js'),
-    import('../../src/ai/semantic-search.js'), import('../../src/ai/summarizer.js'),
-    import('../../src/ai/citations.js'),
+    import('../../src/ai/archive-answer.js'),
   ]);
   closeDatabase = close;
   const { localOrigin, writeContentPolicy } = policy;
@@ -72,10 +71,11 @@ try {
     let origin: string;
     try { origin = new URL(target).origin; } catch { remoteAttempts++; throw new Error('Blocked non-URL model request'); }
     if (origin !== allowedOrigin) { remoteAttempts++; throw new Error('Blocked non-local model request'); }
-    localRequests.push({ path: new URL(target).pathname, status: 0 });
+    const observation = { path: new URL(target).pathname, status: 0 };
+    localRequests.push(observation);
     const signal = init?.signal ? AbortSignal.any([init.signal, cancellation.signal]) : cancellation.signal;
     return originalFetch(input, { ...init, signal }).then(response => {
-      localRequests[localRequests.length - 1].status = response.status;
+      observation.status = response.status;
       return response;
     });
   }) as typeof fetch;
@@ -84,16 +84,13 @@ try {
     const results = [];
     for (const item of fixture.cases) {
       if (interrupted) break;
-      const retrieved = await semanticSearch(item.query, { accountId: item.accountId, limit: 10, minRelevance: 0 });
-      if (interrupted) break;
-      const messages = retrieved.results.map(row => row.email);
-      if (messages.some(message => message.accountId !== item.accountId)) {
-        throw new Error('Retrieved message outside evaluation account');
-      }
-      const summary = await summarizeThread(messages);
-      const citations = citeSummary(summary, messages);
-      results.push({ caseId: item.id, query: item.query,
-        retrievedEmailIds: retrieved.results.map(row => fixtureIdByLocalId.get(row.email.id) ?? -1), summary, citations });
+      const answer = await answerArchiveQuestion(item.accountId, item.query);
+      const fixtureId = (localId: number) => fixtureIdByLocalId.get(localId) ?? -1;
+      results.push({ caseId: item.id, query: item.query, status: answer.status,
+        retrievedEmailIds: answer.retrievedEmailIds.map(fixtureId),
+        citations: answer.citations.map(({ claim, sources }) => ({
+          claim, citationEmailIds: sources.map(source => fixtureId(source.emailId)),
+        })) });
     }
     return results;
   });

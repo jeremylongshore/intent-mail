@@ -25,7 +25,7 @@ Run the actual IntentMail local model path against only the synthetic fixture (t
 npx tsx tests/qualification/run-cited-summary-model.ts qwen2.5:0.5b
 ```
 
-The runner creates a private temporary SQLite archive, enables only the chosen loopback Ollama model for synthetic accounts, disables cloud providers, and blocks any non-loopback model request. It runs IntentMail semantic search and summarization, emitting retrieved local IDs, generated summaries and metadata-only citations. It removes its temporary archive on exit. Review those outputs, create a normalized response file, then score it:
+The runner creates a private temporary SQLite archive, enables only the chosen loopback Ollama model for synthetic accounts, disables cloud providers, and blocks any non-loopback model request. It invokes the same account-scoped answer function as the MCP tool. It emits retrieved fixture IDs, verbatim excerpts and the individual IDs cited for each excerpt. A model failure is recorded separately from an explicit abstention. It removes its temporary archive on exit. Review those outputs, create a normalized response file, then score it:
 
 ```bash
 npx tsx tests/qualification/run-cited-summary-eval.ts /private/path/responses.json

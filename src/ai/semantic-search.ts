@@ -223,6 +223,10 @@ export async function parseQuery(query: string): Promise<ParsedQuery> {
     console.error('[semantic-search] Query parsing failed:', safeDiagnostic(error));
   }
 
+  return parseQueryLocally(query);
+}
+
+export function parseQueryLocally(query: string): ParsedQuery {
   const isQuestion = /^(?:what|when|where|which|who|why|how)\b/i.test(query.trim());
   const stopWords = new Set(['the', 'and', 'for', 'from', 'with', 'about']);
   if (isQuestion) {
