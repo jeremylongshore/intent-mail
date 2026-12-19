@@ -15,6 +15,7 @@ import { sanitizeMailHtml } from '../../security/mail-preview.js';
  */
 const MailGetThreadInputSchema = z.object({
   threadId: z.string().describe('Thread ID to retrieve'),
+  accountId: z.number().int().positive().optional().describe('Account containing this thread; required for multi-account grants'),
 });
 
 /**
@@ -102,6 +103,10 @@ export const mailGetThreadTool = secureTool({
           type: 'string',
           description: 'Thread ID to retrieve',
         },
+        accountId: {
+          type: 'number',
+          description: 'Account containing this thread; required for multi-account grants',
+        },
       },
       required: ['threadId'],
     },
@@ -112,7 +117,7 @@ export const mailGetThreadTool = secureTool({
     const input = MailGetThreadInputSchema.parse(args);
 
     // Get emails in thread
-    const emails = await getEmailsByThreadId(input.threadId);
+    const emails = await getEmailsByThreadId(input.threadId, input.accountId);
 
     if (emails.length === 0) {
       throw new Error(`No emails found for thread ID: ${input.threadId}`);

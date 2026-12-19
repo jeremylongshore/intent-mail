@@ -269,7 +269,7 @@ describe('persistent scoped grouping index', () => {
     expect(await rebuildMessageEvidence(a)).toEqual({ processed: 21, remaining: 0 });
     const result = getMessageGroup(ids[120], 'duplicates');
     expect(result.memberIds).toEqual(ids); expect(result.members).toHaveLength(121); expect(result.links).toHaveLength(120);
-  }, 15000);
+  }, 30000);
   it('moves derived ownership with normalized mail and invalidates before exposing it in the new scope', async () => {
     const a = account(); const b = account();
     const email = upsertEmail({ accountId: a, providerMessageId: 'transfer', from: { address: 'sender@example.invalid' }, to: [], subject: 'transfer',

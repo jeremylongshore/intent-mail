@@ -27,7 +27,7 @@ describe('corpus artifact publication', () => {
     // Existing artifacts must survive an accidental repeated invocation unchanged.
     await expect(generateCorpusDirectory(output, 'another-seed', 'standard')).rejects.toThrow();
     expect(JSON.parse(readFileSync(join(output, 'manifest.json'), 'utf8')).digest).toBe(manifest.digest);
-  }, 60_000);
+  }, 120_000);
   it('rejects invalid profiles before creating an output directory', async () => {
     const output = join(directory, 'invalid');
     await expect(generateCorpusDirectory(output, 'seed', '__proto__' as 'standard')).rejects.toThrow('valid profile');

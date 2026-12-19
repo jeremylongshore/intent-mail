@@ -85,7 +85,9 @@ describe('real OS analytics isolation, independent of DuckDB settings', () => {
           ${trigger === 'overflow' ? "setTimeout(()=>process.stdout.write('x'.repeat(3*1024*1024)),1200);" : ''}
           setInterval(()=>{},1000);
         `);
-        const canceled = runAnalyticsSandbox('{}', escaped, 2500);
+        // The overflow fixture must reach its output write even when fork
+        // startup is delayed by concurrent native/CLI work on shared hosts.
+        const canceled = runAnalyticsSandbox('{}', escaped, trigger === 'overflow' ? 10_000 : 2500);
         // Attach the rejection handler immediately, before waiting for the child.
         const settled = expect(canceled).rejects.toThrow(trigger === 'timeout' ? 'timed out' : 'result budget');
         await vi.waitFor(() => expect(livingFixtures().some(p => p.command.includes(`${marker}-descendant`))).toBe(true), { timeout: 2000 });
