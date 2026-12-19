@@ -514,6 +514,7 @@ describe('read-only incremental IMAP archive', { timeout: 30_000 }, () => {
       await vi.waitFor(() => expect(results.length).toBeGreaterThan(0), { timeout: 2000, interval: 10 });
       if (idle) await vi.waitFor(() => expect(server.commands.some(c => c.verb === 'IDLE')).toBe(true), { timeout: 1000, interval: 10 });
       await new Promise(resolve => setTimeout(resolve, 500));
+      if (!idle) expect(server.commands.filter(command => command.verb === 'LOGIN')).toHaveLength(1);
       const arrived = Date.now(); server.append('INBOX', 'new during collection');
       await vi.waitFor(() => expect(emails(account.id)).toHaveLength(1), { timeout: pollingInterval, interval: 10 });
       expect(Date.now() - arrived).toBeLessThan(pollingInterval);

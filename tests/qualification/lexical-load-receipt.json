@@ -1,0 +1,42 @@
+{
+  "corpusCount": 100000,
+  "seed": "lexical-100k-v1",
+  "corpusSha256": "be2e2b2b7940634022c224fcbdfe735c36da636776b1b38673d10a169983cf7b",
+  "databaseBytes": 57544704,
+  "buildMs": 17001.728517,
+  "cpu": "AMD EPYC Processor (with IBPB)",
+  "availableCpus": 4,
+  "hostMemoryBytes": 25199169536,
+  "cgroup": {
+    "memoryMax": "8589934592",
+    "swapMax": "0",
+    "peakBytes": "418582528"
+  },
+  "node": "v22.23.1",
+  "cacheState": "Fresh reader connections. Linux cache eviction requested for the clean synthetic DB immediately before concurrent work. Open connections may retain SQLite metadata pages.",
+  "cacheResidency": {
+    "pages": 14049,
+    "residentBefore": 14049,
+    "residentAfter": 0
+  },
+  "readers": 4,
+  "queries": 100,
+  "lookupRecallAt10": 1,
+  "exactFilterMatches": 100,
+  "firstQueryMs": [
+    1108.261451,
+    1137.857542,
+    1120.4785749999999,
+    1122.8543450000002
+  ],
+  "warmP95Ms": 92.1258829999997,
+  "syncCommits": 144,
+  "commitsOverlappingAllReaders": 133,
+  "readerMaxRssKiB": [
+    107984,
+    105988,
+    107852,
+    107028
+  ],
+  "writerMaxRssKiB": 96200
+}
