@@ -59,6 +59,45 @@ jobs:
       - name: Qualify IMAP against Dovecot over TLS
         run: npm run test:imap-dovecot
 
+  systemd-collector:
+    name: Systemd collector lifecycle (Dovecot)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22.23.1'
+          cache: 'npm'
+      - run: npm ci && npm run build
+      - name: Install release and system unit twice on the disposable runner
+        run: |
+          sudo install -d /opt/intentmail
+          sudo cp -a dist node_modules package.json /opt/intentmail/
+          # Match the system unit's interpreter to the ABI used by npm ci.
+          if ! cmp -s "$(command -v node)" /usr/bin/node; then
+            sudo install -m 0755 "$(command -v node)" /usr/bin/node
+          fi
+          sudo sh deploy/systemd/install.sh
+          sudo sh deploy/systemd/install.sh
+          sudo install -m 0644 tests/qualification/systemd-worker.cjs /opt/intentmail/
+          sudo install -d /etc/systemd/system/intentmail-imap@1.service.d
+          echo -e '[Service]\nEnvironment=NODE_OPTIONS=--require=/opt/intentmail/systemd-worker.cjs' | sudo tee /etc/systemd/system/intentmail-imap@1.service.d/qualification.conf
+          sudo systemctl daemon-reload
+      - name: Qualify installed collector against synthetic Dovecot
+        run: |
+          docker pull dovecot/dovecot@sha256:6b9904b24238f93539a54e409a0b93afe19fe03775844102a17b45a79e2d4ff5
+          node --import tsx tests/qualification/systemd-collector.ts
+      - name: Verify uninstall preserves the synthetic archive
+        run: |
+          sudo systemctl disable intentmail-imap@1.service
+          sudo rm /etc/systemd/system/intentmail-imap@.service /etc/sysusers.d/intentmail.conf
+          sudo systemctl daemon-reload
+          test "$(sudo -u intentmail sqlite3 -readonly /var/lib/intentmail/intentmail.db 'SELECT count(*) FROM emails')" = 3
+      - name: Collector status on failure
+        if: failure()
+        run: sudo journalctl -b -u intentmail-imap@1.service --no-pager -n 35
+
   lint-and-test:
     name: Lint, Type Check, and Test
     runs-on: ubuntu-latest
