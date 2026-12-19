@@ -15,7 +15,7 @@ if [ ! -f /opt/intentmail/dist/cli/index.js ] || [ ! -d /opt/intentmail/node_mod
 fi
 
 script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
-install -m 0644 "$script_dir/intentmail.conf" /etc/sysusers.d/intentmail.conf
+install -D -m 0644 "$script_dir/intentmail.conf" /etc/sysusers.d/intentmail.conf
 systemd-sysusers /etc/sysusers.d/intentmail.conf
 
 config_dir=/etc/intentmail
