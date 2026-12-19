@@ -15,6 +15,7 @@ import { Rule, RuleRow } from '../../types/rule.js';
 function rowToRule(row: RuleRow): Rule {
   return {
     id: row.id,
+    reviewRevision: row.review_revision,
     accountId: row.account_id,
     name: row.name,
     description: row.description || undefined,
@@ -87,8 +88,8 @@ export function getRulesByAccountId(accountId: number, activeOnly: boolean = fal
   const db = getDatabase();
 
   const query = activeOnly
-    ? 'SELECT * FROM rules WHERE account_id = ? AND is_active = 1 ORDER BY created_at DESC'
-    : 'SELECT * FROM rules WHERE account_id = ? ORDER BY created_at DESC';
+    ? 'SELECT * FROM rules WHERE account_id = ? AND is_active = 1 ORDER BY created_at DESC, id ASC'
+    : 'SELECT * FROM rules WHERE account_id = ? ORDER BY created_at DESC, id ASC';
 
   const stmt = db.prepare(query);
   const rows = stmt.all(accountId) as RuleRow[];
@@ -103,8 +104,8 @@ export function getAllRules(activeOnly: boolean = false): Rule[] {
   const db = getDatabase();
 
   const query = activeOnly
-    ? `SELECT * FROM rules WHERE is_active = 1 AND ${accountScopeSql()} ORDER BY account_id, created_at DESC`
-    : `SELECT * FROM rules WHERE ${accountScopeSql()} ORDER BY account_id, created_at DESC`;
+    ? `SELECT * FROM rules WHERE is_active = 1 AND ${accountScopeSql()} ORDER BY account_id, created_at DESC, id ASC`
+    : `SELECT * FROM rules WHERE ${accountScopeSql()} ORDER BY account_id, created_at DESC, id ASC`;
 
   const stmt = db.prepare(query);
   const rows = stmt.all() as RuleRow[];
@@ -229,8 +230,8 @@ export function getRulesByTrigger(trigger: Rule['trigger'], activeOnly: boolean 
   const db = getDatabase();
 
   const query = activeOnly
-    ? `SELECT * FROM rules WHERE trigger = ? AND is_active = 1 AND ${accountScopeSql()} ORDER BY created_at DESC`
-    : `SELECT * FROM rules WHERE trigger = ? AND ${accountScopeSql()} ORDER BY created_at DESC`;
+    ? `SELECT * FROM rules WHERE trigger = ? AND is_active = 1 AND ${accountScopeSql()} ORDER BY created_at DESC, id ASC`
+    : `SELECT * FROM rules WHERE trigger = ? AND ${accountScopeSql()} ORDER BY created_at DESC, id ASC`;
 
   const stmt = db.prepare(query);
   const rows = stmt.all(trigger) as RuleRow[];

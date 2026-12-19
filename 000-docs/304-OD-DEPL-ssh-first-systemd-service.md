@@ -22,12 +22,14 @@ systemctl status intentmail-imap@<accountId>.service
 journalctl -u intentmail-imap@<accountId>.service
 ```
 
-The unit checks for at least 1 GiB of free archive space before startup; set `INTENTMAIL_MIN_FREE_BYTES` in a reviewed unit override to choose another threshold. CPU, memory and task limits are in the unit. `KillMode=control-group` makes stop and restart signal remaining descendants in the unit cgroup. `TimeoutStopSec` bounds shutdown; the collector handles SIGTERM and persists cursor progress transactionally. systemd starts it after network-online and restarts failures with a bounded start rate.
+The unit checks for at least 1 GiB of free archive space before startup; set `INTENTMAIL_MIN_FREE_BYTES` in a reviewed unit override to choose another threshold. The unit allows two CPUs of aggregate execution time (CPUQuota=200%), caps memory at 1536 MiB and limits the service to 128 tasks. `KillMode=control-group` makes stop and restart signal remaining descendants in the unit cgroup. `TimeoutStopSec` bounds shutdown; the collector handles SIGTERM and persists cursor progress transactionally. systemd starts it after network-online and restarts failures with a bounded start rate.
 
 Each account instance shares the one SQLite archive. SQLite serializes writers and IntentMail uses durable account leases to reject duplicate collector ownership; don't create a second copy of this unit with a different unit name pointing at the same archive. Keep SQLite and its WAL sidecars on a local filesystem on one host.
 
 Uninstall by stopping and disabling configured account instances, removing the unit and sysusers files, then running `systemctl daemon-reload` and `systemd-sysusers`. Preserve `/var/lib/intentmail` and credential recovery material. Purge archive state only as a separate, explicitly reviewed operation after a verified backup and a clean-host restore test.
 
-## Validation boundary
+## Qualification
 
-The unit includes reboot-safe systemd supervision and resource controls, but these files alone do not prove clean-host restore, successful reboot/SSH-disconnect recovery, absence of leaked workers, or offsite backup. Qualify those on a disposable Linux host with synthetic mail fixtures and record the exact systemd version, service results, archive cursor continuity, worker count, and restored hashes. Never qualify this by starting or modifying a live personal mailbox service.
+On a disposable Ubuntu 24.04 guest, the enabled collector archived a synthetic Dovecot message, survived a full guest restart with a different kernel boot ID, retained the first message’s local archive ID, and advanced the INBOX cursor to UID 2 when a second message arrived. [Guest reboot qualification](https://github.com/jeremylongshore/intent-mail/actions/runs/50436755338/job/155623123105)
+
+The separate hosted lifecycle run exercised installation twice, continued collection after SSH logout, repeated SIGTERM and fatal process termination, detached-worker cleanup, isolated service credentials and archive retention after uninstall. Production mailbox onboarding and offsite backup require separate verification. [Service lifecycle qualification](https://github.com/jeremylongshore/intent-mail/actions/runs/50436755338/job/155623122726)

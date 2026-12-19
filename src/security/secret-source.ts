@@ -1,7 +1,7 @@
 /** Headless secret references. Never propagate child output or OS error details. */
 import { execFile, execFileSync } from 'node:child_process';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from 'node:fs';
-import { isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { z } from 'zod';
 import { assertSafeStatePath } from '../storage/private-state.js';
 
@@ -20,12 +20,23 @@ export class SecretUnavailableError extends Error {
   constructor() { super('Secret source is missing, unsafe, revoked or invalid'); }
 }
 const MAX_BYTES = 16384;
+/** systemd can grant the service UID read access via ACLs on root-owned credentials. */
+function managerCredentialDirectory(directory: string): boolean {
+  if (!/^\/run\/credentials\/[A-Za-z0-9@_.:-]+\.service$/.test(directory) ||
+      directory !== process.env.CREDENTIALS_DIRECTORY) return false;
+  const stat = lstatSync(assertSafeStatePath(directory));
+  return stat.isDirectory() && stat.uid === 0 && [0o500, 0o550].includes(stat.mode & 0o7777);
+}
 function descriptor(path: string, executable = false): number {
   const absolutePath = assertSafeStatePath(path);
   const fd = openSync(absolutePath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   const stat = fstatSync(fd);
   const modes = executable ? [0o500, 0o700] : [0o400, 0o600];
-  if (!stat.isFile() || stat.nlink !== 1 || process.getuid === undefined || stat.uid !== process.getuid() || !modes.includes(stat.mode & 0o7777)) {
+  const mode = stat.mode & 0o7777;
+  const owned = stat.uid === process.getuid?.() && modes.includes(mode);
+  const managed = !owned && !executable && stat.uid === 0 && [0o400, 0o440].includes(mode) &&
+    managerCredentialDirectory(dirname(absolutePath));
+  if (!stat.isFile() || stat.nlink !== 1 || (!owned && !managed)) {
     closeSync(fd); throw new SecretUnavailableError();
   }
   return fd;
@@ -66,7 +77,8 @@ function systemdCredential(name: string, env: NodeJS.ProcessEnv): string {
   const root = assertSafeStatePath(directory);
   const stat = lstatSync(root);
   const mode = stat.mode & 0o7777;
-  if (!stat.isDirectory() || stat.isSymbolicLink() || stat.uid !== process.getuid?.() || ![0o500, 0o700].includes(mode)) {
+  const owned = stat.uid === process.getuid?.() && [0o500, 0o700].includes(mode);
+  if (!stat.isDirectory() || stat.isSymbolicLink() || (!owned && !managerCredentialDirectory(root))) {
     throw new SecretUnavailableError();
   }
   // systemd credentials are made available in a private, per-unit directory.

@@ -113,6 +113,7 @@ export interface RuleAction {
  * Rule interface
  */
 export interface Rule {
+  reviewRevision?: number;
   id?: number;
   accountId: number;
   name: string;
@@ -129,6 +130,7 @@ export interface Rule {
  * Database row for rules table
  */
 export interface RuleRow {
+  review_revision: number;
   id: number;
   account_id: number;
   name: string;

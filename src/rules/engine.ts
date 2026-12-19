@@ -139,7 +139,7 @@ function evaluateCondition(email: Email, condition: RuleCondition): boolean {
 /**
  * Evaluate all conditions for a rule (AND logic)
  */
-function evaluateConditions(email: Email, conditions: RuleCondition[]): boolean {
+export function evaluateConditions(email: Email, conditions: RuleCondition[]): boolean {
   // All conditions must match (AND logic)
   return conditions.every((condition) => evaluateCondition(email, condition));
 }
@@ -147,11 +147,11 @@ function evaluateConditions(email: Email, conditions: RuleCondition[]): boolean 
 /**
  * Apply a single action to an email
  */
-async function applyAction(
+function applyAction(
   email: Email,
   action: RuleAction,
   dryRun: boolean
-): Promise<string> {
+): string {
   const actionDescription = `${action.type}${action.value ? ` (${action.value})` : ''}`;
 
   if (dryRun) {
@@ -164,26 +164,26 @@ async function applyAction(
       if (!action.value) {
         throw diagnosticError('ADD_LABEL_REQUIRED');
       }
-      await addLabels(email.id!, [action.value]);
+      addLabels(email.id!, [action.value]);
       break;
 
     case RuleActionType.REMOVE_LABEL:
       if (!action.value) {
         throw new Error('REMOVE_LABEL action requires a label name');
       }
-      await removeLabels(email.id!, [action.value]);
+      removeLabels(email.id!, [action.value]);
       break;
 
     case RuleActionType.MARK_READ:
       // Get current flags and add SEEN if not present
       {
-        const currentEmail = await getEmailById(email.id!);
+        const currentEmail = getEmailById(email.id!);
         if (currentEmail) {
           const flags = currentEmail.flags;
           if (!flags.includes(EmailFlag.SEEN)) {
             flags.push(EmailFlag.SEEN);
           }
-          await updateEmailFlags(email.id!, flags);
+          updateEmailFlags(email.id!, flags);
         }
       }
       break;
@@ -191,30 +191,30 @@ async function applyAction(
     case RuleActionType.MARK_UNREAD:
       // Get current flags and remove SEEN
       {
-        const currentEmail = await getEmailById(email.id!);
+        const currentEmail = getEmailById(email.id!);
         if (currentEmail) {
           const flags = currentEmail.flags.filter((f) => f !== EmailFlag.SEEN);
-          await updateEmailFlags(email.id!, flags);
+          updateEmailFlags(email.id!, flags);
         }
       }
       break;
 
     case RuleActionType.ARCHIVE:
       // Remove INBOX label
-      await removeLabels(email.id!, ['INBOX']);
+      removeLabels(email.id!, ['INBOX']);
       break;
 
     case RuleActionType.MOVE_TO_TRASH:
       // Add TRASH label, remove others
-      await addLabels(email.id!, ['TRASH']);
-      await removeLabels(email.id!, ['INBOX']);
+      addLabels(email.id!, ['TRASH']);
+      removeLabels(email.id!, ['INBOX']);
       break;
 
     case RuleActionType.DELETE:
       // This would require actual deletion from database
       // For now, just move to trash
-      await addLabels(email.id!, ['TRASH']);
-      await removeLabels(email.id!, ['INBOX']);
+      addLabels(email.id!, ['TRASH']);
+      removeLabels(email.id!, ['INBOX']);
       break;
 
     case RuleActionType.FORWARD:
@@ -232,11 +232,11 @@ async function applyAction(
 /**
  * Execute a rule against an email
  */
-export async function executeRule(
+export function executeLocalRule(
   rule: Rule,
   email: Email,
   dryRun: boolean = false
-): Promise<RuleExecutionResult> {
+): RuleExecutionResult {
   const result: RuleExecutionResult = {
     ruleId: rule.id!,
     ruleName: rule.name,
@@ -263,13 +263,13 @@ export async function executeRule(
 
     // Apply actions if conditions match
     for (const action of rule.actions) {
-      const actionDescription = await applyAction(email, action, dryRun);
+      const actionDescription = applyAction(email, action, dryRun);
       result.actionsApplied.push(actionDescription);
     }
 
     // Capture state after applying actions (only if not dry-run)
     if (!dryRun) {
-      const updatedEmail = await getEmailById(email.id!);
+      const updatedEmail = getEmailById(email.id!);
       if (updatedEmail) {
         stateAfter = captureEmailState(updatedEmail);
       }
@@ -303,6 +303,10 @@ export async function executeRule(
   return result;
 }
 
+export async function executeRule(rule: Rule, email: Email, dryRun = false): Promise<RuleExecutionResult> {
+  return executeLocalRule(rule, email, dryRun);
+}
+
 /**
  * Execute multiple rules against an email
  */
@@ -318,7 +322,7 @@ export async function executeRules(
       continue;
     }
 
-    const result = await executeRule(rule, email, dryRun);
+    const result = executeLocalRule(rule, email, dryRun);
     results.push(result);
   }
 
