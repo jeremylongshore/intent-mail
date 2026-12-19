@@ -11,6 +11,9 @@ import { safeDiagnostic } from '../security/diagnostics.js';
 import { z } from 'zod';
 import { ParsedQuerySchema, RankingResultSchema, taskEmail } from './application-task.js';
 import type { Email as StorageEmail } from '../types/email.js';
+import { hasAccessContext, requireAccount, visibleAccountIds } from '../security/access.js';
+import { readContentPolicy } from '../security/content-policy.js';
+import { embeddingModel, localEmbeddingSearch } from './local-embedding-search.js';
 import { EmailFlag } from '../types/email.js';
 import { MultiProviderRouter } from './router.js';
 import { searchEmails } from '../storage/services/email-storage.js';
@@ -254,6 +257,13 @@ export async function semanticSearch(
 ): Promise<SemanticSearchResults> {
   const startTime = Date.now();
   const { accountId, limit = 20, minRelevance = 0.3 } = options;
+
+  if (hasAccessContext()) {
+    const accounts = accountId === undefined ? visibleAccountIds() : [requireAccount(accountId)];
+    if (accounts.some(id => readContentPolicy(id).localEmbedding?.model === embeddingModel)) {
+      return localEmbeddingSearch(query, requireAccount(accountId), limit, minRelevance);
+    }
+  }
 
   // Step 1: Parse the natural language query
   const parsedQuery = await parseQuery(query);
