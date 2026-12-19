@@ -26,11 +26,31 @@ def fields(record, expected):
         raise ValueError("unexpected record fields")
 
 
+def scope(record):
+    account = integer(record["accountId"], 1)
+    provider = record["backend"]
+    selection = record["selection"]
+    if provider == "gmail-api":
+        if selection not in ("mailbox-including-spam-trash", "mailbox-excluding-spam-trash"):
+            raise ValueError("invalid Gmail scope")
+        return account, provider, selection
+    if provider in ("microsoft-graph", "imap"):
+        folders = ids(selection)
+        if folders:
+            return account, provider, frozenset(folders)
+    raise ValueError("invalid folder scope")
+
+
 def score(records, now):
     records = iter(records)
     header = next(records, None)
-    fields(header, "schema start interval")
-    if integer(header["schema"]) != 1:
+    if not isinstance(header, dict):
+        raise ValueError("missing header")
+    version = integer(header.get("schema"))
+    scope_fields = " accountId backend selection" if version == 2 else ""
+    fields(header, "schema start interval" + scope_fields)
+    population = scope(header) if version == 2 else None
+    if version not in (1, 2):
         raise ValueError("unsupported schema")
     start = integer(header["start"])
     interval = integer(header["interval"], 1)
@@ -43,13 +63,15 @@ def score(records, now):
     healthy = fresh = missing = interventions = compared = 0
     for sample in records:
         status = sample.get("status") if isinstance(sample, dict) else None
-        common = "at status interventions"
+        common = "at status interventions" + scope_fields
         if status == "healthy":
             fields(sample, common + " caughtUpAt providerIds archiveIds explainedMissingIds")
         elif status == "provider-outage":
             fields(sample, common + " cause")
         else:
             raise ValueError("unknown observation status")
+        if version == 2 and scope(sample) != population:
+            raise ValueError("observation scope changed during pilot")
         at = integer(sample["at"])
         if not start <= at < min(now + 1, start + duration):
             raise ValueError("observation outside pilot")
@@ -78,7 +100,7 @@ def score(records, now):
         compared += len(expected)
         missing += len(absent - explained)
     complete = now >= start + duration and len(seen) == slots
-    return dict(completeWindow=complete, expectedSamples=slots, observedSamples=len(seen),
+    return dict(scopeChecked=version == 2, completeWindow=complete, expectedSamples=slots, observedSamples=len(seen),
                 missingSamples=slots-len(seen), healthySamples=healthy, freshSamples=fresh,
                 freshnessRate=fresh/healthy if healthy else None, exclusionCounts=exclusions,
                 selectedIdentityComparisons=compared, unexplainedMissingObservations=missing,
