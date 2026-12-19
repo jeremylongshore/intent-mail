@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { simpleParser } from 'mailparser';
 import { ImapEmailConnector } from './imap-connector.js';
 
 describe('ImapEmailConnector.getEmails', () => {
@@ -76,5 +77,27 @@ describe('ImapEmailConnector.getEmails', () => {
       () => connector.trash(['7']), () => connector.archive(['7']),
     ];
     for (const mutation of mutations) await expect(mutation()).rejects.toMatchObject({ code: 'CAPABILITY_UNAVAILABLE' });
+  });
+});
+
+describe('writable Gmail IMAP draft fixture', () => {
+  it('appends multipart MIME, returns the real UID and preserves the original if replacement is unconfirmed', async () => {
+    const connector = new ImapEmailConnector();
+    const append = vi.fn().mockResolvedValueOnce({ uid: 17 }).mockResolvedValueOnce({});
+    const messageDelete = vi.fn();
+    Object.assign(connector, { client: { append, messageDelete }, config: { preset: 'gmail', readOnly: false },
+      userEmail: 'owner@example.invalid' });
+    const draft = { to: [{ email: 'recipient@example.invalid' }], bcc: [{ email: 'blind@example.invalid' }],
+      subject: 'Résumé 東京', body: 'Résumé =41', bodyHtml: '<p>東京</p>', replyToMessageId: '<parent@example.invalid>',
+      attachments: [{ filename: 'part.txt', id: 'cid', mimeType: 'text/plain', size: 3, content: 'YWJj' }] };
+    await expect(connector.createDraft(draft)).resolves.toBe('17');
+    const [folder, raw, flags] = append.mock.calls[0];
+    expect([folder, flags]).toEqual(['[Gmail]/Drafts', ['\\Draft']]);
+    const parsed = await simpleParser(raw);
+    expect(parsed).toMatchObject({ subject: draft.subject, text: draft.body, html: draft.bodyHtml,
+      inReplyTo: draft.replyToMessageId, bcc: { value: [{ address: 'blind@example.invalid' }] } });
+    expect(parsed.attachments[0].content.toString()).toBe('abc');
+    await expect(connector.updateDraft('17', draft)).rejects.toThrow('confirmed provider UID');
+    expect(messageDelete).not.toHaveBeenCalled();
   });
 });

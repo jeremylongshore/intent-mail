@@ -6,10 +6,13 @@ import { simpleParser } from 'mailparser';
 const root = mkdtempSync(join(tmpdir(), 'intentmail-archive-connector-'));
 const mask = process.umask();
 process.env.INTENTMAIL_DB_PATH = join(root, 'mail.db');
-const effects = vi.hoisted(() => ({ labels: vi.fn(), trash: vi.fn(), createDraft: vi.fn(async () => 'draft-id'), updateDraft: vi.fn(), deleteDraft: vi.fn(), send: vi.fn(), outlookReply: vi.fn(async () => ({ id: 'outlook-reply-draft' })) }));
+const effects = vi.hoisted(() => ({ labels: vi.fn(), trash: vi.fn(), snapshot: vi.fn(), createDraft: vi.fn(async () => 'draft-id'), updateDraft: vi.fn(), deleteDraft: vi.fn(), send: vi.fn(), outlookReply: vi.fn(async () => ({ id: 'outlook-reply-draft' })) }));
 vi.mock('../connectors/provider-client.js', () => ({ getProviderClientForAccount: async (id: number) => id === 4
   ? ({ accountId: id, provider: 'outlook', outlook: { createReplyDraftMessage: effects.outlookReply } })
-  : ({ accountId: id, provider: 'gmail', gmail: { getDraftRevision: async () => 'synthetic-revision', modifyMessageLabels: effects.labels, trashMessage: effects.trash, createDraftMessage: effects.createDraft, updateDraftMessage: effects.updateDraft, deleteDraftMessage: effects.deleteDraft, sendMessage: effects.send } }) }));
+  : ({ accountId: id, provider: 'gmail', gmail: { verifiedDraftAlias: async (email: string) => {
+    if (email !== 'verified@example.invalid') throw new Error('Draft From identity is not authorized for this account');
+    return email;
+  }, getDraftSnapshot: effects.snapshot, modifyMessageLabels: effects.labels, trashMessage: effects.trash, createDraftMessage: effects.createDraft, updateDraftMessage: effects.updateDraft, deleteDraftMessage: effects.deleteDraft, sendMessage: effects.send } }) }));
 const { initDatabase, getDatabase, closeDatabase } = await import('../storage/database.js');
 const { runMigrations } = await import('../storage/migrations.js');
 const { issueAccessGrant, revokeAccessGrant } = await import('./access.js');
@@ -22,6 +25,12 @@ let fileA: string; let fileB: string; let ownerFile: string; let ownerOutlookFil
 function credential(accounts: number[], capabilities: ('read' | 'write' | 'draft' | 'send' | 'ai')[] = ['read']) {
   const issued = issueAccessGrant({ label: 'archive fixture', accountIds: accounts, capabilities });
   const file = join(root, `${issued.grant.id}.token`); writeAccessTokenFile(file, issued.token); return { ...issued, file };
+}
+function providerCopy(subject: string, body: string) {
+  effects.snapshot.mockResolvedValue({ revision: 'synthetic-revision', raw: Buffer.from([
+    'From: a@example.invalid', 'To: recipient@example.invalid', 'Subject: ' + subject,
+    'Content-Type: text/plain; charset=UTF-8', '', body,
+  ].join('\r\n')) });
 }
 beforeAll(async () => {
   vi.stubGlobal('fetch', vi.fn(() => { throw new Error('Unexpected network request'); }));
@@ -100,18 +109,30 @@ describe('callbacks over the scoped archive', () => {
     expect(parsed.subject).toBe('Résumé — café');
     expect(parsed.text).toBe(draft.body);
     expect(parsed.html).toBe(draft.bodyHtml);
+    effects.snapshot.mockResolvedValueOnce({ revision: 'r1', raw: Buffer.from(raw) });
+    const providerReview = await writer.reviewDraft('multipart-case', draft);
+    expect(providerReview.state).toBe('current');
+    effects.snapshot.mockResolvedValueOnce({ revision: 'r1', raw: Buffer.from(raw) });
+    await expect(writer.reviewDraft('multipart-case', { ...draft, bcc: [] })).rejects.toMatchObject({ code: 'DRAFT_REVIEW_CONFLICT' });
     expect(parsed.attachments[0]?.content.toString()).toBe('synthetic');
     await writer.updateDraft('draft-id', draft); await writer.deleteDraft('draft-id');
-    expect(effects.updateDraft).toHaveBeenCalledWith('draft-id', expect.any(String), undefined);
+    expect(effects.updateDraft).toHaveBeenCalledWith('draft-id', expect.any(String), undefined, undefined);
     expect(effects.deleteDraft).toHaveBeenCalledWith('draft-id', undefined);
     expect(effects.send).not.toHaveBeenCalled();
     await writer.createDraft({ ...draft, replyToMessageId: '11' });
     const replyRaw = Buffer.from(effects.createDraft.mock.calls.at(-1)![0], 'base64url').toString('utf8');
+    expect(effects.createDraft.mock.calls.at(-1)![1]).toBe('shared');
     expect(replyRaw).toContain('In-Reply-To: <parent@example.invalid>');
     expect(replyRaw).toContain('References: <root@example.invalid> <parent@example.invalid>');
     const beforeWrongAccountReply = effects.createDraft.mock.calls.length;
     await expect(writer.createDraft({ ...draft, replyToMessageId: '21' })).rejects.toThrow('Access denied');
     expect(effects.createDraft).toHaveBeenCalledTimes(beforeWrongAccountReply);
+    const aliasDraft = { ...draft, from: 'verified@example.invalid' };
+    await writer.createDraft(aliasDraft);
+    const aliasRaw = Buffer.from(effects.createDraft.mock.calls.at(-1)![0], 'base64url');
+    expect((await simpleParser(aliasRaw)).from?.value[0].address).toBe(aliasDraft.from);
+    effects.snapshot.mockResolvedValueOnce({ revision: 'alias-r1', raw: aliasRaw });
+    expect((await writer.reviewDraft('alias-draft', aliasDraft)).state).toBe('current');
     const beforeUnauthorizedAlias = effects.createDraft.mock.calls.length;
     await expect(writer.createDraft({ ...draft, from: 'alias@example.invalid' })).rejects.toThrow('not authorized for this account');
     expect(effects.createDraft).toHaveBeenCalledTimes(beforeUnauthorizedAlias);
@@ -122,6 +143,9 @@ describe('callbacks over the scoped archive', () => {
     const writer = await openArchiveConnector({ credentialFile: ownerFile });
     const draft = { to: [{ email: 'recipient@example.invalid' }], subject: 'Synthetic review subject', body: 'Synthetic review body' };
     await expect((await openArchiveConnector({ credentialFile: fileA })).reviewDraft('draft-id', draft)).rejects.toThrow('Access denied');
+    providerCopy(draft.subject, 'different provider body');
+    await expect(writer.reviewDraft('draft-id', draft)).rejects.toMatchObject({ code: 'DRAFT_REVIEW_CONFLICT' });
+    providerCopy(draft.subject, draft.body);
     const first = await writer.reviewDraft('draft-id', draft);
     expect(first).toMatchObject({ accountId: 1, provider: 'gmail', providerDraftId: 'draft-id', version: 1, state: 'current' });
     expect(await withConnectorAccess(writer, ['read', 'draft'], () => matchesCurrentDraftReview(1, 'gmail', 'draft-id', first.version, draft))).toBe(true);
@@ -133,6 +157,7 @@ describe('callbacks over the scoped archive', () => {
     await writer.updateDraft('draft-id', { ...draft, body: 'Edited synthetic review body' }, first.version);
     expect(getDatabase().prepare('SELECT state FROM draft_review_versions WHERE id=?').get(first.id)).toEqual({ state: 'stale' });
     expect(await withConnectorAccess(writer, ['read', 'draft'], () => matchesCurrentDraftReview(1, 'gmail', 'draft-id', first.version, draft))).toBe(false);
+    providerCopy(draft.subject, 'Edited synthetic review body');
     const second = await writer.reviewDraft('draft-id', { ...draft, body: 'Edited synthetic review body' });
     expect(second.version).toBe(2);
     await writer.deleteDraft('draft-id', second.version);
@@ -144,6 +169,7 @@ describe('callbacks over the scoped archive', () => {
   it('rejects a concurrent draft edit using an already consumed review version', async () => {
     const writer = await openArchiveConnector({ credentialFile: ownerFile });
     const draft = { to: [{ email: 'recipient@example.invalid' }], subject: 'Concurrent fixture', body: 'Synthetic version one' };
+    providerCopy(draft.subject, draft.body);
     const review = await writer.reviewDraft('concurrent-draft', draft);
     effects.updateDraft.mockClear();
     const results = await Promise.allSettled([
@@ -162,6 +188,7 @@ describe('callbacks over the scoped archive', () => {
       const writer = await openArchiveConnector({ credentialFile: ownerFile });
       const id = 'in-flight-' + outcome;
       const draft = { to: [{ email: 'recipient@example.invalid' }], subject: 'Synthetic pending write', body: 'original' };
+      providerCopy(draft.subject, draft.body);
       const first = await writer.reviewDraft(id, draft);
       let entered!: () => void;
       const pending = new Promise<void>(resolve => { entered = resolve; });

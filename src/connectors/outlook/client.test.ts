@@ -242,6 +242,16 @@ describe('OutlookClient flag / importance / folders', () => {
     expect(fetchMock.mock.calls[2][1].headers['If-Match']).toBe('"one"');
   });
 
+  it('rejects a MIME snapshot when the draft changes during retrieval', async () => {
+    const client = new OutlookClient(makeOAuth());
+    fetchMock.mockResolvedValueOnce(resp(200, { isDraft: true, '@odata.etag': '"one"' }))
+      .mockResolvedValueOnce(resp(200, { conversationId: 'thread' }))
+      .mockResolvedValueOnce(new Response('Subject: synthetic\r\n\r\nbody'))
+      .mockResolvedValueOnce(resp(200, { isDraft: true, '@odata.etag': '"two"' }));
+    await expect(client.getDraftSnapshot('draft')).rejects.toThrow('revision changed');
+    expect(fetchMock.mock.calls[2][0]).toBe(GRAPH_BASE + '/me/messages/draft/$value');
+  });
+
   it('rejects an external edit between review and mutation without issuing PATCH or DELETE', async () => {
     const client = new OutlookClient(makeOAuth());
     fetchMock.mockResolvedValueOnce(resp(200, { isDraft: true, '@odata.etag': '"reviewed"' }));

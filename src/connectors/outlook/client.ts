@@ -571,6 +571,19 @@ export class OutlookClient {
     return etag;
   }
 
+  async getDraftSnapshot(draftId: string) {
+    const revision = await this.getDraftRevision(draftId);
+    const metadata = await this.request<{ conversationId?: string }>(
+      `/me/messages/${encodeURIComponent(draftId)}?$select=conversationId`);
+    const raw = await this.consumeMessageSource(draftId, async bytes => {
+      const chunks: Uint8Array[] = [];
+      for await (const chunk of bytes) chunks.push(chunk);
+      return Buffer.concat(chunks);
+    });
+    if (await this.getDraftRevision(draftId) !== revision) throw new Error('Outlook draft revision changed');
+    return { revision, threadId: metadata.conversationId, raw };
+  }
+
   private async draftWriteHeaders(draftId: string, expected?: string): Promise<Record<string, string>> {
     const current = await this.getDraftRevision(draftId);
     if (expected !== undefined && current !== expected) throw new Error('Outlook draft revision changed');

@@ -8,6 +8,7 @@ import 'dotenv/config';
 import type { ImapFlow } from 'imapflow';
 import { connectImapSession } from '../connectors/imap-session.js';
 import { createTransport, Transporter } from 'nodemailer';
+import MailComposer from 'nodemailer/lib/mail-composer/index.js';
 import { imapConfigFromEnv, resolveImapSecret, validateImapConfig, type ImapConfig } from '../connectors/imap-config.js';
 import { assertDraftFromIdentity } from './email-connector.js';
 import type {
@@ -245,26 +246,27 @@ export class ImapEmailConnector implements EmailConnector {
     if (!this.client) throw new Error('Not connected');
     assertDraftFromIdentity(draft, this.userEmail);
 
-    const raw = this.buildRawEmail(draft);
+    const raw = await this.buildRawEmail(draft);
     const result = await this.client.append('[Gmail]/Drafts', raw, ['\\Draft']);
 
-    if (result && typeof result === 'object' && 'uid' in result) {
-      return result.uid?.toString() || `draft-${Date.now()}`;
-    }
-    return `draft-${Date.now()}`;
+    if (!result || !result.uid) throw new Error('Draft appended without a confirmed provider UID');
+    return String(result.uid);
   }
 
   async updateDraft(draftId: string, draft: EmailDraft): Promise<void> {
     this.requireWrite();
     assertDraftFromIdentity(draft, this.userEmail);
+    if (!/^[1-9]\d{0,9}$/.test(draftId) || Number(draftId) > 0xffffffff) throw new Error('Invalid draft UID');
+    const successor = await this.createDraft(draft);
+    if (successor === draftId) throw new Error('Unexpected replacement draft UID');
     await this.deleteDraft(draftId);
-    await this.createDraft(draft);
   }
 
   async deleteDraft(draftId: string): Promise<void> {
     this.requireWrite();
     if (!this.client) throw new Error('Not connected');
 
+    if (!/^[1-9]\d{0,9}$/.test(draftId) || Number(draftId) > 0xffffffff) throw new Error('Invalid draft UID');
     const lock = await this.client.getMailboxLock('[Gmail]/Drafts');
     try {
       await this.client.messageDelete(draftId, { uid: true });
@@ -409,20 +411,21 @@ export class ImapEmailConnector implements EmailConnector {
     };
   }
 
-  private buildRawEmail(draft: EmailDraft): string {
-    const to = draft.to.map(a => a.name ? `"${a.name}" <${a.email}>` : a.email).join(', ');
-    const cc = draft.cc?.map(a => a.email).join(', ');
-
-    let email = '';
-    email += `From: ${this.userEmail}\r\n`;
-    email += `To: ${to}\r\n`;
-    if (cc) email += `Cc: ${cc}\r\n`;
-    email += `Subject: ${draft.subject}\r\n`;
-    email += `Content-Type: text/plain; charset=utf-8\r\n`;
-    email += `\r\n`;
-    email += draft.body;
-
-    return email;
+  private async buildRawEmail(draft: EmailDraft): Promise<Buffer> {
+    const addresses = (items: EmailAddress[] = []) => items.map(item => ({ address: item.email, name: item.name ?? '' }));
+    const message = new MailComposer({
+      from: this.userEmail, to: addresses(draft.to), cc: addresses(draft.cc), bcc: addresses(draft.bcc),
+      subject: draft.subject, text: draft.body, html: draft.bodyHtml, inReplyTo: draft.replyToMessageId,
+      disableFileAccess: true, disableUrlAccess: true,
+      attachments: draft.attachments?.map(item => {
+        if (item.content === undefined) throw new Error('Attachment content is required');
+        const content = Buffer.from(item.content, 'base64');
+        if (content.length !== item.size) throw new Error('Attachment size mismatch');
+        return { content, filename: item.filename, contentType: item.mimeType, cid: item.id };
+      }),
+    }).compile();
+    message.keepBcc = true;
+    return message.build();
   }
 }
 
