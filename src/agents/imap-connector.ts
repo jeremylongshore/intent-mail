@@ -259,7 +259,13 @@ export class ImapEmailConnector implements EmailConnector {
     if (!/^[1-9]\d{0,9}$/.test(draftId) || Number(draftId) > 0xffffffff) throw new Error('Invalid draft UID');
     const successor = await this.createDraft(draft);
     if (successor === draftId) throw new Error('Unexpected replacement draft UID');
-    await this.deleteDraft(draftId);
+    try {
+      await this.deleteDraft(draftId);
+    } catch {
+      throw Object.assign(new Error(`Replacement draft UID ${successor} was appended, but deletion of UID ${draftId} was not confirmed`), {
+        code: 'DRAFT_REPLACEMENT_UNRECONCILED', originalUid: draftId, replacementUid: successor,
+      });
+    }
     return successor;
   }
 
@@ -270,7 +276,9 @@ export class ImapEmailConnector implements EmailConnector {
     if (!/^[1-9]\d{0,9}$/.test(draftId) || Number(draftId) > 0xffffffff) throw new Error('Invalid draft UID');
     const lock = await this.client.getMailboxLock('[Gmail]/Drafts');
     try {
-      await this.client.messageDelete(draftId, { uid: true });
+      if (!await this.client.messageDelete(draftId, { uid: true })) {
+        throw new Error('Draft deletion was not confirmed');
+      }
     } finally {
       lock.release();
     }
