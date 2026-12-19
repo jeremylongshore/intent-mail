@@ -16,19 +16,19 @@ const scenarios = [
   ['Network outage', 'A broken fiber link interrupted the internet connection.', 'Why did broadband go down at'],
 ] as const;
 
+export const lookupQuestions = sites.flatMap(site => scenarios.map(([subject, text, question]) => ({
+  site, subject, text, question, query: question + ' ' + site + '?',
+}))).map((item, index) => ({ ...item, index, target: 'event-' + index }));
+
 export function populateLookups(count: number, insert: (id: string, subject: string, text: string) => void) {
   const fingerprint = createHash('sha256');
-  const judgments: Array<{index: number; target: string; query: string}> = [];
   for (const message of generateMessages('lookup-distractors-v1', count - 100)) {
     insert(message.id, message.subject, message.text);
     fingerprint.update(message.mimeSha256);
   }
-  for (const site of sites) for (const [subject, text, question] of scenarios) {
-    const index = judgments.length;
-    const target = 'event-' + index;
+  for (const { site, subject, text, question, target } of lookupQuestions) {
     insert(target, site + ' ' + subject, text);
-    judgments.push({ index, target, query: question + ' ' + site + '?' });
     fingerprint.update(JSON.stringify([target, site, subject, text, question]));
   }
-  return { fingerprint: fingerprint.digest('hex'), judgments };
+  return { fingerprint: fingerprint.digest('hex'), judgments: lookupQuestions };
 }

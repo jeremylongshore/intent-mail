@@ -7,9 +7,10 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import Database from 'better-sqlite3';
+import { lookupQuestions } from './lookup-fixture.mts';
 import { generateMessages } from '../../src/benchmarks/corpus.js';
 
-type Sample = {started:number;finished:number;ms:number;hits:number};
+type Sample = {started:number;finished:number;ms:number;hits:number;questionIndex:number;targetRank:number|null};
 type Outcome = {samples:Sample[];commits:number[];probeIds:number[];peakKiB:number};
 const role = process.env.INTENTMAIL_HYBRID_FIXTURE_CHILD;
 const {initDatabase,closeDatabase} = await import('../../src/storage/database.js');
@@ -38,13 +39,15 @@ async function child() {
       await delay(500);
     }
   } else {
-    const sites=['Ashford','Bellgrove','Cedarbank','Dunwick','Eastport','Fernhill','Goldmere','Hartwell','Ivydale','Juniper'];
-    for(let i=0;i<25;i++) {
-      const started=Date.now();
-      const before=performance.now();
-      const result=await withAccessToken(process.env.FIXTURE_READ_GRANT!,()=>semanticSearch(
-        'What caused the wet ceiling at '+sites[(Number(role)+i)%sites.length]+'?',{accountId:1,limit:10,minRelevance:0}));
-      samples.push({started,finished:Date.now(),ms:performance.now()-before,hits:result.results.length});
+    const reader = Number(role);
+    for (const { query, target, index } of lookupQuestions.filter(item => item.index % 4 === reader)) {
+      const started = Date.now();
+      const before = performance.now();
+      const result = await withAccessToken(process.env.FIXTURE_READ_GRANT!, () =>
+        semanticSearch(query, { accountId: 1, limit: 10, minRelevance: 0 }));
+      const ms = performance.now() - before;
+      const rank = result.results.findIndex(row => row.email.providerMessageId === target) + 1;
+      samples.push({ started, finished: Date.now(), ms, hits: result.results.length, questionIndex: index, targetRank: rank || null });
     }
   }
   closeDatabase();
@@ -108,7 +111,7 @@ async function run(path:string) {
     workers[0].send('stop');
     const [writer]=await all;
     const samples=readers.flatMap(r=>r.samples);
-    assert.equal(samples.length,100);
+    assert.deepEqual(samples.map(s => s.questionIndex).sort((a,b) => a-b), lookupQuestions.map(q => q.index));
     assert.ok(samples.every(s=>s.hits===10));
     const overlap=writer.commits.filter(t=>t>=Math.max(...readers.map(r=>r.samples[0].started)) &&
       t<=Math.min(...readers.map(r=>r.samples.at(-1)!.finished))).length;
@@ -126,7 +129,7 @@ async function run(path:string) {
     console.log(JSON.stringify({count,modelDigest:model,archiveClientCpus:availableParallelism(),
       archiveClientMemoryMax:memoryFile('memory.max'),archiveClientSwapMax:memoryFile('memory.swap.max'),
       archiveClientPeakBytes:memoryFile('memory.peak'),inference:'existing loopback Ollama daemon outside client cgroup',readers:4,queries:100,writerCommits:writer.commits.length,
-      overlappingCommits:overlap,indexedWrites,p95Ms:sorted[94],maxMs:sorted.at(-1),peakReaderKiB:Math.max(...readers.map(r=>r.peakKiB)),
+      overlappingCommits:overlap,indexedWrites,recallAt10:samples.filter(s=>s.targetRank!==null).length/samples.length,p95Ms:sorted[94],maxMs:sorted.at(-1),peakReaderKiB:Math.max(...readers.map(r=>r.peakKiB)),
       writerPeakKiB:writer.peakKiB,cache:'prebuilt index; pages warmed by fixture validation',samples},null,2));
   } finally {
     await Promise.all(workers.map(proc=>new Promise<void>(resolve=>{
