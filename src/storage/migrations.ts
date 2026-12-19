@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { getDatabase } from './database.js';
 import { DATA_DIR } from '../config.js';
-import { assertPrivateStatePath, preparePrivateDirectory, usePrivateCreationMask } from './private-state.js';
+import { assertPrivateStatePath, hashPrivateFile, preparePrivateDirectory, usePrivateCreationMask } from './private-state.js';
 import { Migration, MigrationRow, StorageError } from '../types/storage.js';
 import { ALL_SCHEMA } from './schema.js';
 import { ACCOUNT_BACKENDS_AND_FOLDER_STATE } from './schema-v7.js';
@@ -60,7 +60,7 @@ function createPreMigrationSnapshot(fromVersion: number, toVersion: number): voi
     if (integrity !== 'ok') throw new StorageError('Pre-migration snapshot failed SQLite integrity verification', 'MIGRATION_BACKUP_INVALID');
 
     const manifest = JSON.stringify({ version: 1, createdAt: new Date().toISOString(), fromVersion, toVersion,
-      databaseSnapshot: snapshotPath, integrity, scope: 'SQLite database only; migrations do not modify original blob objects' }, null, 2) + '\n';
+      databaseSnapshot: snapshotPath, databaseSha256: hashPrivateFile(snapshotPath).sha256, integrity, scope: 'SQLite database only; migrations do not modify original blob objects' }, null, 2) + '\n';
     const fd = openSync(manifestPath, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
     try { writeFileSync(fd, manifest, 'utf8'); fsyncSync(fd); } finally { closeSync(fd); }
     assertPrivateStatePath(manifestPath);
@@ -469,9 +469,10 @@ migrations.forEach((migration) => {
 });
 
 /** Refuse offline restore writes unless this binary recognizes the entire archive schema. */
-export function assertCurrentRestoreSchema(db: Database.Database): void {
+export function assertRestoreSchema(db: Database.Database, expectedVersion = migrations.length): void {
   const rows = db.prepare('SELECT version, checksum FROM migrations ORDER BY version').all() as MigrationRow[];
-  if (rows.length !== migrations.length || !rows.every((row, index) =>
+  if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1 || expectedVersion > migrations.length ||
+      rows.length !== expectedVersion || !rows.every((row, index) =>
     row.version === migrations[index]?.version && row.checksum === migrations[index]?.checksum)) {
     throw new StorageError('Use a matching application version for this snapshot', 'RESTORE_SCHEMA_MISMATCH');
   }

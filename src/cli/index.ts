@@ -116,6 +116,12 @@ archive.command('snapshot <destination>').description('Create a private consiste
         blobs: manifest.blobs.length, attachments: manifest.attachments.length, counts: manifest.counts }));
     } finally { closeDatabase(); }
   });
+archive.command('restore-pre-upgrade <manifest> <destination>').description('Restore a pre-upgrade database for a matching older application')
+  .requiredOption('--schema <version>', 'Exact database schema required by the older application')
+  .action(async (manifest: string, destination: string, options: { schema: string }) => {
+    const { restorePreUpgradeDatabase } = await import('../storage/services/archive-snapshot.js');
+    console.log(JSON.stringify(restorePreUpgradeDatabase(manifest, destination, Number(options.schema))));
+  });
 archive.command('restore-snapshot <directory> <destination>').description('Restore a verified decrypted bundle into a new offline archive directory')
   .action(async (directory: string, destination: string) => {
     const { restoreArchiveSnapshot } = await import('../storage/services/archive-snapshot.js');

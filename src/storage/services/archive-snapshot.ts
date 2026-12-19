@@ -1,8 +1,8 @@
 /** Consistent local mail archive bundles for encrypted backup tooling. */
 import { createHash, randomBytes } from 'node:crypto';
 import { constants, closeSync, existsSync, fstatSync, fsyncSync, mkdirSync, mkdtempSync, readFileSync, openSync, readSync, readdirSync, renameSync, rmSync, writeSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
-import { assertCurrentRestoreSchema } from '../migrations.js';
+import { basename, dirname, join, resolve } from 'node:path';
+import { assertRestoreSchema } from '../migrations.js';
 import { attachmentCachePath } from './attachment-cache.js';
 import Database from 'better-sqlite3';
 import { tmpdir } from 'node:os';
@@ -10,7 +10,7 @@ import { z } from 'zod';
 import { getDatabase } from '../database.js';
 import { DATA_DIR, DB_PATH } from '../../config.js';
 import { readBlob, type BlobReference } from '../blob-store.js';
-import { assertPrivateStatePath, preparePrivateDirectory } from '../private-state.js';
+import { assertPrivateStatePath, hashPrivateFile, preparePrivateDirectory } from '../private-state.js';
 
 export interface ArchiveSnapshotManifest {
   format: 'intentmail-archive-snapshot-v1';
@@ -79,16 +79,6 @@ function syncDirectoryTree(path: string): void {
     if (entry.isDirectory()) syncDirectoryTree(join(path, entry.name));
   }
   syncDirectory(path);
-}
-
-function hashPrivateFile(path: string): { sha256: string; bytes: number } {
-  const fd = openSync(assertPrivateStatePath(path), constants.O_RDONLY | constants.O_NOFOLLOW);
-  const digest = createHash('sha256'); let bytes = 0;
-  try {
-    const chunk = Buffer.allocUnsafe(1024 * 1024);
-    for (;;) { const length = readSync(fd, chunk, 0, chunk.length, null); if (!length) break; digest.update(chunk.subarray(0, length)); bytes += length; }
-  } finally { closeSync(fd); }
-  return { sha256: digest.digest('hex'), bytes };
 }
 
 function referencedBlobs(snapshot: Database.Database) {
@@ -248,7 +238,7 @@ function inspectSnapshot(directory: string, restoreTo?: string) {
       }
       if (blobs.size || attachments.size) throw new Error('Snapshot manifest omits referenced artifacts');
       if (restoreTo) {
-        assertCurrentRestoreSchema(db);
+        assertRestoreSchema(db);
         db.pragma('journal_mode = DELETE');
         db.pragma('synchronous = FULL');
         db.transaction(() => {
@@ -288,6 +278,44 @@ export function restoreArchiveSnapshot(directory: string, destination: string) {
     syncDirectory(target);
     syncDirectory(parent);
     return receipt;
+  } catch (error) {
+    rmSync(target, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+/** Recover the database for a specified older schema into a new private directory. */
+export function restorePreUpgradeDatabase(manifestFile: string, destination: string, expectedVersion: number) {
+  const manifestPath = assertPrivateStatePath(manifestFile);
+  const source = manifestPath.slice(0, -'.json'.length);
+  if (!manifestPath.endsWith('.db.json')) throw new Error('Expected a pre-upgrade snapshot manifest');
+  const manifest = z.object({ version: z.literal(1), createdAt: z.string().datetime(), fromVersion: natural.positive(),
+    toVersion: natural.positive(), integrity: z.literal('ok'), databaseSnapshot: z.string(), databaseSha256: z.string().regex(/^[a-f0-9]{64}$/).optional() })
+    .parse(JSON.parse(readFileSync(manifestPath, 'utf8')));
+  if (manifest.fromVersion !== expectedVersion || manifest.toVersion <= expectedVersion ||
+      basename(source) !== basename(manifest.databaseSnapshot)) throw new Error('Pre-upgrade snapshot version or filename mismatch');
+  // The manifest can be relocated. Only use its sibling DB, never the recorded absolute source path.
+  if (readdirSync(dirname(source)).some(file => file.startsWith(basename(source) + '-'))) throw new Error('Unexpected pre-upgrade database sidecars');
+  const target = resolve(destination);
+  if (target === DATA_DIR || target.startsWith(DATA_DIR + '/')) throw new Error('Rollback destination must be outside the live archive');
+  const parent = preparePrivateDirectory(dirname(target));
+  mkdirSync(target, { mode: 0o700 });
+  try {
+    const staged = join(target, '.rollback.db');
+    const copied = copyPrivate(source, staged);
+    if (manifest.databaseSha256 && copied.sha256 !== manifest.databaseSha256) throw new Error('Pre-upgrade snapshot digest mismatch');
+    const db = new Database(staged, { readonly: true, fileMustExist: true });
+    try {
+      assertRestoreSchema(db, expectedVersion);
+      if (db.pragma('integrity_check', { simple: true }) !== 'ok' || (db.pragma('foreign_key_check') as unknown[]).length) {
+        throw new Error('Rollback database integrity check failed');
+      }
+    } finally { db.close(); }
+    renameSync(staged, join(target, 'intentmail.db'));
+    syncDirectory(target);
+    syncDirectory(parent);
+    return { state: 'restored', scope: 'database-only', schemaVersion: expectedVersion, snapshotTime: manifest.createdAt,
+      databaseSha256: copied.sha256, bytes: copied.bytes };
   } catch (error) {
     rmSync(target, { recursive: true, force: true });
     throw error;
