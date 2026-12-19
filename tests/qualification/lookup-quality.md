@@ -29,3 +29,5 @@ The receipt includes latency for all 100 queries, the number of writes committed
 The 1,000-message run recorded 2,133 ms p95 for 100 queries. Seventy-three collector writes overlapped all four readers and 73 new messages entered the vector index. The 100,000-message relevance run shared the same model service during this measurement. This smaller run exceeded the proposed 2,000 ms threshold and does not establish the release-scale result.
 
 An in-memory comparison scanned 100,000 synthetic 384-dimensional vectors for each of ten queries, alternating the previous and revised rankers on one CPU. All ten ordered top-50 lists matched. Median scan time fell from 866.5 ms to 318 ms. This timing excludes SQLite, model inference, and concurrent writes.
+
+Repeating the concurrent 1,000-message workload on the revised ranker gave 1,880 ms p95. 56 writes overlapped all four readers and 55 new messages entered the vector index. The original 2,133 ms result remains in the adjacent receipt. Both runs shared the model service with ongoing indexing, so changes in queue delay also affect this comparison.
