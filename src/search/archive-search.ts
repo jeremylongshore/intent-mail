@@ -97,7 +97,7 @@ function createSnapshot(input: ArchiveSearchInput, account: number, grant: strin
     db.prepare('UPDATE search_snapshots SET total=?,bytes=? WHERE id=?').run(snapshot.total, bytes, snapshot.id);
     requireAccess('read'); requireAccount(account);
     return snapshot;
-  })();
+  }).immediate();
 }
 export function searchArchivePage(args: ArchiveSearchInput): ArchiveSearchPage {
   const grant = requireAccess('read'); const account = requireAccount(args.accountId);
