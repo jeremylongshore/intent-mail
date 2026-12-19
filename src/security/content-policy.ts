@@ -25,6 +25,7 @@ export const ContentPolicySchema = z.object({
   externalClients: z.array(z.enum(['mcp', 'http', 'discord'])).max(3).default([]),
   attachmentTextSearch: z.boolean().default(false),
   localModel: local.nullable().default(null),
+  localEmbedding: local.extend({ model: z.literal('all-minilm:latest') }).optional(),
   exportsAllowed: z.boolean().default(false),
   archive: z.object({ ownership: z.enum(['personal', 'managed']), allowed: z.boolean(),
     approvalReference: z.string().trim().min(1).max(200) }).strict().nullable().default(null),

@@ -463,6 +463,17 @@ migrations.push({ version: 26, name: 'bounded_attachment_text_index', checksum: 
 migrations.push({ version: 27, name: 'content_free_provider_action_receipts', checksum: '', up: PROVIDER_ACTION_RECEIPTS_SCHEMA });
 migrations.push({ version: 28, name: 'grant_scoped_saved_archive_searches', checksum: '', up: SAVED_SEARCHES_SCHEMA });
 
+migrations.push({ version: 29, name: 'local_message_embeddings', checksum: '', up: `
+CREATE TABLE message_embeddings (
+  email_id INTEGER PRIMARY KEY REFERENCES emails(id) ON DELETE CASCADE,
+  model_digest TEXT NOT NULL,
+  vector BLOB NOT NULL CHECK(length(vector)=1536)
+);
+CREATE TRIGGER invalidate_message_embedding AFTER UPDATE OF subject,body_text,account_id ON emails
+WHEN old.subject IS NOT new.subject OR old.body_text IS NOT new.body_text OR old.account_id IS NOT new.account_id
+BEGIN DELETE FROM message_embeddings WHERE email_id=new.id; END;
+` });
+
 // Calculate checksums for all migrations
 migrations.forEach((migration) => {
   migration.checksum = calculateChecksum(migration.up);

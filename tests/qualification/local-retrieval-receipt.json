@@ -1,0 +1,50 @@
+{
+  "model": "all-minilm:latest",
+  "digest": "1b226e2802dbb772b5fc32a58f103ca1804ef7501331012de126ab22f67475ef",
+  "corpusCount": 1000,
+  "corpusSha256": "3b87e244a07ddfb3d3df9e1656f49b942c3ebb2dd64a9628c19287dbed2fcbbf",
+  "dimensions": 384,
+  "vectorDatabaseBytes": 2072576,
+  "indexMs": 32353,
+  "cpu": "AMD EPYC Processor (with IBPB)",
+  "threads": 2,
+  "account": 1,
+  "results": [
+    {
+      "topic": "invoice",
+      "query": "bill payable",
+      "lexicalRelevantAt10": 0,
+      "hybridRelevantAt10": 10
+    },
+    {
+      "topic": "meeting",
+      "query": "appointment discussion",
+      "lexicalRelevantAt10": 0,
+      "hybridRelevantAt10": 10
+    },
+    {
+      "topic": "shipment",
+      "query": "parcel delivery",
+      "lexicalRelevantAt10": 0,
+      "hybridRelevantAt10": 10
+    },
+    {
+      "topic": "support",
+      "query": "assistance request",
+      "lexicalRelevantAt10": 0,
+      "hybridRelevantAt10": 2
+    },
+    {
+      "topic": "receipt",
+      "query": "proof of purchase",
+      "lexicalRelevantAt10": 0,
+      "hybridRelevantAt10": 10
+    },
+    {
+      "topic": "travel",
+      "query": "journey abroad",
+      "lexicalRelevantAt10": 0,
+      "hybridRelevantAt10": 10
+    }
+  ]
+}

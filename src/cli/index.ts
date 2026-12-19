@@ -169,6 +169,21 @@ archive.command('group <emailId>').requiredOption('--kind <kind>', 'duplicates o
     if (options.kind !== 'duplicates' && options.kind !== 'thread') throw new Error('Group kind must be duplicates or thread');
     await grouping({ action: 'read', emailId: Number(emailId), kind: options.kind, accountIds: options.accounts?.split(',').map(Number) });
   });
+archive.command('rebuild-embeddings <accountId>').description('Rebuild the selected account’s local embedding index from archived mail')
+  .action(async (account: string) => {
+    if (!/^[1-9]\d*$/.test(account) || !Number.isSafeInteger(Number(account))) throw new Error('Invalid account ID');
+    const { readAccessTokenFile } = await import('../security/credential-file.js');
+    const { withAccessToken } = await import('../security/access.js');
+    const { initDatabase, closeDatabase } = await import('../storage/database.js');
+    const { runMigrations } = await import('../storage/migrations.js');
+    const { rebuildLocalEmbeddings } = await import('../ai/local-embedding-search.js');
+    const token = readAccessTokenFile();
+    await initDatabase();
+    try {
+      runMigrations();
+      console.log(JSON.stringify(await withAccessToken(token, () => rebuildLocalEmbeddings(Number(account)))));
+    } finally { closeDatabase(); }
+  });
 archive.command('rebuild-groups <accountId>').option('--limit <count>', 'Local messages to index this turn, 1–500', '100')
   .option('--refresh-email <id>', 'Requeue one account-owned email after repairing its preserved source')
   .action(async (accountId: string, options: { limit: string; refreshEmail?: string }) => {
