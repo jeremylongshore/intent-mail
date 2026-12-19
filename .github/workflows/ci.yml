@@ -96,6 +96,9 @@ jobs:
           fi
           sudo sh deploy/systemd/install.sh
           sudo sh deploy/systemd/install.sh
+          sudo apt-get update -qq
+          sudo apt-get install -y age
+          sudo install -m 0644 tests/qualification/encrypted-recovery.sh /opt/intentmail/
           sudo install -m 0644 tests/qualification/systemd-worker.cjs /opt/intentmail/
           sudo install -d /etc/systemd/system/intentmail-imap@1.service.d
           echo -e '[Service]\nEnvironment=NODE_OPTIONS=--require=/opt/intentmail/systemd-worker.cjs' | sudo tee /etc/systemd/system/intentmail-imap@1.service.d/qualification.conf
@@ -109,7 +112,7 @@ jobs:
           sudo systemctl disable intentmail-imap@1.service
           sudo rm /etc/systemd/system/intentmail-imap@.service /etc/sysusers.d/intentmail.conf
           sudo systemctl daemon-reload
-          test "$(sudo -u intentmail sqlite3 -readonly /var/lib/intentmail/intentmail.db 'SELECT count(*) FROM emails')" = 4
+          test "$(sudo -u intentmail sqlite3 -readonly /var/lib/intentmail/restored/intentmail.db 'SELECT count(*) FROM emails')" = 5
       - name: Collector status on failure
         if: failure()
         run: sudo journalctl -b -u intentmail-imap@1.service --no-pager -n 100
