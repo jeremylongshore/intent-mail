@@ -1,8 +1,9 @@
 /** Private POSIX storage shared by database, derived indexes and mail artifacts. */
 import {
   constants, closeSync, existsSync, fstatSync, ftruncateSync, lstatSync,
-  mkdirSync, openSync, writeFileSync, type Stats,
+  mkdirSync, openSync, readSync, writeFileSync, type Stats,
 } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { dirname, join, parse, resolve, sep } from 'node:path';
 import { StorageError } from '../types/storage.js';
 
@@ -113,4 +114,14 @@ export function prepareArchiveState(databasePath: string): string {
   usePrivateCreationMask();
   for (const dir of directories) preparePrivateDirectory(dir);
   return preparePrivateFile(file);
+}
+
+export function hashPrivateFile(path: string): { sha256: string; bytes: number } {
+  const fd = openSync(assertPrivateStatePath(path), constants.O_RDONLY | constants.O_NOFOLLOW);
+  const digest = createHash('sha256'); let bytes = 0;
+  try {
+    const chunk = Buffer.allocUnsafe(1024 * 1024);
+    for (;;) { const length = readSync(fd, chunk, 0, chunk.length, null); if (!length) break; digest.update(chunk.subarray(0, length)); bytes += length; }
+  } finally { closeSync(fd); }
+  return { sha256: digest.digest('hex'), bytes };
 }

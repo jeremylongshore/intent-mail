@@ -19,5 +19,7 @@ if (process.argv.includes('--watch')) {
   assert.throws(() => fs.accessSync('/etc/intentmail/credentials/account-1.token'), { code: 'EACCES' });
   const worker = spawn('/usr/bin/sleep', ['600'], { detached: true, stdio: 'ignore' });
   worker.unref();
-  fs.writeFileSync('/var/lib/intentmail/qualification-worker.pid', String(worker.pid));
+  const pidFile = '/var/lib/intentmail/qualification-worker.pid';
+  fs.writeFileSync(pidFile + '.tmp', String(worker.pid));
+  fs.renameSync(pidFile + '.tmp', pidFile);
 }
