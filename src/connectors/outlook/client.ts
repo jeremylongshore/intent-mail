@@ -370,7 +370,7 @@ export class OutlookClient {
    *  3. Transient throttling (429) and 5xx are retried with backoff, and a
    *     single 401 triggers a token refresh + one retry.
    */
-  private async request<T>(endpoint: string, options: RequestInit = {}, consume?: (response: Response) => Promise<T>): Promise<T> {
+  private async request<T>(endpoint: string, options: RequestInit = {}, consume?: (response: Response) => Promise<T>, intent?: 'draft'): Promise<T> {
     const syncSignal = currentSyncSignal();
     if (syncSignal) options = { ...options, signal: options.signal ? AbortSignal.any([options.signal, syncSignal]) : syncSignal };
     const url = validateGraphLink(endpoint.startsWith('http') ? endpoint : `${GRAPH_API_BASE}${endpoint}`);
@@ -381,7 +381,7 @@ export class OutlookClient {
 
     const doFetch = (signal: AbortSignal): Promise<Response> => {
       currentSyncSignal()?.throwIfAborted();
-      guardProviderRequest('outlook', url, options.method ?? 'GET');
+      guardProviderRequest('outlook', url, options.method ?? 'GET', intent);
       this.guardIdentity(url);
       const accessToken = this.oauth.getAccessToken();
       return fetch(url, {
@@ -546,7 +546,7 @@ export class OutlookClient {
     return this.request<GraphMessage>('/me/messages', {
       method: 'POST',
       body: JSON.stringify(draft),
-    });
+    }, undefined, 'draft');
   }
 
   /** Create a real in-thread reply draft from base64 encoded RFC 5322 MIME. */
@@ -556,7 +556,7 @@ export class OutlookClient {
     }
     return this.request<GraphMessage>(`/me/messages/${encodeURIComponent(messageId)}/createReply`, {
       method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: mimeBase64,
-    });
+    }, undefined, 'draft');
   }
 
   /** Bind a draft write to the version just observed on Graph. */
@@ -577,13 +577,13 @@ export class OutlookClient {
     return this.request<GraphMessage>(`/me/messages/${encodeURIComponent(draftId)}`, {
       method: 'PATCH', headers,
       body: JSON.stringify(draft),
-    });
+    }, undefined, 'draft');
   }
 
   /** Delete an existing provider draft; this operation cannot send it. */
   async deleteDraftMessage(draftId: string): Promise<void> {
     const headers = await this.draftWriteHeaders(draftId);
-    await this.request<void>(`/me/messages/${encodeURIComponent(draftId)}`, { method: 'DELETE', headers });
+    await this.request<void>(`/me/messages/${encodeURIComponent(draftId)}`, { method: 'DELETE', headers }, undefined, 'draft');
   }
 
   /**
