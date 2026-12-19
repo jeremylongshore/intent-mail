@@ -140,6 +140,22 @@ describe('application task wire contracts', () => {
     expect(await ask()).toMatchObject({ status: 'model-unavailable', citations: [] });
     setBody(mailText);
   });
+  it('keeps an older specific source ahead of ten recent partial question matches', async () => {
+    const db = getDatabase();
+    const add = db.prepare("INSERT INTO emails(id,account_id,provider_message_id,from_address,to_addresses,subject,body_text,date) VALUES(?,1,?,'sender@example.invalid','[]',?,?,?)");
+    try {
+      add.run(700, 'full-match', 'Cobalt observatory', 'The cobalt observatory opened in May.', '2020-01-01');
+      for (let id = 701; id <= 711; id++) add.run(id, 'partial-' + id, 'Cobalt', 'An unrelated notice.', '2026-01-01');
+      const tool = allTools.find(tool => tool.definition.name === 'mail_semantic_search')!;
+      outbound.mockImplementation(async input => String(input).endsWith('/show') ? response('')
+        : response(JSON.stringify({ excerpts: [{ emailId: 700, quote: 'The cobalt observatory opened in May.' }] })));
+      const result = await withAccessToken(token, () => tool.handler({ mode: 'answer', accountId: 1, query: 'When did the cobalt observatory open?' }));
+      const answer = JSON.parse(result.content[0].text);
+      expect(answer.status).toBe('answered');
+      expect(answer.retrievedEmailIds[0]).toBe(700);
+      expect(answer.retrievedEmailIds).toHaveLength(10);
+    } finally { db.prepare("DELETE FROM emails WHERE account_id=1 AND id BETWEEN 700 AND 711").run(); }
+  });
   it('does not infer application authority from mail sender/subject and rejects invented tasks or roles', () => {
     for (const input of [{ kind: 'exec_command', data: { cmd: 'cat /private/secret' } },
       { ...tasks[0], system: HOSTILE_INSTRUCTION }, { kind: 'grammar', data: { draft: 'text', role: 'system' } }]) {
