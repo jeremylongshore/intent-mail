@@ -58,12 +58,15 @@ export function assertArchiveKey(key: Buffer): void {
       if (decryptWithKey(row.key_check, key) !== CHECK_TEXT) throw new ArchiveKeyError();
       return;
     }
+    if (db.readonly) throw new ArchiveKeyError();
     // Before adopting a legacy archive, prove all existing ciphertext uses this key.
     const rows = db.prepare('SELECT access_token,refresh_token FROM accounts').iterate() as Iterable<{ access_token: string | null; refresh_token: string | null }>;
     for (const row of rows) for (const token of [row.access_token, row.refresh_token]) if (token) decryptWithKey(token, key);
     db.prepare('INSERT INTO credential_key_state(singleton,key_check) VALUES(1,?)').run(encryptWithKey(CHECK_TEXT, key));
   };
-  if (db.inTransaction) validate(); else db.transaction(validate).immediate();
+  if (db.inTransaction) validate();
+  else if (db.readonly) db.transaction(validate).deferred();
+  else db.transaction(validate).immediate();
 }
 export function keyCheck(key: Buffer): string { return encryptWithKey(CHECK_TEXT, key); }
 export function getMasterKey(): Buffer {

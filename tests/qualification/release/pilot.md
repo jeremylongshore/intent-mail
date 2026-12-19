@@ -39,3 +39,13 @@ Each private JSONL row uses this shape (invented values):
 ```
 
 Run `python3 tests/qualification/release/score-search-parity.py /private/pilot/paired-searches.jsonl`. The aggregate counts missing and additional identities separately. Inspect additional hits for query-semantic differences before accepting parity. A numerical pass requires zero missing provider hits, median latency below 500 ms, and a nonempty live result in each category and folder role. Independently verify the query mapping, account and log redaction before release signoff.
+
+### Microsoft Graph pilot
+
+For an enrolled Outlook account, pass the account ID and one or more selected Graph folder IDs to the built-checkout observer. Keep the folder set fixed throughout the pilot and privately record how each ID maps to the intended folder. Use the same private database and read-grant environment as the Gmail observer.
+
+```sh
+(umask 077; set -C; node tests/qualification/release/observe-graph-archive.mjs "$account_id" "$inbox_id" "$sent_id" > "$receipt")
+```
+
+The observer verifies the provider identity, independently enumerates each folder with immutable Graph message IDs, reads one SQLite snapshot, then checks each provider checkpoint for changes. Use only successful receipts. A changed folder or inconclusive checkpoint requires a new observation. Each inventory identity encodes both folder and message so a missing folder membership stays visible even when the message exists elsewhere. Supply the two inventories and timestamps to the same pilot scorer. This procedure measures only the named folders.
