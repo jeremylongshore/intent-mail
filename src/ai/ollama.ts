@@ -58,6 +58,15 @@ export class OllamaProvider implements AIProvider {
     const metadata = await show.json() as { remote_host?: unknown; remote_model?: unknown; model_info?: unknown };
     if (metadata.remote_host || metadata.remote_model || !metadata.model_info || typeof metadata.model_info !== 'object' || !Object.keys(metadata.model_info).length) throw new DisclosureDeniedError();
     this.assertConfiguration();
+    const threadSetting = process.env.INTENTMAIL_OLLAMA_THREADS;
+    if (threadSetting !== undefined && !/^(?:[1-9]|[1-5][0-9]|6[0-4])$/.test(threadSetting)) {
+      throw new Error('INTENTMAIL_OLLAMA_THREADS must be an integer from 1 to 64');
+    }
+    const options = {
+      ...(maxOutputTokens === undefined ? {} : { num_predict: maxOutputTokens }),
+      ...(format ? { temperature: 0 } : {}),
+      ...(threadSetting === undefined ? {} : { num_thread: Number(threadSetting) }),
+    };
     const response = await request(`${this.host}/api/generate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -67,7 +76,7 @@ export class OllamaProvider implements AIProvider {
         model: this.model,
         prompt,
         system,
-        ...(maxOutputTokens === undefined ? {} : { options: { num_predict: maxOutputTokens, ...(format ? { temperature: 0 } : {}) } }),
+        ...(Object.keys(options).length ? { options } : {}),
         ...(format ? { format } : {}),
         stream: false,
       }),

@@ -14,7 +14,7 @@ process.env.INTENTMAIL_CONTEXT_DIR = join(root, 'context');
 const originalFetch = globalThis.fetch;
 let remoteAttempts = 0;
 let interrupted = false;
-const localRequests: Array<{ path: string; status: number }> = [];
+const localRequests: Array<{ path: string; status: number; elapsedMs: number }> = [];
 let closeDatabase: (() => void) | undefined;
 const cancellation = new AbortController();
 process.once('SIGINT', () => { interrupted = true; cancellation.abort(); });
@@ -71,13 +71,14 @@ try {
     let origin: string;
     try { origin = new URL(target).origin; } catch { remoteAttempts++; throw new Error('Blocked non-URL model request'); }
     if (origin !== allowedOrigin) { remoteAttempts++; throw new Error('Blocked non-local model request'); }
-    const observation = { path: new URL(target).pathname, status: 0 };
+    const started = performance.now();
+    const observation = { path: new URL(target).pathname, status: 0, elapsedMs: 0 };
     localRequests.push(observation);
     const signal = init?.signal ? AbortSignal.any([init.signal, cancellation.signal]) : cancellation.signal;
     return originalFetch(input, { ...init, signal }).then(response => {
       observation.status = response.status;
       return response;
-    });
+    }).finally(() => { observation.elapsedMs = Math.round(performance.now() - started); });
   }) as typeof fetch;
 
   const cases = await access.withAccessToken(grant.token, async () => {
@@ -95,7 +96,7 @@ try {
     return results;
   });
 
-  if (!interrupted) console.log(JSON.stringify({ model, endpoint: allowedOrigin, cloudProvidersAllowed: [], remoteRequestAttempts: remoteAttempts, localRequests, cases }, null, 2));
+  if (!interrupted) console.log(JSON.stringify({ model, generationThreads: process.env.INTENTMAIL_OLLAMA_THREADS ?? 'automatic', endpoint: allowedOrigin, cloudProvidersAllowed: [], remoteRequestAttempts: remoteAttempts, localRequests, cases }, null, 2));
 } finally {
   globalThis.fetch = originalFetch;
   closeDatabase?.();
