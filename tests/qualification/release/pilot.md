@@ -27,3 +27,15 @@ For a whole-mailbox Gmail pilot, capture the local half of each comparison from 
 Use `mailbox-including-spam-trash` when that matches the enrolled collector. Check exit status before using the receipt. The read transaction captures present Gmail mailbox message IDs and the durable sync time from one archive snapshot. Partial coverage, quarantine, disconnection, a pending purge or an unknown or future sync time yields no catch-up timestamp. Pair the receipt with a separately collected Gmail message-ID inventory for the same account, scope and cutoff. The receipt alone cannot establish provider health or message parity.
 
 For an enrolled Gmail archive, append `--compare-provider` to the observation command to capture both inventories together. This requires the archive OAuth configuration, a currently usable access token and the enrolled archive consent. The command opens SQLite read-only, including in this mode. A required token refresh that needs persistence must be handled by the regular collector. The comparison checks the provider account identity, enumerates every page, and requires the Gmail history ID to remain stable through the local read. Discard failed attempts and retry within the same interval. A changed mailbox or failed observation does not qualify as a provider outage. Copy `at`, `caughtUpAt`, `archiveIds` and `providerIds` from a successful private receipt into the scorer observation and record interventions and documented explanations separately.
+
+### Search parity on a live IMAP mailbox
+
+For the separate search gate, collect at least 20 distinct, equivalent live IMAP and MCP queries on an authorized account. Cover sender, recipient, subject, body and date-range searches across INBOX and Sent. Record the exact selected folder and its role, a stable UIDVALIDITY, the complete IMAP SEARCH UID set, and the present source UIDs for that folder and epoch from every MCP result page. Measure MCP elapsed milliseconds through the final page. Repeat observations if the mailbox changes during the pair. Retain the paired query definitions, timing and content-free log checks privately. A historical archive without its live mailbox cannot supply the provider reading.
+
+Each private JSONL row uses this shape (invented values):
+
+```json
+{"account":1,"folder":"INBOX","role":"inbox","category":"subject","query":"subject:synthetic","uidValidity":7,"archiveUidValidity":7,"providerUids":[12],"archiveUids":[12],"mcpMs":25}
+```
+
+Run `python3 tests/qualification/release/score-search-parity.py /private/pilot/paired-searches.jsonl`. The aggregate counts missing and additional identities separately. Inspect additional hits for query-semantic differences before accepting parity. A numerical pass requires zero missing provider hits, median latency below 500 ms, and a nonempty live result in each category and folder role. Independently verify the query mapping, account and log redaction before release signoff.
