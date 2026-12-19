@@ -630,3 +630,31 @@ describe('folder-scoped Graph archive qualification', () => {
     expect(await pollOutlookAccounts()).toMatchObject({ polled: 1, errors: [] }); expect(f.job().state.phase).toBe('ready'); expect(f.email('two')).not.toBeNull();
   });
 });
+
+it('collects from the scoped OAuth timer entry point and resumes a second activation', async () => {
+  const { collectOAuthAccount } = await import('../../cli/commands/oauth-sync.js');
+  const f = fixture([message('timer-message')]);
+  const other = fixture([]);
+  const tokenFile = join(root, 'timer.token');
+  const secretFile = join(root, 'timer.secret');
+  writeFileSync(tokenFile, f.grant.token, { mode: 0o600 });
+  writeFileSync(secretFile, 'synthetic-only', { mode: 0o400 });
+  const originalTokenFile = process.env.INTENTMAIL_ACCESS_TOKEN_FILE;
+  const originalSecretFile = process.env.OUTLOOK_CLIENT_SECRET_FILE;
+  process.env.INTENTMAIL_ACCESS_TOKEN_FILE = tokenFile;
+  process.env.OUTLOOK_CLIENT_SECRET_FILE = secretFile;
+  try {
+    await expect(collectOAuthAccount(other.account.id)).rejects.toThrow();
+    await collectOAuthAccount(f.account.id);
+    await collectOAuthAccount(f.account.id);
+    await initDatabase();
+    expect(f.email('timer-message')).toBeTruthy();
+    expect(other.email('timer-message')).toBeNull();
+  } finally {
+    if (originalTokenFile === undefined) delete process.env.INTENTMAIL_ACCESS_TOKEN_FILE;
+    else process.env.INTENTMAIL_ACCESS_TOKEN_FILE = originalTokenFile;
+    if (originalSecretFile === undefined) delete process.env.OUTLOOK_CLIENT_SECRET_FILE;
+    else process.env.OUTLOOK_CLIENT_SECRET_FILE = originalSecretFile;
+    await initDatabase();
+  }
+});

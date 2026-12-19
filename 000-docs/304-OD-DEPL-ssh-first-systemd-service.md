@@ -33,3 +33,16 @@ Uninstall by stopping and disabling configured account instances, removing the u
 On a disposable Ubuntu 24.04 guest, the enabled collector archived a synthetic Dovecot message, survived a full guest restart with a different kernel boot ID, retained the first message’s local archive ID, and advanced the INBOX cursor to UID 2 when a second message arrived. [Guest reboot qualification](https://github.com/jeremylongshore/intent-mail/actions/runs/50436755338/job/155623123105)
 
 The separate hosted lifecycle run exercised installation twice, continued collection after SSH logout, repeated SIGTERM and fatal process termination, detached-worker cleanup, isolated service credentials and archive retention after uninstall. Production mailbox onboarding and offsite backup require separate verification. [Service lifecycle qualification](https://github.com/jeremylongshore/intent-mail/actions/runs/50436755338/job/155623122726)
+
+## Gmail and Microsoft Graph
+
+For an enrolled OAuth account, install the release and units with the same dedicated service identity and archive directory described above. Complete read-only provider consent, archive approval and key provisioning first. Give each account its own read/sync grant. Under the root-only `/etc/intentmail/credentials` directory, provision the following files with mode `0600`. Replace `N` with the local account ID.
+
+| File | Contents |
+| --- | --- |
+| `account-N.token` | IntentMail bearer token restricted to account N |
+| `master.key` | Key for the service archive |
+| `account-N.oauth.env` | `GMAIL_CLIENT_ID=…` or `OUTLOOK_CLIENT_ID=…`; optionally `OUTLOOK_TENANT_ID=…` for a tenant-specific registration |
+| `account-N.client-secret` | Client secret for that account's provider application |
+
+Run `systemctl enable --now intentmail-oauth@N.timer`. Inspect `systemctl list-timers 'intentmail-oauth@*'` and `journalctl -u intentmail-oauth@N.service`. Each activation runs `intentmail sync collect-oauth N` once, commits bounded progress and exits. The timer schedules another attempt five minutes after the service stops. A failed activation is visible in the journal. Existing provider retry deadlines and account leases remain in force. Stop and disable the timer before maintenance and stop any active service instance. The installer leaves all timers disabled until the operator enables an enrolled account.

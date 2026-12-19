@@ -97,14 +97,8 @@ Use mail_watch_status to check expiration and mail_watch_stop to disable.`,
       };
     }
 
-    // Outlook has no self-hostable push: Graph change-notifications need a
-    // public HTTPS endpoint + 3-day renewal. Instead, the sync daemon
-    // delta-polls every active Outlook account automatically. "Starting a
-    // watch" for Outlook is therefore informational — it confirms the account
-    // is eligible for delta-polling (it must have run an initial mail_sync to
-    // obtain a deltaToken).
+    // Polling is configured by the operator on the collector host.
     if (account.provider === EmailProvider.OUTLOOK) {
-      const hasDelta = Boolean(account.delta_token);
       return {
         content: [{
           type: 'text' as const,
@@ -112,9 +106,7 @@ Use mail_watch_status to check expiration and mail_watch_stop to disable.`,
             success: true,
             accountId: input.accountId,
             email: account.email,
-            error: hasDelta
-              ? 'Outlook uses delta-polling, not push. This account is delta-polled automatically while the sync daemon runs (intentmail serve / startDaemon).'
-              : 'Outlook uses delta-polling, not push. Run mail_sync once to establish a deltaToken; the daemon will then delta-poll this account automatically.',
+            error: `Outlook uses delta-polling. Run mail_sync for one batch or enable intentmail-oauth@${input.accountId}.timer on the configured collector host for continuous collection.`,
           }, null, 2),
         }],
       };
