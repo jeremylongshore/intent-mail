@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, fork } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir, cpus, availableParallelism, totalmem } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,6 +24,17 @@ type Writer = { commits: number[]; maxRssKiB: number };
 function p95(values: number[]) {
   const sorted = values.slice().sort((a,b) => a-b);
   return sorted[Math.ceil(sorted.length*0.95)-1];
+}
+function linuxMemoryScope() {
+  if (process.platform !== 'linux') return null;
+  const relative = readFileSync('/proc/self/cgroup','utf8').split('\n').find(line => line.startsWith('0::'))?.slice(3);
+  if (!relative) return null;
+  const directory = join('/sys/fs/cgroup',relative);
+  function value(file: string) {
+    try { return readFileSync(join(directory,file),'utf8').trim(); }
+    catch { return null; }
+  }
+  return { memoryMax:value('memory.max'), swapMax:value('memory.swap.max'), peakBytes:value('memory.peak') };
 }
 async function worker() {
   await initDatabase();
@@ -113,7 +124,7 @@ async function run() {
     assert.equal(new Set(samples.map(s=>s.index)).size,100);
     assert.ok(overlap>0,'No sync commits overlapped all four readers');
     console.log(JSON.stringify({ corpusCount:count,seed,corpusSha256:hash.digest('hex'),databaseBytes:dbBytes,buildMs,
-      cpu:cpus()[0]?.model,availableCpus:availableParallelism(),hostMemoryBytes:totalmem(),node:process.version,
+      cpu:cpus()[0]?.model,availableCpus:availableParallelism(),hostMemoryBytes:totalmem(),cgroup:linuxMemoryScope(),node:process.version,
       cacheState:'Fresh reader connections. Linux cache eviction requested for the clean synthetic DB immediately before concurrent work. Open connections may retain SQLite metadata pages.', cacheResidency,
       readers:readers.length,queries:samples.length,lookupRecallAt10:samples.filter(s=>s.hit).length/samples.length,
       exactFilterMatches:samples.filter(s=>s.exact).length,firstQueryMs:readers.map(r=>r.samples[0].latency),
