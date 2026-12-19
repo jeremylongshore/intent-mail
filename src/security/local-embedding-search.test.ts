@@ -68,4 +68,15 @@ it('indexes only authorized messages, reuses vectors, refreshes edits, and remov
   expect(inputs).toEqual([]);
   await expect(rebuild()).rejects.toThrow('Pinned embedding model unavailable');
   expect(db.prepare('SELECT vector FROM message_embeddings WHERE email_id=1').pluck().get()).toEqual(restored);
+
+  // Reopen the archive as on a platform without a compatible native extension.
+  closeDatabase();
+  await initDatabase();
+  const unavailable = vi.spyOn(getDatabase(), 'loadExtension').mockImplementation(() => { throw new Error('unsupported platform'); });
+  digest = '1b226e2802dbb772b5fc32a58f103ca1804ef7501331012de126ab22f67475ef';
+  try {
+    expect((await search()).results.map(row => row.email.id)).toEqual([1]);
+    expect((await search()).results.map(row => row.email.id)).toEqual([1]);
+    expect(unavailable).toHaveBeenCalledTimes(1);
+  } finally { unavailable.mockRestore(); }
 });
