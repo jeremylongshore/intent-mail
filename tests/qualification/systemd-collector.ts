@@ -77,7 +77,6 @@ try {
     assert.equal(sudo('systemctl', 'show', '--value', '-p', 'MainPID', unit), '0');
   }
   // Kill only the main process. systemd must reap its detached child and start a fresh collector.
-  sudo('systemctl', 'reset-failed', unit);
   sudo('systemctl', 'start', unit);
   const property = (name: string) => sudo('systemctl', 'show', '--value', '-p', name, unit);
   const workerFile = state + '/qualification-worker.pid';
