@@ -487,6 +487,20 @@ migrations.push({version:33,name:'bind_provider_reviews_to_submissions',checksum
 ALTER TABLE draft_review_versions ADD COLUMN submission_digest TEXT;
 `});
 
+migrations.push({ version: 34, name: 'completed_local_rule_batches', checksum: '', up: `
+ALTER TABLE rules ADD COLUMN review_revision INTEGER NOT NULL DEFAULT 1;
+CREATE TRIGGER rules_revision_after_edit
+AFTER UPDATE OF account_id, name, description, trigger, conditions, actions, is_active ON rules
+BEGIN
+  UPDATE rules SET review_revision = OLD.review_revision + 1 WHERE id = NEW.id;
+END;
+CREATE TABLE completed_rule_batches (
+  preview_id TEXT PRIMARY KEY CHECK(length(preview_id)=64),
+  account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  completed_at INTEGER NOT NULL
+);
+` });
+
 // Calculate checksums for all migrations
 migrations.forEach((migration) => {
   migration.checksum = calculateChecksum(migration.up);
