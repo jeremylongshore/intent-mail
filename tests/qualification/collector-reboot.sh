@@ -3,6 +3,12 @@
 set -euo pipefail
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]
 vm="intentmail-reboot-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+# snap install can finish before multipassd has generated its local certificate.
+for _ in {1..60}; do
+  if multipass list >/dev/null 2>&1; then break; fi
+  sleep 2
+done
+multipass list
 multipass launch 24.04 --name "$vm" --cpus 2 --memory 3G --disk 12G --timeout 360
 trap 'multipass delete --purge "$vm"' EXIT
 guest() { multipass exec "$vm" -- "$@"; }
