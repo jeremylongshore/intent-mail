@@ -463,6 +463,20 @@ migrations.push({ version: 26, name: 'bounded_attachment_text_index', checksum: 
 migrations.push({ version: 27, name: 'content_free_provider_action_receipts', checksum: '', up: PROVIDER_ACTION_RECEIPTS_SCHEMA });
 migrations.push({ version: 28, name: 'grant_scoped_saved_archive_searches', checksum: '', up: SAVED_SEARCHES_SCHEMA });
 
+migrations.push({ version: 29, name: 'completed_local_rule_batches', checksum: '', up: `
+ALTER TABLE rules ADD COLUMN review_revision INTEGER NOT NULL DEFAULT 1;
+CREATE TRIGGER rules_revision_after_edit
+AFTER UPDATE OF account_id, name, description, trigger, conditions, actions, is_active ON rules
+BEGIN
+  UPDATE rules SET review_revision = OLD.review_revision + 1 WHERE id = NEW.id;
+END;
+CREATE TABLE completed_rule_batches (
+  preview_id TEXT PRIMARY KEY CHECK(length(preview_id)=64),
+  account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  completed_at INTEGER NOT NULL
+);
+` });
+
 // Calculate checksums for all migrations
 migrations.forEach((migration) => {
   migration.checksum = calculateChecksum(migration.up);
