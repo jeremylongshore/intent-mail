@@ -253,13 +253,14 @@ export class ImapEmailConnector implements EmailConnector {
     return String(result.uid);
   }
 
-  async updateDraft(draftId: string, draft: EmailDraft): Promise<void> {
+  async updateDraft(draftId: string, draft: EmailDraft): Promise<string> {
     this.requireWrite();
     assertDraftFromIdentity(draft, this.userEmail);
     if (!/^[1-9]\d{0,9}$/.test(draftId) || Number(draftId) > 0xffffffff) throw new Error('Invalid draft UID');
     const successor = await this.createDraft(draft);
     if (successor === draftId) throw new Error('Unexpected replacement draft UID');
     await this.deleteDraft(draftId);
+    return successor;
   }
 
   async deleteDraft(draftId: string): Promise<void> {

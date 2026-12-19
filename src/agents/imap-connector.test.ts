@@ -85,7 +85,7 @@ describe('writable Gmail IMAP draft fixture', () => {
     const connector = new ImapEmailConnector();
     const append = vi.fn().mockResolvedValueOnce({ uid: 17 }).mockResolvedValueOnce({});
     const messageDelete = vi.fn();
-    Object.assign(connector, { client: { append, messageDelete }, config: { preset: 'gmail', readOnly: false },
+    Object.assign(connector, { client: { append, messageDelete, getMailboxLock: async () => ({ release: vi.fn() }) }, config: { preset: 'gmail', readOnly: false },
       userEmail: 'owner@example.invalid' });
     const draft = { to: [{ email: 'recipient@example.invalid' }], bcc: [{ email: 'blind@example.invalid' }],
       subject: 'Résumé 東京', body: 'Résumé =41', bodyHtml: '<p>東京</p>', replyToMessageId: '<parent@example.invalid>',
@@ -99,5 +99,8 @@ describe('writable Gmail IMAP draft fixture', () => {
     expect(parsed.attachments[0].content.toString()).toBe('abc');
     await expect(connector.updateDraft('17', draft)).rejects.toThrow('confirmed provider UID');
     expect(messageDelete).not.toHaveBeenCalled();
+    append.mockResolvedValueOnce({ uid: 18 });
+    await expect(connector.updateDraft('17', draft)).resolves.toBe('18');
+    expect(messageDelete).toHaveBeenCalledWith('17', { uid: true });
   });
 });
