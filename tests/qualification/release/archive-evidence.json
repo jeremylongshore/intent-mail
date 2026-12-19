@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "assessedAt": "2026-12-19T04:48:10.076870+00:00",
+  "assessedAt": "2026-12-19T06:27:18.505760+00:00",
   "sourceCommit": "835e4e1c8c3947d7910698143bc738d5485d5150",
   "releaseDecision": "hold",
   "scope": "Read-only archive on main. Proposed branch results have independent commit identifiers.",
@@ -148,13 +148,70 @@
           "sha256": "c3cbdd2cf1f8284b3d2b93ce1bcf72ec36803c3c0d44361b9756e85b92f89a3d"
         }
       ]
+    },
+    {
+      "pullRequest": 210,
+      "kind": "100,000-message synthetic retrieval qualification on Linux x64",
+      "files": [
+        {
+          "commit": "4a1b72984991c48c581ca42db69cf2dc594b1e3b",
+          "path": "tests/qualification/lookup-quality-100k.json",
+          "sha256": "0c46ddcece226ad829a3a5dcd1c568de7e1d69c5ab03cb026a672b0e3d1a94ea"
+        },
+        {
+          "commit": "4a1b72984991c48c581ca42db69cf2dc594b1e3b",
+          "path": "tests/qualification/notmuch-lookup-100k.json",
+          "sha256": "1631374e87a43a2f5c0a322f17f4de7db140bd0bc12ad48db7d9732e13da4705"
+        },
+        {
+          "commit": "4a1b72984991c48c581ca42db69cf2dc594b1e3b",
+          "path": "tests/qualification/hybrid-load-100k-overlap.json",
+          "sha256": "71fd5d669f44d356251d2873ffafb56c3fe66c74d546d98370f85818c9280d43"
+        },
+        {
+          "commit": "4a1b72984991c48c581ca42db69cf2dc594b1e3b",
+          "path": "tests/qualification/hybrid-load-100k.json",
+          "sha256": "198d890884c57421c3e3850d26c20ebfa367ba245aeb70f64c08a8fc2e615227"
+        },
+        {
+          "commit": "4a1b72984991c48c581ca42db69cf2dc594b1e3b",
+          "path": "tests/qualification/hybrid-load-100k-native.json",
+          "sha256": "b248d50811bbbac69b2e972f264d339b1b0692965ddcb2d2fec67d0844c3e6c5"
+        },
+        {
+          "commit": "4a1b72984991c48c581ca42db69cf2dc594b1e3b",
+          "path": "tests/qualification/hybrid-load-100k-native-repeat.json",
+          "sha256": "e888940d34093b5c86becf9c0d5025698e6bbfba324c1beb0e744cfa9034486c"
+        }
+      ],
+      "summary": {
+        "questions": 100,
+        "hybridRecallAt10": 1,
+        "lexicalDisjunctionRecallAt10": 0.8,
+        "notmuchDisjunctionRecallAt10": 0.26,
+        "hybridNdcgAt10": 0.8094698039170237,
+        "warmP95TargetMs": 2000,
+        "nativeWarmP95Ms": [
+          1740.5,
+          1906.0
+        ],
+        "previousWarmP95Ms": [
+          3126.9,
+          2874.4
+        ],
+        "readers": 4,
+        "archiveClientCpus": 4,
+        "archiveClientMemoryMaxBytes": 8589934592,
+        "inference": "Loopback model service outside the client memory limit"
+      }
     }
   ],
   "unmetGates": [
     "Seven-day unattended pilot with independently counted selected-message losses, observed freshness, exclusions and operator interventions",
     "Offsite encrypted restore with separately held keys and recorded pilot RPO/RTO",
-    "100k hybrid relevance and concurrent latency plus remaining retrieval and answer-quality gates",
+    "Live search parity against the current Workspace mailbox",
+    "Held-out answer accuracy and abstention with resolvable citations",
     "Qualification and integration of child Beads on the release revision"
   ],
-  "optionalWriteMode": "Separately tracked under intent-mail-0h8. No write-mode release qualification on this revision."
+  "optionalWriteMode": "Implementation qualified on synthetic sinks in PR #210. Write-mode enablement on the release revision remains pending."
 }
