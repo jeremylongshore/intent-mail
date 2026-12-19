@@ -10,6 +10,7 @@ const { initDatabase, getDatabase, closeDatabase } = await import('../storage/da
 const { runMigrations } = await import('../storage/migrations.js');
 const { issueAccessGrant, withAccessToken } = await import('./access.js');
 const { writeContentPolicy } = await import('./content-policy.js');
+const { rebuildLocalEmbeddings } = await import('../ai/local-embedding-search.js');
 const { semanticSearch } = await import('../ai/semantic-search.js');
 beforeAll(async () => { await initDatabase(); runMigrations(); });
 afterAll(() => { vi.unstubAllGlobals(); closeDatabase(); process.umask(mask); rmSync(root, {recursive:true,force:true}); });
@@ -51,8 +52,20 @@ it('indexes only authorized messages, reuses vectors, refreshes edits, and remov
   expect((await search()).results.map(row=>row.email.id)).toEqual([1]);
   expect(inputs).toEqual(['payment\nchanged','bill payable']);
   expect(db.prepare('SELECT email_id FROM message_embeddings').pluck().all()).toEqual([1]);
+  db.prepare("INSERT INTO message_embeddings VALUES(3,'foreign-fixture',zeroblob(1536))").run();
+  db.prepare('UPDATE message_embeddings SET vector=zeroblob(1536) WHERE email_id=1').run();
+  inputs.length = 0;
+  const rebuild = () => withAccessToken(grant.token, () => rebuildLocalEmbeddings(1));
+  expect(await rebuild()).toMatchObject({accountId:1,indexed:1});
+  expect(inputs).toEqual(['payment\nchanged']);
+  expect(db.prepare("SELECT model_digest FROM message_embeddings WHERE email_id=3").pluck().get()).toBe('foreign-fixture');
+  const restored = db.prepare('SELECT vector FROM message_embeddings WHERE email_id=1').pluck().get() as Buffer;
+  expect(restored.readFloatLE(0)).toBe(1);
+  await expect(withAccessToken(grant.token, () => rebuildLocalEmbeddings(2))).rejects.toThrow('Access denied');
   digest = 'other-model';
   inputs.length = 0;
   await expect(search()).rejects.toThrow('Pinned embedding model unavailable');
   expect(inputs).toEqual([]);
+  await expect(rebuild()).rejects.toThrow('Pinned embedding model unavailable');
+  expect(db.prepare('SELECT vector FROM message_embeddings WHERE email_id=1').pluck().get()).toEqual(restored);
 });

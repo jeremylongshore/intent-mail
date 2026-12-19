@@ -39,31 +39,44 @@ async function embed(inputs: string[], endpoint: string) {
   });
 }
 
+async function indexMessages(accountId: number, endpoint: string, rebuild: boolean) {
+  const db = getDatabase();
+  const content = "substr(subject,1,128) || char(10) || substr(COALESCE(body_text,''),1,384)";
+  const missing = rebuild ? '' : 'AND v.email_id IS NULL';
+  let indexed = 0;
+  const pending = db.prepare(`SELECT e.id, ${content} AS text FROM emails e
+    LEFT JOIN message_embeddings v ON v.email_id=e.id AND v.model_digest=?
+    WHERE e.account_id=? ${missing} AND e.id>? AND e.id<=? ORDER BY e.id LIMIT 8`);
+  const save = db.prepare(`INSERT OR REPLACE INTO message_embeddings(email_id,model_digest,vector)
+    SELECT id,?,? FROM emails WHERE account_id=? AND id=? AND ${content}=?`);
+  let after = 0;
+  const high = db.prepare('SELECT COALESCE(MAX(id),0) FROM emails WHERE account_id=?').pluck().get(accountId) as number;
+  while (after < high) {
+    const batch = (pending.all(digest, accountId, after, high) as Array<{ id: number; text: string }>);
+    if (!batch.length) break;
+    const embedded = await embed(batch.map(row => row.text), endpoint);
+    requireAccount(accountId);
+    db.transaction(() => batch.forEach((row,i) => {
+      const bytes = Buffer.alloc(384 * 4);
+      embedded[i].forEach((value,k) => bytes.writeFloatLE(value,k * 4));
+      indexed += save.run(digest, bytes, accountId, row.id, row.text).changes;
+    }))();
+    after = batch[batch.length - 1].id;
+  }
+  return { accountId, indexed, model: embeddingModel, modelDigest: digest };
+}
+
+/** Replace vectors only after each local inference batch succeeds. */
+export function rebuildLocalEmbeddings(accountId: number) {
+  return withAccount(accountId, () => indexMessages(accountId, embeddingPolicy().endpoint, true));
+}
+
 export function localEmbeddingSearch(query: string, accountId: number, limit: number, minRelevance: number): Promise<SemanticSearchResults> {
   return withAccount(accountId, async () => {
     const started = Date.now();
     const endpoint = embeddingPolicy().endpoint;
     const db = getDatabase();
-    const content = "substr(subject,1,128) || char(10) || substr(COALESCE(body_text,''),1,384)";
-    const pending = db.prepare(`SELECT e.id, ${content} AS text FROM emails e
-      LEFT JOIN message_embeddings v ON v.email_id=e.id AND v.model_digest=?
-      WHERE e.account_id=? AND v.email_id IS NULL AND e.id>? ORDER BY e.id LIMIT 8`);
-    const save = db.prepare(`INSERT OR REPLACE INTO message_embeddings(email_id,model_digest,vector)
-      SELECT id,?,? FROM emails WHERE account_id=? AND id=? AND ${content}=?`);
-    let after = 0;
-    const high = db.prepare('SELECT COALESCE(MAX(id),0) FROM emails WHERE account_id=?').pluck().get(accountId) as number;
-    while (after < high) {
-      const batch = (pending.all(digest, accountId, after) as Array<{ id: number; text: string }>).filter(row => row.id <= high);
-      if (!batch.length) break;
-      const embedded = await embed(batch.map(row => row.text), endpoint);
-      requireAccount(accountId);
-      db.transaction(() => batch.forEach((row,i) => {
-        const bytes = Buffer.alloc(384 * 4);
-        embedded[i].forEach((value,k) => bytes.writeFloatLE(value,k * 4));
-        save.run(digest, bytes, accountId, row.id, row.text);
-      }))();
-      after = batch[batch.length - 1].id;
-    }
+    await indexMessages(accountId, endpoint, false);
     const [q] = await embed([query], endpoint);
     requireAccount(accountId);
     const terms = query.match(/[\p{L}\p{N}]+/gu)?.slice(0,32) ?? [];
