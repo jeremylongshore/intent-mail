@@ -483,6 +483,10 @@ CREATE TABLE draft_mutation_generations (
 
 migrations.push({version:32,name:'reviewed_send_outbox',checksum:'',up:SEND_OUTBOX_SCHEMA});
 
+migrations.push({version:33,name:'bind_provider_reviews_to_submissions',checksum:'',up:`
+ALTER TABLE draft_review_versions ADD COLUMN submission_digest TEXT;
+`});
+
 // Calculate checksums for all migrations
 migrations.forEach((migration) => {
   migration.checksum = calculateChecksum(migration.up);

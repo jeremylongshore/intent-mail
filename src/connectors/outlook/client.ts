@@ -524,7 +524,18 @@ export class OutlookClient {
     const filter = "singleValueExtendedProperties/Any(ep: ep/id eq '" + SUBMISSION_PROPERTY + "' and ep/value eq '" + receipt + "')";
     const params = new URLSearchParams({'$select':'id','$filter':filter,'$top':'2'});
     const page = await this.request<GraphMessagesResponse>('/me/mailFolders/sentitems/messages?' + params);
-    return page.value.length === 1 && !page['@odata.nextLink'] ? page.value[0].id : undefined;
+    if (page.value.length || page['@odata.nextLink']) {
+      return page.value.length === 1 && !page['@odata.nextLink'] ? page.value[0].id : undefined;
+    }
+    params.set('$filter', "internetMessageId eq '<" + receipt + "@intentmail.invalid>'");
+    const mime = await this.request<GraphMessagesResponse>('/me/mailFolders/sentitems/messages?' + params);
+    return mime.value.length === 1 && !mime['@odata.nextLink'] ? mime.value[0].id : undefined;
+  }
+
+  async sendMime(raw: string): Promise<void> {
+    await this.request<void>('/me/sendMail',{
+      method:'POST',headers:{'Content-Type':'text/plain'},body:Buffer.from(raw).toString('base64'),
+    });
   }
 
   async sendMessage(message: {

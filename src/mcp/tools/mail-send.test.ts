@@ -12,7 +12,7 @@ import { mailSendTool } from './mail-send.js';
 const fake = vi.hoisted(() => ({
   provider: 'gmail',
   smtp:vi.fn(),
-  sendGmail: vi.fn(), sendOutlook: vi.fn(), factory: vi.fn(),
+  sendGmail: vi.fn(), sendOutlook: vi.fn(),sendMime:vi.fn(), factory: vi.fn(),
 }));
 vi.mock('nodemailer',()=>({createTransport:()=>({sendMail:fake.smtp,close:vi.fn()})}));
 vi.mock('../../storage/services/imap-profile.js',()=>({getImapProfile:()=>({connection:{
@@ -29,7 +29,7 @@ afterAll(() => db.close());
 beforeEach(() => {
   db.exec('DELETE FROM send_outbox');
   vi.clearAllMocks(); fake.provider = 'gmail';
-  fake.factory.mockImplementation(async () => ({ gmail: { sendMessage: fake.sendGmail }, outlook: { sendMessage: fake.sendOutlook } }));
+  fake.factory.mockImplementation(async () => ({ gmail: { sendMessage: fake.sendGmail }, outlook: { sendMessage: fake.sendOutlook, sendMime:fake.sendMime } }));
   fake.sendGmail.mockResolvedValue({ id: 'synthetic-sent-id', threadId: 'synthetic-thread' });
   fake.sendOutlook.mockResolvedValue(undefined);
 });
@@ -62,6 +62,18 @@ describe('authorized send contract', () => {
       if (attachments) expect(parsed.attachments[0].content.toString()).toBe('synthetic attachment');
     });
   }
+  it('preserves both MIME alternatives and the parent headers on an Outlook reply',async()=>{
+    fake.provider='outlook';
+    const result=await send({inReplyTo:'<parent@example.invalid>',references:'<root@example.invalid> <parent@example.invalid>',
+      bodyText:'Plain fixture',bodyHtml:'<p>HTML fixture</p>'});
+    expect(result.state).toBe('accepted');
+    const sent=await simpleParser(fake.sendMime.mock.calls[0][0]);
+    expect(sent.messageId).toBe('<'+result.approvalId+'@intentmail.invalid>');
+    expect(sent.inReplyTo).toBe('<parent@example.invalid>');
+    expect(sent.references).toEqual(['<root@example.invalid>','<parent@example.invalid>']);
+    expect(sent.text).toContain('Plain fixture');
+    expect(sent.html).toContain('HTML fixture');
+  });
   it('routes Outlook recipients, body and attachments through the selected account', async () => {
     fake.provider = 'outlook';
     const result = await send({ bodyHtml: '<p>Synthetic</p>', cc: [{ address: 'copy@example.invalid' }], bcc: [{ address: 'blind@example.invalid' }], attachments: [{ filename: 'fixture.txt', mimeType: 'text/plain', content: 'Zml4dHVyZQ==' }] });

@@ -1,3 +1,4 @@
+import { sendDigest } from '../storage/services/send-outbox.js';
 /** The CLI/chat-facing account-bound adapter over the same archive as MCP and HTTP. */
 import { type EmailConnector, type Email, type EmailDraft, type EmailThread, type EmailSearchOptions, type EmailSearchResult } from './email-connector.js';
 import { EmailFlag, type Email as StoredEmail } from '../types/email.js';
@@ -118,8 +119,9 @@ export class ArchiveEmailConnector implements EmailConnector {
       const result = JSON.parse((await mailSendTool.handler({ accountId: this.session.accountId, draftId, approvalId,
         to: draft.to.map(address), cc: draft.cc?.map(address), bcc: draft.bcc?.map(address), subject: draft.subject,
         bodyText: draft.body, bodyHtml: draft.bodyHtml, threadId: reply?.threadId ?? draft.threadId,
-        inReplyTo: reply?.rawHeaders?.['message-id'], references: reply?.references,
-        attachments: draft.attachments?.map(a => { if (!a.content) throw new Error('Attachment content is required'); return { filename: a.filename, mimeType: a.mimeType, content: a.content }; }),
+        from:draft.from, inReplyTo: reply?.rawHeaders?.['message-id'],
+        references: [reply?.references,reply?.rawHeaders?.['message-id']].filter(Boolean).join(' ') || undefined,
+        attachments: draft.attachments?.map(a => { if (!a.content) throw new Error('Attachment content is required'); return { filename: a.filename, mimeType: a.mimeType, content: a.content, contentId:a.id }; }),
       })).content[0].text) as { success: boolean; messageId?: string; approvalId?:string };
       if (result.success && !approvalId && result.approvalId) return result.approvalId;
       if (!result.success || !result.approvalId) throw new Error('Provider submission failed');
@@ -205,7 +207,9 @@ export class ArchiveEmailConnector implements EmailConnector {
           !(await matchesProviderDraft(snapshot.raw, reviewed, normalized.from, normalized.inReplyTo, normalized.references))) {
         throw new DraftReviewConflictError();
       }
-      return recordDraftReview(account.id, account.provider, id, reviewed, snapshot.revision, checkpoint);
+      const content = MailSendInputSchema.parse(normalized);
+      const digest = sendDigest(account.id,account.provider,normalized.from,content);
+      return recordDraftReview(account.id, account.provider, id, reviewed, snapshot.revision, checkpoint,digest);
     });
   }
   async updateDraft(id: string, draft: EmailDraft, expectedReviewVersion?: number): Promise<void> {

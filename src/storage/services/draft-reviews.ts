@@ -55,7 +55,7 @@ function advanceGeneration(accountId: number, provider: string, providerDraftId:
 }
 
 /** Create a new immutable review version and make every previous version stale. */
-export function recordDraftReview(accountId: number, provider: string, providerDraftId: string, draft: EmailDraft, revision: string, checkpoint: ReturnType<typeof draftReviewCheckpoint>): StoredDraftReview {
+export function recordDraftReview(accountId: number, provider: string, providerDraftId: string, draft: EmailDraft, revision: string, checkpoint: ReturnType<typeof draftReviewCheckpoint>, submissionDigest: string): StoredDraftReview {
   const scope = scoped(accountId, provider, providerDraftId);
   const providerRevision = z.string().min(1).max(2048).parse(revision);
   const digest = draftReviewDigest(draft);
@@ -70,9 +70,9 @@ export function recordDraftReview(accountId: number, provider: string, providerD
     const row: ReviewRow = { id: randomUUID(), account_id: scope.id, provider: scope.backend,
       provider_draft_id: scope.draftId, version: current.version + 1, digest, state: 'current', created_at: now };
     db.prepare(`INSERT INTO draft_review_versions
-      (id,account_id,provider,provider_draft_id,version,digest,state,created_at,invalidated_at,provider_revision)
-      VALUES(?,?,?,?,?,?,?,?,NULL,?)`)
-      .run(row.id,row.account_id,row.provider,row.provider_draft_id,row.version,row.digest,row.state,row.created_at,providerRevision);
+      (id,account_id,provider,provider_draft_id,version,digest,state,created_at,invalidated_at,provider_revision,submission_digest)
+      VALUES(?,?,?,?,?,?,?,?,NULL,?,?)`)
+      .run(row.id,row.account_id,row.provider,row.provider_draft_id,row.version,row.digest,row.state,row.created_at,providerRevision,submissionDigest);
     return fromRow(row);
   }).immediate();
 }

@@ -33,15 +33,29 @@ export function prepareSubmission(account: number, digest: string, draftKey = di
   }).immediate();
 }
 
+export function currentSubmissionReview(account: number, provider: string, reviewId: string, digest: string) {
+  requireAccount(account);
+  requireAccess('draft','send');
+  const row = getDatabase().prepare(`SELECT provider_draft_id,provider_revision FROM draft_review_versions
+    WHERE id=? AND account_id=? AND provider=? AND submission_digest=? AND state='current'`)
+    .get(reviewId,account,provider,digest) as {provider_draft_id:string;provider_revision:string}|undefined;
+  if (!row) throw diagnosticError('SEND_REVIEW_CONFLICT');
+  return row;
+}
+
 /** Commit ambiguity before giving any bytes to a transport. A crash leaves no replayable submission. */
-export function beginSubmission(account: number, digest: string, id: string) {
+export function beginSubmission(account: number, digest: string, id: string, binding?: {provider:string; reviewId:string; digest:string}) {
   requireAccount(account);
   const grant = requireAccess('send');
   const now = Date.now();
-  const changed = getDatabase().prepare(`UPDATE send_outbox SET state='unknown',attempted_at=?
-    WHERE id=? AND account_id=? AND grant_id=? AND digest=? AND state='review' AND expires_at>?`)
-    .run(now,id,account,grant.id,digest,now);
-  if (changed.changes !== 1) throw diagnosticError('SEND_REVIEW_CONFLICT');
+  const db = getDatabase();
+  db.transaction(() => {
+    if (binding) currentSubmissionReview(account,binding.provider,binding.reviewId,binding.digest);
+    const changed = db.prepare(`UPDATE send_outbox SET state='unknown',attempted_at=?
+      WHERE id=? AND account_id=? AND grant_id=? AND digest=? AND state='review' AND expires_at>?`)
+      .run(now,id,account,grant.id,digest,now);
+    if (changed.changes !== 1) throw diagnosticError('SEND_REVIEW_CONFLICT');
+  }).immediate();
 }
 
 export function acceptSubmission(account: number, id: string, sentCopyId?: string) {

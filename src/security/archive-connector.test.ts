@@ -6,13 +6,13 @@ import { simpleParser } from 'mailparser';
 const root = mkdtempSync(join(tmpdir(), 'intentmail-archive-connector-'));
 const mask = process.umask();
 process.env.INTENTMAIL_DB_PATH = join(root, 'mail.db');
-const effects = vi.hoisted(() => ({ labels: vi.fn(), trash: vi.fn(), snapshot: vi.fn(), createDraft: vi.fn(async () => 'draft-id'), updateDraft: vi.fn(), deleteDraft: vi.fn(), send: vi.fn(), outlookReply: vi.fn(async () => ({ id: 'outlook-reply-draft' })) }));
+const effects = vi.hoisted(() => ({ labels: vi.fn(), trash: vi.fn(), snapshot: vi.fn(), revision:vi.fn(), createDraft: vi.fn(async () => 'draft-id'), updateDraft: vi.fn(), deleteDraft: vi.fn(), send: vi.fn(), outlookReply: vi.fn(async () => ({ id: 'outlook-reply-draft' })) }));
 vi.mock('../connectors/provider-client.js', () => ({ getProviderClientForAccount: async (id: number) => id === 4
   ? ({ accountId: id, provider: 'outlook', outlook: { createReplyDraftMessage: effects.outlookReply } })
   : ({ accountId: id, provider: 'gmail', gmail: { verifiedDraftAlias: async (email: string) => {
     if (email !== 'verified@example.invalid') throw new Error('Draft From identity is not authorized for this account');
     return email;
-  }, getDraftSnapshot: effects.snapshot, modifyMessageLabels: effects.labels, trashMessage: effects.trash, createDraftMessage: effects.createDraft, updateDraftMessage: effects.updateDraft, deleteDraftMessage: effects.deleteDraft, sendMessage: effects.send } }) }));
+  }, getDraftRevision:effects.revision, getDraftSnapshot: effects.snapshot, modifyMessageLabels: effects.labels, trashMessage: effects.trash, createDraftMessage: effects.createDraft, updateDraftMessage: effects.updateDraft, deleteDraftMessage: effects.deleteDraft, sendMessage: effects.send } }) }));
 const { initDatabase, getDatabase, closeDatabase } = await import('../storage/database.js');
 const { runMigrations } = await import('../storage/migrations.js');
 const { issueAccessGrant, revokeAccessGrant } = await import('./access.js');
@@ -139,6 +139,61 @@ describe('callbacks over the scoped archive', () => {
     await expect(openArchiveConnector({ credentialFile: fileA, accountId: 2 })).rejects.toThrow('Access denied');
   });
 
+  it('submits only the exact envelope of a current saved draft review',async()=>{
+    const auth=credential([1],['read','draft','send']);
+    const writer=await openArchiveConnector({credentialFile:auth.file});
+    const draft={to:[{email:'recipient@example.invalid'}],subject:'Frozen subject',body:'Frozen body'};
+    const {mailSendTool}=await import('../mcp/tools/mail-send.js');
+    const {withAccessToken}=await import('./access.js');
+    const invoke=async(input:object)=>JSON.parse((await withAccessToken(auth.token,()=>mailSendTool.handler(input))).content[0].text);
+    providerCopy(draft.subject,draft.body);
+    const review=await writer.reviewDraft('submit-fixture',draft);
+    const fields={accountId:1,providerReviewId:review.id,to:[{address:draft.to[0].email}],subject:draft.subject,bodyText:draft.body};
+    effects.revision.mockResolvedValue('synthetic-revision');
+    const approval=await invoke(fields);
+    expect(approval.state).toBe('review');
+    expect((await invoke({...fields,to:[{address:'changed@example.invalid'}],approvalId:approval.approvalId})).success).toBe(false);
+    effects.revision.mockResolvedValueOnce('new-revision');
+    expect((await invoke({...fields,approvalId:approval.approvalId})).success).toBe(false);
+    const next=await writer.reviewDraft('submit-fixture',draft);
+    expect((await invoke({...fields,approvalId:approval.approvalId})).success).toBe(false);
+    expect(effects.send).not.toHaveBeenCalled();
+    const current={...fields,providerReviewId:next.id};
+    const confirmed=await invoke(current);
+    effects.send.mockResolvedValueOnce({id:'sent-fixture',labelIds:['SENT']});
+    expect((await invoke({...current,approvalId:confirmed.approvalId})).state).toBe('sent_copy');
+    expect((await invoke({...current,approvalId:confirmed.approvalId})).success).toBe(false);
+    expect(effects.send).toHaveBeenCalledTimes(1);
+    effects.send.mockClear();
+  });
+  it('binds a saved reply to its verified sender, thread, and exact reference headers',async()=>{
+    const auth=credential([1],['read','draft','send']);
+    const writer=await openArchiveConnector({credentialFile:auth.file});
+    const draft={from:'verified@example.invalid',to:[{email:'recipient@example.invalid'}],
+      subject:'Alias reply',body:'Fixture body',replyToMessageId:'11'};
+    await writer.createDraft(draft);
+    const raw=Buffer.from(effects.createDraft.mock.calls.at(-1)![0],'base64url');
+    effects.snapshot.mockResolvedValueOnce({revision:'alias-reply-version',threadId:'shared',raw});
+    const review=await writer.reviewDraft('alias-reply',draft);
+    effects.revision.mockResolvedValue('alias-reply-version');
+    const {mailSendTool}=await import('../mcp/tools/mail-send.js');
+    const {withAccessToken}=await import('./access.js');
+    const invoke=async(input:object)=>JSON.parse((await withAccessToken(auth.token,()=>mailSendTool.handler(input))).content[0].text);
+    const fields={providerReviewId:review.id,from:draft.from,to:[{address:draft.to[0].email}],subject:draft.subject,
+      bodyText:draft.body,threadId:'shared',inReplyTo:'<parent@example.invalid>',references:'<root@example.invalid> <parent@example.invalid>'};
+    const {approvalId}=await invoke(fields);
+    expect(approvalId).toBeTruthy();
+    for (const change of [{from:'a@example.invalid'},{references:'<different@example.invalid>'},{threadId:'different'}]) {
+      expect((await invoke({...fields,...change,approvalId})).success).toBe(false);
+    }
+    effects.send.mockResolvedValueOnce({id:'alias-sent',labelIds:['SENT']});
+    expect((await invoke({...fields,approvalId})).success).toBe(true);
+    const sent=await simpleParser(Buffer.from(effects.send.mock.calls.at(-1)![0],'base64url'));
+    expect(sent.from?.value[0].address).toBe(draft.from);
+    expect(sent.references).toEqual(['<root@example.invalid>','<parent@example.invalid>']);
+    expect(effects.send.mock.calls.at(-1)![1]).toBe('shared');
+    effects.send.mockClear();
+  });
   it('stores content-free review versions and invalidates them before draft edits', async () => {
     const writer = await openArchiveConnector({ credentialFile: ownerFile });
     const draft = { to: [{ email: 'recipient@example.invalid' }], subject: 'Synthetic review subject', body: 'Synthetic review body' };

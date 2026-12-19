@@ -61,7 +61,7 @@ describe('v0.5.1 account migration', () => {
     const manifest = JSON.parse(readFileSync(join(temp, 'migration-snapshots', snapshots[0]!), 'utf8')) as {
       fromVersion: number; toVersion: number; databaseSnapshot: string; integrity: string; scope: string;
     };
-    expect(manifest).toMatchObject({ fromVersion: 6, toVersion: 32, integrity: 'ok' });
+    expect(manifest).toMatchObject({ fromVersion: 6, toVersion: 33, integrity: 'ok' });
     expect(manifest.scope).toContain('database only');
     const backup = new Database(manifest.databaseSnapshot, { readonly: true, fileMustExist: true });
     try {
@@ -74,7 +74,7 @@ describe('v0.5.1 account migration', () => {
   it('preserves tokens, mail, references, custom objects, counters and historical checksums', () => {
     runMigrations();
     const db = getDatabase();
-    expect(getCurrentVersion()).toBe(32);
+    expect(getCurrentVersion()).toBe(33);
     expect(db.prepare('SELECT * FROM message_group_dirty').all()).toEqual([{ account_id: 1, email_id: 1 }]);
     expect(getMigrationHistory().slice(0, 6).map((m) => m.checksum)).toEqual(legacyChecksums);
     expect(db.prepare("SELECT rowid FROM emails_fts WHERE emails_fts MATCH 'Keep'").all()).toEqual([]);
