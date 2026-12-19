@@ -96,7 +96,7 @@ jobs:
           test "$(sudo -u intentmail sqlite3 -readonly /var/lib/intentmail/intentmail.db 'SELECT count(*) FROM emails')" = 3
       - name: Collector status on failure
         if: failure()
-        run: sudo journalctl -b -u intentmail-imap@1.service --no-pager -n 35
+        run: sudo journalctl -b -u intentmail-imap@1.service --no-pager -n 100
 
   lint-and-test:
     name: Lint, Type Check, and Test
