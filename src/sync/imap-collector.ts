@@ -77,6 +77,10 @@ export function startImapCollector(accountId: number, onResult: (result: ImapSyn
           ?? result.coverage.find(f => f.selected && f.status === 'complete')?.folderId;
         if (!folder) { await delay(interval, signal); continue; }
         requireIngestionPolicy(accountId);
+        if (!result.supportsIdle) {
+          await delay(Math.max(0, started + interval - Date.now()), signal);
+          continue;
+        }
         const watched = await withIdleSlot(accountId, signal, async idleSignal => {
           client = await connectImapSession(profile.connection, idleSignal);
           const abort = () => client?.close();
