@@ -17,3 +17,13 @@ python3 tests/qualification/release/score-pilot.py /private/pilot/observations.j
 ```
 
 The command emits aggregate JSON. Exit 0 means the supplied observations satisfy the numerical gates. Exit 2 means the window is incomplete or a gate was missed. Invalid input exits 1. The scorer requires a sample in every interval, a completed seven days, at least one healthy observation with a selected identity, zero unexplained missing observations, at least 99% healthy samples within two intervals, and at most one recovery intervention. Repeated missing IDs count once per affected observation. Verify account scope, inventory independence, exclusions and explanations against the private source receipts before signing off. Synthetic test runs exercise the scoring rules only.
+
+For a whole-mailbox Gmail pilot, capture the local half of each comparison from the built checkout. Set `INTENTMAIL_DB_PATH` and `INTENTMAIL_ACCESS_TOKEN_FILE` to the existing archive and its account-scoped read grant. In a private directory, use a fresh receipt filename for each observation.
+
+```sh
+(umask 077; set -C; node tests/qualification/release/observe-gmail-archive.mjs "$account_id" mailbox-excluding-spam-trash > "$receipt")
+```
+
+Use `mailbox-including-spam-trash` when that matches the enrolled collector. Check exit status before using the receipt. The read transaction captures present Gmail mailbox message IDs and the durable sync time from one archive snapshot. Partial coverage, quarantine, disconnection, a pending purge or an unknown or future sync time yields no catch-up timestamp. Pair the receipt with a separately collected Gmail message-ID inventory for the same account, scope and cutoff. The receipt alone cannot establish provider health or message parity.
+
+For an enrolled Gmail archive, append `--compare-provider` to the observation command to capture both inventories together. This requires the archive OAuth configuration, a currently usable access token and the enrolled archive consent. The command opens SQLite read-only, including in this mode. A required token refresh that needs persistence must be handled by the regular collector. The comparison checks the provider account identity, enumerates every page, and requires the Gmail history ID to remain stable through the local read. Discard failed attempts and retry within the same interval. A changed mailbox or failed observation does not qualify as a provider outage. Copy `at`, `caughtUpAt`, `archiveIds` and `providerIds` from a successful private receipt into the scorer observation and record interventions and documented explanations separately.
