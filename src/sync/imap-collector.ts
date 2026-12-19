@@ -78,7 +78,11 @@ export function startImapCollector(accountId: number, onResult: (result: ImapSyn
         if (!folder) { await delay(interval, signal); continue; }
         requireIngestionPolicy(accountId);
         if (!result.supportsIdle) {
-          await delay(Math.max(0, started + interval - Date.now()), signal);
+          // Reserve the observed sync duration for fetching and committing the next arrival.
+          // Cap the allowance so a slow server cannot drive a busy polling loop.
+          const elapsed = Date.now() - started;
+          const reserve = Math.min(interval / 2, elapsed);
+          await delay(Math.max(0, interval - elapsed - reserve), signal);
           continue;
         }
         const watched = await withIdleSlot(accountId, signal, async idleSignal => {
