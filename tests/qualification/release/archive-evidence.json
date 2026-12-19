@@ -146,8 +146,42 @@
           "commit": "bdc3d907a8f83ec7975639f239eddf22832ed446",
           "path": "000-docs/303-DR-GUID-consistent-private-archive-snapshots.md",
           "sha256": "c3cbdd2cf1f8284b3d2b93ce1bcf72ec36803c3c0d44361b9756e85b92f89a3d"
+        },
+        {
+          "commit": "986b3632e7aac770336ef1236409cb7ecfa1758e",
+          "path": "tests/qualification/encrypted-recovery.sh",
+          "sha256": "65542b6c16e9abd3ebc83211a28d2130389c004f429808ae535140fa49d5debe"
+        },
+        {
+          "commit": "986b3632e7aac770336ef1236409cb7ecfa1758e",
+          "path": "tests/qualification/systemd-collector.ts",
+          "sha256": "424401e448a939e8be0a2b27919616fc1d92398a669a02b105a63e9a5db617cb"
         }
-      ]
+      ],
+      "encryptedReplicaDrill": {
+        "job": "https://github.com/jeremylongshore/intent-mail/actions/runs/50455133666/job/155681879683",
+        "sourceCommit": "986b3632e7aac770336ef1236409cb7ecfa1758e",
+        "receipt": {
+          "state": "restored",
+          "snapshotTime": "2026-12-19T06:37:00.771Z",
+          "manifestSha256": "06f4f3812d4410831c0770d6950b50d5d3dbc8b2be569c640557e9fc38f9d2d4",
+          "databaseSha256": "b32c626993ec4b1baef8f8ccf0f97aa771c80ca6bcac0ab2744ff53512ee57a7",
+          "counts": {
+            "accounts": 1,
+            "messages": 4,
+            "folders": 2,
+            "cursors": 1
+          },
+          "blobs": 4,
+          "attachments": 0,
+          "elapsedMs": 21,
+          "ciphertextSha256": "eee0f33fef561466107ccabd91479819e7145878aa7fc9b5bc7a49c168288580",
+          "replicaLocation": "same-host synthetic copy",
+          "backupKeySource": "separate fixture key directory",
+          "resumedUid": 5,
+          "keySource": "separately installed synthetic systemd credentials"
+        }
+      }
     },
     {
       "pullRequest": 210,
@@ -203,6 +237,16 @@
         "archiveClientCpus": 4,
         "archiveClientMemoryMaxBytes": 8589934592,
         "inference": "Loopback model service outside the client memory limit"
+      },
+      "sbom": {
+        "path": "tests/qualification/release/sbom-pr210.cdx.json.gz",
+        "sha256": "4bd19411ec8f4426d0e84cb3db4fab715019d5b0126e2cbb087b5af1e873a561",
+        "lockfileSha256": "2a950c680709b6676cc25904421a1d277f0be9e7f0305903cd5a69b9ae9bf9f4",
+        "format": "CycloneDX 1.5",
+        "components": 961,
+        "command": "npm sbom --package-lock-only --sbom-format=cyclonedx --ignore-scripts",
+        "npm": "12.0.1",
+        "sourceCommit": "4a1b72984991c48c581ca42db69cf2dc594b1e3b"
       }
     }
   ],
