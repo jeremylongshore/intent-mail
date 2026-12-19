@@ -15,7 +15,7 @@ import { flagAction, markReadAction, archiveAction } from '../connectors/email-a
 import { getProviderClientForAccount } from '../connectors/provider-client.js';
 import { composeMessage, mailSendTool, MailSendInputSchema } from '../mcp/tools/mail-send.js';
 import { mailListLabelsTool } from '../mcp/tools/mail-list-labels.js';
-import { recordDraftReview, invalidateDraftReviewBeforeUpdate, markDraftReviewDeleted, type StoredDraftReview } from '../storage/services/draft-reviews.js';
+import { recordDraftReview, invalidateDraftReview, invalidateDraftReviewBeforeUpdate, markDraftReviewDeleted, type StoredDraftReview } from '../storage/services/draft-reviews.js';
 import { z } from 'zod';
 
 function localId(id: string): number {
@@ -192,9 +192,16 @@ export class ArchiveEmailConnector implements EmailConnector {
       const normalized = this.validatedDraft(account.id, draft);
       invalidateDraftReviewBeforeUpdate(account.id, account.provider, id, expectedReviewVersion);
       const client = await this.draftClient();
-      if (client.outlook) { await client.outlook.updateDraftMessage(id, this.graphDraft(normalized)); return; }
-      const raw = composeMessage(account.email, normalized);
-      await client.gmail!.updateDraftMessage(id, Buffer.from(raw).toString('base64url'));
+      try {
+        if (client.outlook) await client.outlook.updateDraftMessage(id, this.graphDraft(normalized));
+        else {
+          const raw = composeMessage(account.email, normalized);
+          await client.gmail!.updateDraftMessage(id, Buffer.from(raw).toString('base64url'));
+        }
+      } finally {
+        // A review recorded during the remote write cannot attest to its outcome.
+        invalidateDraftReview(account.id, account.provider, id);
+      }
     });
   }
   async deleteDraft(id: string, expectedReviewVersion?: number): Promise<void> {
@@ -203,8 +210,14 @@ export class ArchiveEmailConnector implements EmailConnector {
       if (!account) throw new AccessDeniedError();
       invalidateDraftReviewBeforeUpdate(account.id, account.provider, id, expectedReviewVersion);
       const client = await this.draftClient();
-      if (client.gmail) await client.gmail.deleteDraftMessage(id);
-      else await client.outlook!.deleteDraftMessage(id);
+      try {
+        if (client.gmail) await client.gmail.deleteDraftMessage(id);
+        else await client.outlook!.deleteDraftMessage(id);
+      } catch (error) {
+        // A transport failure can arrive after the provider applied the deletion.
+        invalidateDraftReview(account.id, account.provider, id);
+        throw error;
+      }
       markDraftReviewDeleted(account.id, account.provider, id);
     });
   }

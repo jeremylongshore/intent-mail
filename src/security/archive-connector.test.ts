@@ -154,6 +154,33 @@ describe('callbacks over the scoped archive', () => {
     expect(effects.updateDraft).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['updated', 'update-uncertain', 'delete-uncertain'] as const)(
+    'invalidates a review recorded while the provider mutation is pending (%s)', async outcome => {
+      const writer = await openArchiveConnector({ credentialFile: ownerFile });
+      const id = 'in-flight-' + outcome;
+      const draft = { to: [{ email: 'recipient@example.invalid' }], subject: 'Synthetic pending write', body: 'original' };
+      const first = await writer.reviewDraft(id, draft);
+      let entered!: () => void;
+      const pending = new Promise<void>(resolve => { entered = resolve; });
+      let finish!: () => void;
+      const response = new Promise<void>(resolve => { finish = resolve; });
+      const effect = outcome === 'delete-uncertain' ? effects.deleteDraft : effects.updateDraft;
+      effect.mockImplementationOnce(async () => {
+        entered();
+        await response;
+        if (outcome !== 'updated') throw new Error('Synthetic provider timeout');
+      });
+      const mutation = outcome === 'delete-uncertain' ? writer.deleteDraft(id, first.version)
+        : writer.updateDraft(id, { ...draft, body: 'replacement' }, first.version);
+      await pending;
+      const second = await writer.reviewDraft(id, draft);
+      finish();
+      if (outcome === 'updated') await mutation;
+      else await expect(mutation).rejects.toThrow('Synthetic provider timeout');
+      expect(await withConnectorAccess(writer, ['read', 'draft'], () =>
+        matchesCurrentDraftReview(1, 'gmail', id, second.version, draft))).toBe(false);
+    });
+
   it('creates Outlook reply drafts against the scoped provider message without sending', async () => {
     const outlook = await openArchiveConnector({ credentialFile: ownerOutlookFile });
     const id = await outlook.createDraft({ to: [{ email: 'sender@example.invalid' }], subject: 'Re: parent subject',
