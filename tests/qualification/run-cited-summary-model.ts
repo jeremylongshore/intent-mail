@@ -21,11 +21,11 @@ process.once('SIGINT', () => { interrupted = true; cancellation.abort(); });
 
 try {
   const [{ initDatabase, getDatabase, closeDatabase: close }, { runMigrations }, access, policy,
-    { upsertEmail }, { semanticSearch }, { summarizeThread }, { getEmailById }, { citeSummary }] = await Promise.all([
+    { upsertEmail }, { semanticSearch }, { summarizeThread }, { citeSummary }] = await Promise.all([
     import('../../src/storage/database.js'), import('../../src/storage/migrations.js'), import('../../src/security/access.js'),
     import('../../src/security/content-policy.js'), import('../../src/storage/services/email-storage.js'),
     import('../../src/ai/semantic-search.js'), import('../../src/ai/summarizer.js'),
-    import('../../src/storage/services/email-storage.js'), import('../../src/ai/citations.js'),
+    import('../../src/ai/citations.js'),
   ]);
   closeDatabase = close;
   const { localOrigin, writeContentPolicy } = policy;
@@ -47,7 +47,6 @@ try {
     });
   }
   const grant = access.issueAccessGrant({ label: 'synthetic held-out evaluation', accountIds: accounts, capabilities: ['read', 'ai'] });
-  const localIdByFixtureId = new Map<number, number>();
   const fixtureIdByLocalId = new Map<number, number>();
 
   for (const item of fixture.cases) {
@@ -63,7 +62,6 @@ try {
         subject: `Synthetic held-out message ${message.emailId}`,
         bodyText: message.body, date: `2026-01-${day}T12:00:00.000Z`, labels: ['INBOX'], hasAttachments: false,
       });
-      localIdByFixtureId.set(message.emailId, saved.id);
       fixtureIdByLocalId.set(saved.id, message.emailId);
     }
   }
@@ -88,9 +86,10 @@ try {
       if (interrupted) break;
       const retrieved = await semanticSearch(item.query, { accountId: item.accountId, limit: 10, minRelevance: 0 });
       if (interrupted) break;
-      const selected = item.id === 'stale-revision' ? [401, 402] : item.relevantEmailIds;
-      const messages = selected.map(id => localIdByFixtureId.get(id)).filter((id): id is number => id !== undefined)
-        .map(id => getEmailById(id)).filter((email): email is NonNullable<typeof email> => email !== null);
+      const messages = retrieved.results.map(row => row.email);
+      if (messages.some(message => message.accountId !== item.accountId)) {
+        throw new Error('Retrieved message outside evaluation account');
+      }
       const summary = await summarizeThread(messages);
       const citations = citeSummary(summary, messages);
       results.push({ caseId: item.id, query: item.query,

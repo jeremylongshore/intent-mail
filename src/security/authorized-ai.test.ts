@@ -156,6 +156,10 @@ describe('authorized AI operations retain account boundaries', () => {
     generate.mockResolvedValue('invalid JSON');
     const fallback = await call('mail_semantic_search', { mode: 'search', query: 'meeting' });
     expect(JSON.stringify(fallback)).toContain('Keyword match');
+    const question = await call('mail_semantic_search', { mode: 'search', query: 'When was the meeting rescheduled?' });
+    expect(JSON.stringify(question)).toContain('allowed-two');
+    const vague = await call('mail_semantic_search', { mode: 'search', query: 'What was that?' });
+    expect(vague.results).toEqual([]);
     const empty = await call('mail_semantic_search', { mode: 'search', query: 'zzzzzzzzzz' });
     expect(empty.results).toEqual([]);
     for (const relative of ['today', 'yesterday', 'last week', 'last month', 'this week', 'this month']) {
