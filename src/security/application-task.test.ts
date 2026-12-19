@@ -97,6 +97,49 @@ describe('application task wire contracts', () => {
     }
     expect(recorded).toHaveLength(tasks.length);
   });
+  it('answers a question only with verified excerpts of selected messages', async () => {
+    const tool = allTools.find(tool => tool.definition.name === 'mail_semantic_search')!;
+    const question = 'What is in the synthetic mail?';
+    const sentence = 'The synthetic payment was not approved.';
+    const setBody = (body: string) => getDatabase().prepare('UPDATE emails SET body_text=? WHERE id=11').run(body);
+    setBody(sentence);
+    let selected = { emailId: 11, quote: sentence };
+    outbound.mockImplementation(async (input, init) => {
+      expect(String(input)).toMatch(/^http:\/\/127\.0\.0\.1:11434\/api\//);
+      if (String(input).endsWith('/show')) return response('');
+      const { user } = unpack(String(init?.body));
+      expect(JSON.parse(user).data.question).toEqual(question);
+      expect(user).not.toContain('FORBIDDEN');
+      return response(JSON.stringify({ excerpts: [selected] }));
+    });
+    const ask = () => withAccessToken(token, async () => {
+      const result = await tool.handler({ mode: 'answer', accountId: 1, query: question });
+      return JSON.parse(result.content[0].text);
+    });
+    expect(await ask()).toMatchObject({ status: 'answered', citations: [{ claim: sentence, sources: [{ emailId: 11 }] }] });
+    const passage = sentence + ' A decision is pending.';
+    setBody(passage);
+    selected = { emailId: 11, quote: passage };
+    expect(await ask()).toMatchObject({ status: 'answered', citations: [{ claim: passage }] });
+    getDatabase().prepare("UPDATE emails SET body_text=NULL,snippet=? WHERE id=11").run(passage);
+    expect(await ask()).toMatchObject({ status: 'insufficient-evidence', citations: [] });
+    getDatabase().prepare("UPDATE emails SET body_text=?,snippet=NULL WHERE id=11").run(sentence);
+    selected = { emailId: 11, quote: 'approved.' };
+    expect(await ask()).toMatchObject({ status: 'insufficient-evidence', citations: [] });
+    const prefix = 'A sentence. '.repeat(124);
+    const clipped = 'x'.repeat(1500 - prefix.length);
+    setBody(prefix + clipped + ' continued.');
+    selected = { emailId: 11, quote: clipped };
+    expect(await ask()).toMatchObject({ status: 'insufficient-evidence', citations: [] });
+    setBody(sentence);
+    selected = { emailId: 21, quote: sentence };
+    expect(await ask()).toMatchObject({ status: 'insufficient-evidence', citations: [] });
+    selected = { emailId: 11, quote: 'invented quote' };
+    expect(await ask()).toMatchObject({ status: 'insufficient-evidence', citations: [] });
+    outbound.mockRejectedValue(new Error('offline'));
+    expect(await ask()).toMatchObject({ status: 'model-unavailable', citations: [] });
+    setBody(mailText);
+  });
   it('does not infer application authority from mail sender/subject and rejects invented tasks or roles', () => {
     for (const input of [{ kind: 'exec_command', data: { cmd: 'cat /private/secret' } },
       { ...tasks[0], system: HOSTILE_INSTRUCTION }, { kind: 'grammar', data: { draft: 'text', role: 'system' } }]) {
@@ -196,7 +239,11 @@ describe('real structured feature paths', () => {
   it('retains honest parser fallbacks without treating invalid output as executable instructions', async () => {
     outbound.mockImplementation(async () => response(HOSTILE_INSTRUCTION));
     await withAccessToken(token, async () => {
-      expect((await summary.summarizeEmail(getEmailById(11)!)).oneLiner).toBe('Unable to generate summary');
+      const tool = allTools.find(tool => tool.definition.name === 'mail_summarize')!;
+      const result = await tool.handler({ emailId: 11 });
+      expect(JSON.parse(result.content[0].text).summary).toMatchObject({
+        unavailable: true, oneLiner: 'Unable to generate summary', citations: [],
+      });
       expect((await triage.triageEmail(getEmailById(11)!)).confidence).toBe(0.3);
       expect(await compose.checkGrammar('teh')).toEqual([]);
     });

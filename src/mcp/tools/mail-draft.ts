@@ -104,6 +104,8 @@ const SuggestReplyInputSchema = z.object({
   mode: z.literal('suggest'),
   /** Thread ID to analyze */
   threadId: z.string(),
+  /** Required when the active grant can see multiple accounts. */
+  accountId: z.number().int().positive().optional(),
   /** Desired tone */
   tone: ToneSchema.default('professional'),
 });
@@ -228,6 +230,10 @@ Intents: reply, forward, followup, introduction, request, confirm, decline, info
           type: 'string',
           description: 'Thread ID to analyze (for suggest mode)',
         },
+        accountId: {
+          type: 'number',
+          description: 'Account containing this thread; required for multi-account grants',
+        },
         // Improve mode
         currentDraft: {
           type: 'string',
@@ -259,7 +265,7 @@ Intents: reply, forward, followup, introduction, request, confirm, decline, info
           if (input.replyToEmailId) {
             replyTo = await getEmailById(input.replyToEmailId);
             if (replyTo?.threadId) {
-              const threadEmails = await getEmailsByThreadId(replyTo.threadId);
+              const threadEmails = await getEmailsByThreadId(replyTo.threadId, replyTo.accountId);
               // Exclude the email we're replying to from context
               threadContext = threadEmails.filter(
                 (e) => e.id !== input.replyToEmailId
@@ -362,7 +368,7 @@ Intents: reply, forward, followup, introduction, request, confirm, decline, info
         }
 
         case 'suggest': {
-          const threadEmails = await getEmailsByThreadId(input.threadId);
+          const threadEmails = await getEmailsByThreadId(input.threadId, input.accountId);
           if (threadEmails.length === 0) {
             return {
               content: [

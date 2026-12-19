@@ -29,6 +29,7 @@ const { exportEmailsToParquet } = await import('../analytics/parquet-export.js')
 const { closeDuckDB, queryDuckDB } = await import('../analytics/duckdb.js');
 
 let readToken: string;
+let multiAccountToken: string;
 let writeToken: string;
 beforeAll(async () => {
   await initDatabase(); runMigrations(); initSyncMetricsTable();
@@ -51,6 +52,7 @@ beforeAll(async () => {
     INSERT INTO sync_metrics (account_id, provider, sync_type, duration_ms, success, error_message, synced_at) VALUES
     (1, 'gmail', 'delta', 1, 0, 'allowed failure', '2026-01-01'), (2, 'gmail', 'delta', 1, 0, 'forbidden failure', '2026-12-01');`);
   readToken = issueAccessGrant({ label: 'reader', accountIds: [1] }).token;
+  multiAccountToken = issueAccessGrant({ label: 'multi-account reader', accountIds: [1, 2] }).token;
   writeToken = issueAccessGrant({ label: 'writer', accountIds: [1], capabilities: ['read', 'write', 'export'] }).token;
 });
 afterAll(async () => {
@@ -83,6 +85,18 @@ describe('account scope before data retrieval', () => {
     expect(() => getAttachmentContent(121)).toThrow('Access denied');
     expect(getAttachmentsByEmailId(11).map(a => a.id)).toEqual([111]);
   }));
+  it('requires account selection before retrieving a colliding thread under a multi-account grant', async () => {
+    await expect(withAccessToken(multiAccountToken, () => getEmailsByThreadId('shared-thread')))
+      .rejects.toMatchObject({ code: 'ACCESS_DENIED' });
+    await withAccessToken(multiAccountToken, () => withAccount(1, () => {
+      expect(getEmailsByThreadId('shared-thread', 1).map(e => e.id)).toEqual([11, 12]);
+      expect(getThreadSize('shared-thread', 1)).toBe(2);
+    }));
+    await withAccessToken(multiAccountToken, () => withAccount(2, () => {
+      expect(getEmailsByThreadId('shared-thread', 2).map(e => e.id)).toEqual([21]);
+      expect(getThreadSize('shared-thread', 2)).toBe(1);
+    }));
+  });
   it('keeps discovery inside narrowed scopes and excludes disabled accounts', async () => {
     const { token } = issueAccessGrant({ label: 'discovery', accountIds: [1, 2] });
     await withAccessToken(token, async () => {

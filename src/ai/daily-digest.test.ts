@@ -15,6 +15,7 @@ const emails = [
   // Singleton newsletter.
   mkEmail({ id: 3, threadId: 'T3', subject: 'Weekly digest', date: '2026-06-23T06:00:00Z', read: false }),
 ];
+const cacheRows = new Map<number, string>();
 
 function mkEmail(o: { id: number; threadId: string; subject: string; date: string; read: boolean }) {
   return {
@@ -41,7 +42,18 @@ vi.mock('../storage/services/email-storage.js', () => ({
 }));
 
 vi.mock('../storage/purge-state.js', () => ({ archiveContentEpoch: () => 0 }));
-vi.mock('../storage/database.js', () => ({ getDatabase: () => ({ transaction: (operation: () => unknown) => operation }) }));
+vi.mock('../storage/database.js', () => ({ getDatabase: () => ({
+  transaction: (operation: () => unknown) => Object.assign(operation, { immediate: operation }),
+  prepare: (sql: string) => ({
+    get: (emailId: number) => sql.startsWith('SELECT payload')
+      ? (cacheRows.has(emailId) ? { payload: cacheRows.get(emailId)! } : undefined)
+      : { id: emailId },
+    run: (emailId: number, _updatedAt: string, payload?: string) => {
+      if (sql.startsWith('DELETE')) cacheRows.delete(emailId);
+      if (sql.startsWith('INSERT')) cacheRows.set(emailId, payload!);
+    },
+  }),
+}) }));
 
 // --- AI mocks ------------------------------------------------------------
 const triageById: Record<number, { priority: string; actionType: string }> = {
@@ -84,7 +96,10 @@ vi.mock('./summarizer.js', () => ({
 import { buildDailyDigest } from './daily-digest.js';
 import { summarizeThread, summarizeEmail } from './summarizer.js';
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks(); cacheRows.clear();
+  emails[0].updatedAt = emails[0].date; emails[1].updatedAt = emails[1].date; emails[2].updatedAt = emails[2].date;
+});
 
 describe('buildDailyDigest', () => {
   it('collapses threads, groups by category, ranks by priority, and computes stats', async () => {
@@ -102,11 +117,17 @@ describe('buildDailyDigest', () => {
     expect(acme.priorityRank).toBe(1);
     expect(acme.needsResponse).toBe(true);
     expect(acme.why).toBe('because 1');
+    expect(acme.citations).toContainEqual({ claim: 'thread summary', sources: [
+      { emailId: 1, accountId: 1, providerMessageId: 'PM-1', subject: 'Acme contract', date: '2026-06-23T09:00:00Z' },
+      { emailId: 2, accountId: 1, providerMessageId: 'PM-2', subject: 'Acme contract (earlier)', date: '2026-06-22T09:00:00Z' },
+    ] });
+    expect(acme.citations.every(citation => citation.sources.every(source => source.accountId === 1))).toBe(true);
 
     const news = allEmails.find((e) => e.emailId === 3)!;
     expect(news.collapsed).toBe(false);
     expect(news.category).toBe('newsletter');
     expect(news.actions).toContain('unsubscribe');
+    expect(news.citations.every(citation => citation.sources.map(source => source.emailId).join(',') === '3')).toBe(true);
 
     // Highest-priority group comes first.
     expect(digest.groups[0].emails[0].priorityRank).toBe(1);
@@ -122,9 +143,34 @@ describe('buildDailyDigest', () => {
     expect(summarizeEmail).toHaveBeenCalledTimes(1);
   });
 
+  it('retries unavailable summaries without citing the failure in the digest', async () => {
+    vi.mocked(summarizeThread).mockResolvedValueOnce({
+      unavailable: true, oneLiner: 'Unable to generate summary', keyPoints: ['Email content could not be analyzed'],
+      actionItems: [], sentiment: 'neutral', category: 'other',
+    });
+    const digest = await buildDailyDigest({ useCache: true });
+    const thread = digest.groups.flatMap(group => group.emails).find(entry => entry.emailId === 1)!;
+    expect(thread.citations.map(citation => citation.claim)).toEqual(['because 1']);
+    await buildDailyDigest({ useCache: true });
+    expect(summarizeThread).toHaveBeenCalledTimes(2);
+    expect(summarizeEmail).toHaveBeenCalledTimes(1);
+  });
+
   it('respects unreadOnly', async () => {
     const digest = await buildDailyDigest({ useCache: false, unreadOnly: true });
     // e2 is read but it is not a representative anyway; both reps are unread.
     expect(digest.stats.total).toBe(2);
+  });
+
+  it('invalidates a cached thread summary when a non-representative source changes', async () => {
+    await buildDailyDigest({ useCache: true });
+    expect(summarizeThread).toHaveBeenCalledTimes(1);
+    vi.clearAllMocks();
+
+    emails[1].updatedAt = '2026-06-24T09:00:00Z';
+    await buildDailyDigest({ useCache: true });
+
+    expect(summarizeThread).toHaveBeenCalledTimes(1);
+    expect(summarizeEmail).not.toHaveBeenCalled();
   });
 });

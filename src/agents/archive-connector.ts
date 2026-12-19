@@ -65,7 +65,7 @@ export class ArchiveEmailConnector implements EmailConnector {
   async getThread(id: string): Promise<EmailThread | null> {
     return this.read(() => {
       const messages = (id.startsWith('message:') ? [getEmailById(localId(id.slice(8)))!]
-        : getEmailsByThreadId(id)).map(asEmail);
+        : getEmailsByThreadId(id, this.session.accountId)).map(asEmail);
       if (!messages.length) return null;
       const participants = new Map(messages.flatMap(e => [e.from, ...e.to]).map(a => [a.email, a]));
       return { id, messages, subject: messages[0].subject, participants: [...participants.values()],

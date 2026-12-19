@@ -53,7 +53,7 @@ function evaluateCondition(email: Email, condition: RuleCondition): boolean {
       break;
     case RuleConditionField.THREAD_SIZE:
       // Count emails in the same thread
-      fieldValue = email.threadId ? getThreadSize(email.threadId) : 1;
+      fieldValue = email.threadId ? getThreadSize(email.threadId, email.accountId) : 1;
       break;
     case RuleConditionField.DATE:
       fieldValue = email.date;
