@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -29,6 +29,38 @@ beforeAll(async () => { await initDatabase(); runMigrations(); });
 afterAll(() => { closeDatabase(); process.umask(mask); rmSync(root, { recursive: true, force: true }); });
 
 describe('open-format original exports', () => {
+  it('restores the dev-server mixed-provider export into an empty archive', async () => {
+    const start = performance.now();
+    const fixture = new URL('../../tests/fixtures/mixed-provider-export/', import.meta.url);
+    const directory = join(EXPORTS_DIR, 'restore-fixture');
+    preparePrivateDirectory(join(directory, 'messages'));
+    const manifestBytes = readFileSync(new URL('manifest.json', fixture));
+    const manifest = JSON.parse(manifestBytes.toString()) as Awaited<ReturnType<typeof exportOpenArchive>>['manifest'];
+    expect(manifest.sources.map(source => source.provider)).toEqual(['gmail', 'outlook', 'imap']);
+    writePrivateFile(join(directory, 'manifest.json'), manifestBytes);
+    for (const source of manifest.sources) {
+      const file = source.file!;
+      expect(file).toMatch(/^messages\/[0-9]+-[0-9]+-[a-f0-9]{64}\.eml$/);
+      writePrivateFile(join(directory, file), readFileSync(new URL(file, fixture)));
+      expect(statSync(join(directory, file)).mode & 0o777).toBe(0o600);
+    }
+
+    const account = createAccount({ provider: EmailProvider.IMAP, email: 'restore@example.invalid' });
+    approveFixtureAccount(account.id);
+    const grant = issueAccessGrant({ label: 'synthetic restore', accountIds: [account.id], capabilities: ['read', 'sync'] });
+    await withAccessToken(grant.token, async () => {
+      expect(listSourceArchives(account.id).items).toHaveLength(0);
+      expect(await importOpenArchive(account.id, directory)).toMatchObject({ imported: 3, skipped: 0, errors: [] });
+      expect(await importOpenArchive(account.id, directory)).toMatchObject({ imported: 0, skipped: 3, errors: [] });
+      const hashes = listSourceArchives(account.id).items.map(item =>
+        createHash('sha256').update(readOriginal(account.id, item.id)).digest('hex'));
+      expect(hashes.sort()).toEqual(manifest.sources.map(source => source.sha256).sort());
+    });
+    expect(statSync(join(root, 'mail.db')).mode & 0o777).toBe(0o600);
+    console.info(JSON.stringify({ restore: 'mixed-provider-eml', verifiedOriginals: 3, duplicateSkips: 3,
+      databaseMode: '0600', inputMode: '0600', keySource: 'synthetic test environment', elapsedMs: Math.round(performance.now() - start) }));
+  });
+
   it('imports raw MIME samples exported by pinned external mail clients byte-for-byte', async () => {
     const destination = createAccount({ provider: EmailProvider.IMAP, email: 'vendor-fixture@example.invalid' });
     approveFixtureAccount(destination.id);
