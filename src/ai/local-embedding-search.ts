@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { endianness } from 'node:os';
+import { load as loadVectorExtension } from 'sqlite-vec';
 import { DisclosureDeniedError } from '../security/content-policy.js';
 import { embeddingPolicy, modelFetch } from '../security/model-transport.js';
 import { requireAccount, withAccount } from '../security/access.js';
@@ -37,6 +39,33 @@ async function embed(inputs: string[], endpoint: string) {
     if (!Number.isFinite(norm) || norm === 0) throw new Error('Invalid local embedding norm');
     return Float32Array.from(row, value => value / norm);
   });
+}
+
+const nativeRanking = new WeakMap<ReturnType<typeof getDatabase>, boolean>();
+
+function rankAccountVectors(accountId: number, query: Float32Array) {
+  const db = getDatabase();
+  let native = nativeRanking.get(db);
+  if (native === undefined) {
+    try {
+      loadVectorExtension(db);
+      native = endianness() === 'LE';
+    } catch {
+      // The pinned package ships native binaries only for supported platforms.
+      native = false;
+    }
+    nativeRanking.set(db, native);
+  }
+  const source = `FROM emails e JOIN message_embeddings v ON v.email_id=e.id
+    WHERE e.account_id=? AND v.model_digest=?`;
+  if (native) {
+    const vector = Buffer.from(query.buffer, query.byteOffset, query.byteLength);
+    return db.prepare(`SELECT e.id ${source} ORDER BY vec_distance_cosine(v.vector,?), e.id LIMIT 50`)
+      .pluck().all(accountId, digest, vector) as number[];
+  }
+  const rows = db.prepare(`SELECT e.id,v.vector AS embedding ${source}`).iterate(accountId, digest) as
+    Iterable<{ id: number; embedding: Buffer }>;
+  return closestMessages(query, rows, 50);
 }
 
 async function indexMessages(accountId: number, endpoint: string, rebuild: boolean) {
@@ -84,9 +113,7 @@ export function localEmbeddingSearch(query: string, accountId: number, limit: nu
       const lexical = terms.length ? db.prepare(`SELECT e.id FROM emails_fts JOIN emails e ON e.id=emails_fts.rowid
         WHERE emails_fts MATCH ? AND e.account_id=? ORDER BY rank,e.id LIMIT 50`).pluck()
         .all(terms.map(word => '"' + word + '"').join(' OR '), accountId) as number[] : [];
-      const rows = db.prepare(`SELECT e.id,v.vector AS embedding FROM emails e JOIN message_embeddings v ON v.email_id=e.id
-        WHERE e.account_id=? AND v.model_digest=?`).iterate(accountId,digest) as Iterable<{ id: number; embedding: Buffer }>;
-      const semantic = closestMessages(q,rows,50);
+      const semantic = rankAccountVectors(accountId, q);
       const ranked = fuseMessageRanks([lexical,semantic],50);
       const max = ranked[0]?.[1] ?? 1;
       const results = ranked.filter(([,score]) => score/max >= minRelevance).slice(0,limit).map(([id,score]) => {
