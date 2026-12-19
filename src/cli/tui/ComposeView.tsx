@@ -88,9 +88,11 @@ export function ComposeView({ useAI, replyTo, connector, onBack }: ComposeViewPr
           replyToMessageId: replyTo?.id,
           threadId: replyTo?.threadId,
         };
-        if (!connector.reviewSend) throw new Error('Reviewed submission unavailable for this connector');
         if (!approvalId) {
-          const id = await withConnectorAccess(connector, ['read','send'], () => connector.reviewSend!(draft,draftId));
+          const id = await withConnectorAccess(connector, ['read','send'], () => {
+            if (!connector.reviewSend) throw new Error('Reviewed submission unavailable for this connector');
+            return connector.reviewSend(draft,draftId);
+          });
           setApprovalId(id);
           setSending(false);
           return;
