@@ -96,6 +96,9 @@ jobs:
           fi
           sudo sh deploy/systemd/install.sh
           sudo sh deploy/systemd/install.sh
+          sudo apt-get update -qq
+          sudo apt-get install -y age
+          sudo install -m 0644 tests/qualification/encrypted-recovery.sh /opt/intentmail/
           sudo install -m 0644 tests/qualification/systemd-worker.cjs /opt/intentmail/
           sudo install -d /etc/systemd/system/intentmail-imap@1.service.d
           echo -e '[Service]\nEnvironment=NODE_OPTIONS=--require=/opt/intentmail/systemd-worker.cjs' | sudo tee /etc/systemd/system/intentmail-imap@1.service.d/qualification.conf

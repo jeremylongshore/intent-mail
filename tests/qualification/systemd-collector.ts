@@ -117,12 +117,20 @@ try {
   const cli = (databasePath: string, ...args: string[]) => sudo('-u', 'intentmail', 'env',
     'INTENTMAIL_DB_PATH=' + databasePath, '/usr/bin/node', '/opt/intentmail/dist/cli/index.js', 'archive', ...args);
   cli(db, 'snapshot', bundle);
+  const originalReceipt = JSON.parse(cli(join(recovery, 'unused.db'), 'verify-snapshot', bundle));
+  const decrypted = join(recovery, 'decrypted');
+  const envelope = join(recovery, 'envelope');
+  const ciphertextSha256 = sudo('-u', 'intentmail', 'bash', '/opt/intentmail/encrypted-recovery.sh',
+    bundle, envelope, decrypted);
+  assert.match(ciphertextSha256, /^[a-f0-9]{64}$/);
   // Remove the original state from the service's reach while preserving it for diagnosis.
   sudo('mv', state, join(scratch, 'original-state'));
+  sudo('mv', bundle, join(scratch, 'original-bundle'));
   sudo('install', '-d', '-m', '0700', '-o', 'intentmail', '-g', 'intentmail', state);
   const restored = join(state, 'restored');
   const restoredDb = join(restored, 'intentmail.db');
-  const receipt = JSON.parse(cli(join(recovery, 'unused.db'), 'restore-snapshot', bundle, restored));
+  const receipt = JSON.parse(cli(join(recovery, 'unused.db'), 'restore-snapshot', decrypted, restored));
+  assert.equal(receipt.manifestSha256, originalReceipt.manifestSha256);
   assert.equal(receipt.counts.messages, 4);
   const query = (sql: string) => sudo('-u', 'intentmail', 'sqlite3', '-readonly', restoredDb, sql);
   assert.equal(query('SELECT MIN(id) FROM emails'), originalId);
@@ -138,7 +146,8 @@ try {
   assert.equal(query(lastUid), '5');
   assert.equal(query('SELECT COUNT(*) FROM emails'), '5');
   assert.equal(query('SELECT MIN(id) FROM emails'), originalId);
-  console.log(JSON.stringify({ ...receipt, resumedUid: 5, keySource: 'separately installed synthetic systemd credentials' }));
+  console.log(JSON.stringify({ ...receipt, ciphertextSha256, replicaLocation: 'same-host synthetic copy',
+    backupKeySource: 'separate fixture key directory', resumedUid: 5, keySource: 'separately installed synthetic systemd credentials' }));
   console.log('Two abrupt main-process crashes restarted automatically, reaped detached children and resumed to UID 4.');
   console.log('Three start/SIGTERM cycles preserved INBOX UID progression 1,2,3 and the original local ID.');
 } finally {
@@ -146,6 +155,7 @@ try {
     admin.close();
     await server.close();
     if (existsSync(join(scratch, 'original-state'))) sudo('rm', '-rf', '--', join(scratch, 'original-state'));
+    if (existsSync(join(scratch, 'original-bundle'))) sudo('rm', '-rf', '--', join(scratch, 'original-bundle'));
     rmSync(scratch, { recursive: true, force: true });
   }
 }
