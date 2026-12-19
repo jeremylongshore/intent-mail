@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { createAccount, getAccountByEmail } from '../../storage/services/account-storage.js';
-import { EmailProvider } from '../../types/account.js';
+import { AccountBackend, EmailProvider } from '../../types/account.js';
 import { initDatabase, closeDatabase, getDatabase } from '../../storage/database.js';
 import { DB_PATH, BLOBS_DIR, INDEXES_DIR, EXPORTS_DIR } from '../../config.js';
 import { runMigrations } from '../../storage/migrations.js';
@@ -85,7 +85,7 @@ export async function registerImapAccount(path: string): Promise<{ accountId: nu
   await initDatabase(); runMigrations();
   try {
     const accountId = getDatabase().transaction(() => {
-      const account = getAccountByEmail(connection.user) ?? createAccount({ provider: EmailProvider.IMAP, email: connection.user });
+      const account = getAccountByEmail(connection.user, false, AccountBackend.IMAP) ?? createAccount({ provider: EmailProvider.IMAP, email: connection.user });
       saveImapProfile(account.id, connection, sync);
       return account.id;
     })();

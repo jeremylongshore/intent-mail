@@ -512,6 +512,45 @@ WHEN old.subject IS NOT new.subject OR old.body_text IS NOT new.body_text OR old
 BEGIN DELETE FROM message_embeddings WHERE email_id=new.id; END;
 ` });
 
+// Provider cutovers keep the historical and current collection streams independent.
+migrations.push({ version: 36, name: 'backend_scoped_mailbox_addresses', checksum: '', rebuildAccounts: true, up: `
+CREATE TABLE accounts_v36 (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  provider TEXT NOT NULL CHECK(provider IN ('gmail', 'outlook', 'imap')),
+  backend TEXT NOT NULL CHECK(backend IN ('gmail-api', 'microsoft-graph', 'imap')),
+  email TEXT NOT NULL,
+  display_name TEXT,
+  access_token TEXT,
+  refresh_token TEXT,
+  token_expires_at TEXT,
+  last_history_id TEXT,
+  delta_token TEXT,
+  last_sync_at TEXT,
+  is_active INTEGER NOT NULL DEFAULT 1 CHECK(is_active IN (0, 1)),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  watch_expiration TEXT,
+  watch_history_id TEXT,
+  push_enabled INTEGER DEFAULT 0,
+  token_enc_version INTEGER NOT NULL DEFAULT 0,
+  token_revision INTEGER NOT NULL DEFAULT 0,
+  sync_configuration_revision INTEGER NOT NULL DEFAULT 0,
+  UNIQUE(backend, email),
+  CHECK(backend = 'imap' OR (provider = 'gmail' AND backend = 'gmail-api')
+    OR (provider = 'outlook' AND backend = 'microsoft-graph'))
+);
+INSERT INTO accounts_v36 (
+  id, provider, backend, email, display_name, access_token, refresh_token, token_expires_at,
+  last_history_id, delta_token, last_sync_at, is_active, created_at, updated_at,
+  watch_expiration, watch_history_id, push_enabled, token_enc_version, token_revision, sync_configuration_revision
+) SELECT id, provider, backend, email, display_name, access_token, refresh_token, token_expires_at,
+  last_history_id, delta_token, last_sync_at, is_active, created_at, updated_at,
+  watch_expiration, watch_history_id, push_enabled, token_enc_version, token_revision, sync_configuration_revision
+  FROM accounts;
+DROP TABLE accounts;
+ALTER TABLE accounts_v36 RENAME TO accounts;
+` });
+
 // Calculate checksums for all migrations
 migrations.forEach((migration) => {
   migration.checksum = calculateChecksum(migration.up);
