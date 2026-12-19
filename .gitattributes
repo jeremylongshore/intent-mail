@@ -2,3 +2,4 @@
 # Use bd merge for beads JSONL files
 .beads/issues.jsonl merge=beads
 tests/fixtures/vendor-exports/*.eml -text whitespace=cr-at-eol
+tests/fixtures/mixed-provider-export/messages/*.eml -text whitespace=cr-at-eol
