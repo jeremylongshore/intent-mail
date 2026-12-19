@@ -161,3 +161,9 @@ an empty disclosure policy. Analytics OS/network-isolation tests remain required
 Run `npm run lint`, `npm run typecheck`, `npm run test:cov`, `npm run build` and
 `npm run build:web`; publication evidence belongs in the Bead, not in an assumed
 claim that this guide means the account or production host has been configured.
+
+## Local semantic search
+
+Add a `localEmbedding` field to the selected account's policy to use the pinned `all-minilm:latest` model for semantic search. The object takes `endpoint`, `model`, and `cloudDisabled` as in the local inference example. The generation model can be configured independently. The semantic search tool requires a grant with read and AI capabilities. Select the account explicitly when searching with a multi-account grant.
+
+On first search, IntentMail embeds the subject and beginning of the plain-text body of the account's archived messages in batches. Later searches embed new and edited mail. Subject, body, and account changes invalidate cached vectors, and deleting a message removes its vector. The SQLite archive includes these derived vectors in snapshots. Search combines the account's full-text and nearest-vector results using reciprocal rank fusion. Returned scores are relative to the top result for the query. The first search can take longer while it builds the index.

@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir, cpus } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
+import { closestMessages, fuseMessageRanks } from '../../src/ai/local-ranking.js';
 import { generateMessages } from '../../src/benchmarks/corpus.js';
 
 const model = 'all-minilm:latest';
@@ -65,14 +66,8 @@ try {
       const [q] = await embed([query]);
       const lexicalIds = lexicalQuery.pluck().all(query.split(' ').map(word => '"' + word + '"').join(' OR '), 1) as number[];
       const rows = db.prepare('SELECT id,embedding FROM vectors WHERE account=?').all(1) as Array<{ id: number; embedding: Buffer }>;
-      const semanticIds = rows.map(({id, embedding}) => {
-        let similarity = 0;
-        for (let k = 0; k < q.length; k++) similarity += q[k] * embedding.readFloatLE(k * 4);
-        return { id, similarity };
-      }).sort((a,b) => b.similarity - a.similarity || a.id - b.id).slice(0,50).map(r => r.id);
-      const scores = new Map<number, number>();
-      for (const list of [lexicalIds, semanticIds]) list.forEach((id,i) => scores.set(id,(scores.get(id) ?? 0) + 1 / (61+i)));
-      const top = [...scores].sort((a,b) => b[1]-a[1] || a[0]-b[0]).slice(0,10).map(([id]) => id);
+      const semanticIds = closestMessages(q, rows, 50);
+      const top = fuseMessageRanks([lexicalIds, semanticIds], 10).map(([id]) => id);
       assert.ok([...lexicalIds, ...semanticIds, ...top].every(id => corpus[id-1].accountId === 1));
       results.push({ topic, query, lexicalRelevantAt10: lexicalIds.slice(0,10).filter(id=>corpus[id-1].topic===topic).length,
         hybridRelevantAt10: top.filter(id=>corpus[id-1].topic===topic).length });
