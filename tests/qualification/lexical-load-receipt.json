@@ -3,30 +3,35 @@
   "seed": "lexical-100k-v1",
   "corpusSha256": "be2e2b2b7940634022c224fcbdfe735c36da636776b1b38673d10a169983cf7b",
   "databaseBytes": 57544704,
-  "buildMs": 16896.203097,
+  "buildMs": 17898.96409,
   "cpu": "AMD EPYC Processor (with IBPB)",
   "availableCpus": 4,
   "hostMemoryBytes": 25199169536,
   "node": "v22.23.1",
-  "cacheState": "Fresh process per reader. SQLite page cache starts empty. OS file cache remains warm from fixture creation.",
+  "cacheState": "Fresh reader connections. Linux cache eviction requested for the clean synthetic DB immediately before concurrent work. Open connections may retain SQLite metadata pages.",
+  "cacheResidency": {
+    "pages": 14049,
+    "residentBefore": 14049,
+    "residentAfter": 0
+  },
   "readers": 4,
   "queries": 100,
   "lookupRecallAt10": 1,
   "exactFilterMatches": 100,
   "firstQueryMs": [
-    171.73167299999977,
-    3168.525946,
-    2817.040715,
-    2587.651499
+    1443.853227,
+    1437.97989,
+    1432.9010110000002,
+    1433.485078
   ],
-  "warmP95Ms": 315.4746849999992,
-  "syncCommits": 6,
-  "commitsOverlappingAllReaders": 2,
+  "warmP95Ms": 135.18980800000008,
+  "syncCommits": 157,
+  "commitsOverlappingAllReaders": 146,
   "readerMaxRssKiB": [
-    108988,
-    106728,
-    105324,
-    105612
+    104156,
+    107512,
+    109060,
+    106932
   ],
-  "writerMaxRssKiB": 90084
+  "writerMaxRssKiB": 100592
 }

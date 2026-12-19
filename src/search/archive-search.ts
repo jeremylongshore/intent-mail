@@ -43,13 +43,17 @@ function readCursor(value: string, account: number, grant: string): { snapshot: 
 }
 /** Expired results cannot be read; lazy cleanup runs on every search request. */
 export function cleanupSearchSnapshots(): void {
-  getDatabase().prepare('DELETE FROM search_snapshots WHERE expires_at <= ? OR grant_id IN (SELECT id FROM access_grants WHERE revoked_at IS NOT NULL OR expires_at <= ?)')
-    .run(Date.now(), Date.now());
+  const db = getDatabase();
+  const stale = 'expires_at <= ? OR grant_id IN (SELECT id FROM access_grants WHERE revoked_at IS NOT NULL OR expires_at <= ?)';
+  const now = Date.now();
+  if (db.prepare('SELECT 1 FROM search_snapshots WHERE ' + stale + ' LIMIT 1').get(now, now)) {
+    db.prepare('DELETE FROM search_snapshots WHERE ' + stale).run(now, now);
+  }
 }
-function createSnapshot(input: ArchiveSearchInput, account: number, grant: string): Snapshot {
+function createSnapshot(input: ArchiveSearchInput, account: number, grant: string) {
   const compiled = compileSearch({ ...input, accountId: account, limit: input.limit ?? 50, offset: 0 });
   const db = getDatabase();
-  return db.transaction(() => {
+  const collect = db.transaction((probe: boolean) => {
     const count = db.prepare('SELECT COUNT(*) AS total, SUM(CASE WHEN grant_id=? THEN 1 ELSE 0 END) AS own, COALESCE(SUM(bytes),0) AS bytes FROM search_snapshots')
       .get(grant) as { total: number; own: number; bytes: number };
     if (count.total >= SNAPSHOT_LIMITS.total || count.own >= SNAPSHOT_LIMITS.perGrant) failure('Search snapshot capacity reached; retry after expiry');
@@ -59,13 +63,11 @@ function createSnapshot(input: ArchiveSearchInput, account: number, grant: strin
       FROM accounts WHERE id=?`).get(account);
     const snapshot: Snapshot = { id: randomBytes(16).toString('hex'), grant_id: grant, account_id: account, secret: randomBytes(32).toString('hex'),
       created_at: Date.now(), expires_at: Date.now() + SNAPSHOT_LIMITS.lifetimeMs, page_size: input.limit ?? 50, total: 0, freshness: JSON.stringify(freshness) };
-    db.prepare('INSERT INTO search_snapshots(id,grant_id,account_id,secret,created_at,expires_at,page_size,freshness) VALUES(?,?,?,?,?,?,?,?)')
-      .run(snapshot.id, grant, account, snapshot.secret, snapshot.created_at, snapshot.expires_at, snapshot.page_size, snapshot.freshness);
     // Metadata only. Oversized projections fail atomically, never truncate the matching set.
     const rows = db.prepare(`SELECT e.id,e.account_id,e.provider_message_id,e.thread_id,e.from_address,e.from_name,
       e.to_addresses,e.subject,substr(COALESCE(e.snippet,e.body_text,''),1,320) AS snippet,e.date,e.flags,e.labels,e.has_attachments
       FROM emails e WHERE ${compiled.whereClause} ORDER BY julianday(e.date) DESC,e.id DESC LIMIT ?`)
-      .iterate(...compiled.params, SNAPSHOT_LIMITS.rows + 1);
+      .iterate(...compiled.params, probe ? snapshot.page_size + 1 : SNAPSHOT_LIMITS.rows + 1);
     const sources = db.prepare(`SELECT s.folder_id AS folderId,f.display_name AS folderName,s.epoch,s.remote_id AS remoteId,s.present,
       c.revision AS cursorRevision,c.updated_at AS observedAt FROM message_sources s JOIN mail_folders f
       ON f.account_id=s.account_id AND f.folder_id=s.folder_id LEFT JOIN sync_cursors c ON c.account_id=s.account_id AND c.folder_id=s.folder_id
@@ -74,6 +76,7 @@ function createSnapshot(input: ArchiveSearchInput, account: number, grant: strin
     const archive = archiveId(); let bytes = 0;
     const buffered: { id: number; payload: string }[] = [];
     for (const raw of rows) {
+      if (probe && snapshot.total === snapshot.page_size) return null;
       if (snapshot.total >= SNAPSHOT_LIMITS.rows) failure('Search result budget exceeded; narrow the query');
       const r = raw as { id: number; provider_message_id: string; thread_id: string | null; from_address: string; from_name: string | null;
         to_addresses: string; subject: string; snippet: string; date: string; flags: string; labels: string; has_attachments: number };
@@ -91,31 +94,37 @@ function createSnapshot(input: ArchiveSearchInput, account: number, grant: strin
       if (snapshot.total % 128 === 0) { requireAccess('read'); requireAccount(account); }
       buffered.push({ id: r.id, payload }); snapshot.total++;
     }
+    if (probe) return { snapshot, inline: buffered.map(row => JSON.parse(row.payload) as SearchHit) };
+    db.prepare('INSERT INTO search_snapshots(id,grant_id,account_id,secret,created_at,expires_at,page_size,freshness) VALUES(?,?,?,?,?,?,?,?)')
+      .run(snapshot.id, grant, account, snapshot.secret, snapshot.created_at, snapshot.expires_at, snapshot.page_size, snapshot.freshness);
     // better-sqlite3 forbids writes while an iterator is active. The buffer is
     // bounded by the serialized metadata budget and is committed atomically.
     buffered.forEach((row, position) => insert.run(snapshot.id, position, row.id, row.payload));
     db.prepare('UPDATE search_snapshots SET total=?,bytes=? WHERE id=?').run(snapshot.total, bytes, snapshot.id);
     requireAccess('read'); requireAccount(account);
-    return snapshot;
-  }).immediate();
+    return { snapshot, inline: undefined };
+  });
+  // Read a one-page result in a single read transaction. A continuation needs
+  // a new writer transaction and must collect its entire result under that lock.
+  return collect(true) ?? collect.immediate(false)!;
 }
 export function searchArchivePage(args: ArchiveSearchInput): ArchiveSearchPage {
   const grant = requireAccess('read'); const account = requireAccount(args.accountId);
   const input = ArchiveSearchInputSchema.parse(args);
   cleanupSearchSnapshots();
-  let snapshot: Snapshot; let position: number;
+  let snapshot: Snapshot; let position: number; let inline: SearchHit[] | undefined;
   if (input.cursor) {
     if (Object.keys(input).some(key => !['cursor', 'accountId', 'limit'].includes(key))) failure('A cursor pins its original filters; send cursor and account only', 'INVALID_CURSOR');
     ({ snapshot, position } = readCursor(input.cursor, account, grant.id));
     if (input.limit !== undefined && input.limit !== snapshot.page_size) failure('A cursor pins its page size', 'INVALID_CURSOR');
-  } else { snapshot = createSnapshot(input, account, grant.id); position = input.offset ?? 0; }
+  } else { ({ snapshot, inline } = createSnapshot(input, account, grant.id)); position = input.offset ?? 0; }
   const archive = archiveId();
-  const rows = getDatabase().prepare('SELECT email_id,payload FROM search_snapshot_items WHERE snapshot_id=? AND position>=? ORDER BY position LIMIT ?')
+  const rows = inline ? [] : getDatabase().prepare('SELECT email_id,payload FROM search_snapshot_items WHERE snapshot_id=? AND position>=? ORDER BY position LIMIT ?')
     .all(snapshot.id, position, snapshot.page_size) as { email_id: number; payload: string | null }[];
-  const emails = rows.map(r => r.payload ? JSON.parse(r.payload) as SearchHit : { id: r.email_id, accountId: account, localRef: reference(archive, account, r.email_id), available: false });
-  const next = position + rows.length; const hasMore = next < snapshot.total;
+  const emails = inline ? inline.slice(position, position + snapshot.page_size) : rows.map(r => r.payload ? JSON.parse(r.payload) as SearchHit : { id: r.email_id, accountId: account, localRef: reference(archive, account, r.email_id), available: false });
+  const next = position + emails.length; const hasMore = next < snapshot.total;
   // A one-page response never hands out a continuation and needs no durable cache.
-  if (!input.cursor && !hasMore) getDatabase().prepare('DELETE FROM search_snapshots WHERE id=?').run(snapshot.id);
+  if (!inline && !input.cursor && !hasMore) getDatabase().prepare('DELETE FROM search_snapshots WHERE id=?').run(snapshot.id);
   requireAccess('read'); if (requireAccount(account) !== snapshot.account_id) throw new AccessDeniedError();
   return { schemaVersion: 1, emails, total: snapshot.total, hasMore, limit: snapshot.page_size, offset: position,
     snapshotId: snapshot.id, snapshotAt: new Date(snapshot.created_at).toISOString(), expiresAt: new Date(snapshot.expires_at).toISOString(),

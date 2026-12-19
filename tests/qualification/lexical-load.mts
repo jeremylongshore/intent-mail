@@ -1,6 +1,6 @@
 /** Four concurrent search clients and a fifth process applying synthetic mail upserts. */
 import assert from 'node:assert/strict';
-import { fork } from 'node:child_process';
+import { execFileSync, fork } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir, cpus, availableParallelism, totalmem } from 'node:os';
@@ -102,6 +102,8 @@ async function run() {
       child.once('exit',()=>reject(new Error('Worker exited before start')));
     })));
     await Promise.race([ready,allResults]);
+    const cacheProbe = fileURLToPath(new URL('./evict-fixture-cache.py', import.meta.url));
+    const cacheResidency = JSON.parse(execFileSync('python3', [cacheProbe, process.env.INTENTMAIL_DB_PATH!], { encoding:'utf8' }));
     children.forEach(child=>child.send('go'));
     const readers=await Promise.all(outcomes.slice(1)) as Reader[];
     children[0].send('stop');
@@ -112,7 +114,7 @@ async function run() {
     assert.ok(overlap>0,'No sync commits overlapped all four readers');
     console.log(JSON.stringify({ corpusCount:count,seed,corpusSha256:hash.digest('hex'),databaseBytes:dbBytes,buildMs,
       cpu:cpus()[0]?.model,availableCpus:availableParallelism(),hostMemoryBytes:totalmem(),node:process.version,
-      cacheState:'Fresh process per reader. SQLite page cache starts empty. OS file cache remains warm from fixture creation.',
+      cacheState:'Fresh reader connections. Linux cache eviction requested for the clean synthetic DB immediately before concurrent work. Open connections may retain SQLite metadata pages.', cacheResidency,
       readers:readers.length,queries:samples.length,lookupRecallAt10:samples.filter(s=>s.hit).length/samples.length,
       exactFilterMatches:samples.filter(s=>s.exact).length,firstQueryMs:readers.map(r=>r.samples[0].latency),
       warmP95Ms:p95(readers.flatMap(r=>r.samples.slice(1).map(s=>s.latency))),syncCommits:writer.commits.length,
