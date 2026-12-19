@@ -19,7 +19,7 @@ export interface ArchiveSnapshotManifest {
   database: { path: 'intentmail.db'; sha256: string; bytes: number; integrity: 'ok'; schemaVersion: number };
   blobs: Array<{ path: string; sha256: string; bytes: number }>;
   attachments: Array<{ id: number; path: string; sha256: string; bytes: number }>;
-  counts: { accounts: number; messages: number; folders: number; cursors: number };
+  counts: { accounts: number; messages: number; folders: number; cursors: number; attachmentRecords: number };
 }
 
 function writePrivate(path: string, bytes: Buffer): void {
@@ -157,6 +157,7 @@ export async function createArchiveSnapshot(target: string, options: { onProgres
           database: { path: 'intentmail.db', sha256: digest, bytes: database.bytes, integrity: 'ok',
             schemaVersion: (snapshot.prepare('SELECT COALESCE(MAX(version),0) AS version FROM migrations').get() as { version: number }).version },
           blobs, attachments, counts: {
+            attachmentRecords: snapshot.prepare('SELECT COUNT(*) FROM attachments').pluck().get() as number,
             accounts: (snapshot.prepare('SELECT COUNT(*) AS count FROM accounts').get() as { count: number }).count,
             messages: (snapshot.prepare('SELECT COUNT(*) AS count FROM emails').get() as { count: number }).count,
             folders: (snapshot.prepare('SELECT COUNT(*) AS count FROM mail_folders').get() as { count: number }).count,
@@ -186,7 +187,7 @@ const snapshotManifest = z.object({
   format: z.literal('intentmail-archive-snapshot-v1'), state: z.literal('complete'), createdAt: z.string().datetime(),
   database: artifact.extend({ path: z.literal('intentmail.db'), schemaVersion: natural, integrity: z.literal('ok') }),
   blobs: z.array(artifact), attachments: z.array(artifact.extend({ id: natural.positive() })),
-  counts: z.object({ accounts: natural, messages: natural, folders: natural, cursors: natural }),
+  counts: z.object({ accounts: natural, messages: natural, folders: natural, cursors: natural, attachmentRecords: natural.optional() }),
 });
 
 /** Verify a decrypted bundle without opening its database in place or accessing live state. */
@@ -214,6 +215,10 @@ function inspectSnapshot(directory: string, restoreTo?: string) {
       const tables = { accounts: 'accounts', messages: 'emails', folders: 'mail_folders', cursors: 'sync_cursors' } as const;
       for (const key of Object.keys(tables) as Array<keyof typeof tables>) {
         if (scalar(`SELECT COUNT(*) FROM ${tables[key]}`) !== manifest.counts[key]) throw new Error('Snapshot count mismatch');
+      }
+      const attachmentRecords = db.prepare('SELECT COUNT(*) FROM attachments').pluck().get() as number;
+      if (manifest.counts.attachmentRecords !== undefined && manifest.counts.attachmentRecords !== attachmentRecords) {
+        throw new Error('Snapshot attachment record count mismatch');
       }
       const verifyArtifact = (entry: z.infer<typeof artifact>, path: string, bytes: number | undefined, output?: string) => {
         if (entry.path !== path || entry.bytes !== bytes) throw new Error('Snapshot artifact reference mismatch');
@@ -256,7 +261,7 @@ function inspectSnapshot(directory: string, restoreTo?: string) {
         }
       }
       return { state: restoreTo ? 'restored' : 'verified', snapshotTime: manifest.createdAt, manifestSha256: createHash('sha256').update(encoded).digest('hex'),
-        databaseSha256: copied.sha256, counts: manifest.counts, blobs: manifest.blobs.length, attachments: manifest.attachments.length,
+        databaseSha256: copied.sha256, counts: { ...manifest.counts, attachmentRecords }, blobs: manifest.blobs.length, attachments: manifest.attachments.length,
         elapsedMs: Math.ceil(performance.now() - started) };
     } finally { db.close(); }
   } finally { rmSync(temp, { recursive: true, force: true }); }

@@ -41,6 +41,8 @@ beforeAll(async () => {
   writePrivateFile(attachmentPath, attachmentBytes);
   getDatabase().prepare('INSERT INTO attachments (email_id,filename,mime_type,size_bytes,local_path) VALUES (?,?,?,?,?)')
     .run(emailId, 'fixture.txt', 'text/plain', attachmentBytes.length, attachmentPath);
+  getDatabase().prepare('INSERT INTO attachments (email_id,filename,mime_type,size_bytes) VALUES (?,?,?,?)')
+    .run(emailId, 'uncached.txt', 'text/plain', 50);
 });
 afterAll(() => { closeDatabase(); rmSync(root, { recursive: true, force: true }); });
 
@@ -58,7 +60,7 @@ describe('private archive snapshots', () => {
     competingWriter.close();
 
     expect(manifest).toMatchObject({ format: 'intentmail-archive-snapshot-v1', state: 'complete', database: { integrity: 'ok', schemaVersion: 28 },
-      counts: { accounts: 1, messages: 1, folders: 1, cursors: 1 } });
+      counts: { accounts: 1, messages: 1, folders: 1, cursors: 1, attachmentRecords: 2 } });
     expect(manifest.blobs).toHaveLength(1);
     expect(manifest.blobs[0]).toMatchObject({ sha256: blob.sha256, bytes: blob.size });
     expect(manifest.attachments).toHaveLength(1);
@@ -89,6 +91,13 @@ describe('private archive snapshots', () => {
       encoding: 'utf8', env: { ...process.env, INTENTMAIL_DB_PATH: '/unavailable/archive/intentmail.db' },
     });
     expect(JSON.parse(cliReceipt)).toMatchObject({ state: 'verified', manifestSha256: receipt.manifestSha256 });
+    // Earlier v1 manifests omitted the metadata count. Derive it from their verified database.
+    const { attachmentRecords, ...legacyCounts } = manifest.counts;
+    writePrivateFile(manifestPath, JSON.stringify({ ...manifest, counts: legacyCounts }));
+    expect(verifyArchiveSnapshot(bundle)).toMatchObject({ counts: { attachmentRecords: 2 }, attachments: 1 });
+    writePrivateFile(manifestPath, JSON.stringify({ ...manifest, counts: { ...legacyCounts, attachmentRecords: attachmentRecords + 1 } }));
+    expect(() => verifyArchiveSnapshot(bundle)).toThrow('attachment record count mismatch');
+    writePrivateFile(manifestPath, originalManifest);
     const sidecar = join(bundle, 'intentmail.db-wal');
     writePrivateFile(sidecar, 'unrelated WAL');
     expect(() => verifyArchiveSnapshot(bundle)).toThrow('unexpected SQLite sidecars');
