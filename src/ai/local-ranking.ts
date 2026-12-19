@@ -4,8 +4,12 @@ export function closestMessages(query: Float32Array, rows: Iterable<{ id: number
   for (const { id, embedding } of rows) {
     if (embedding.length !== query.length * 4) throw new Error('Invalid stored embedding dimensions');
     let similarity = 0;
-    for (let k = 0; k < query.length; k++) similarity += query[k] * embedding.readFloatLE(k * 4);
+    // A DataView reads the stored little-endian floats at any Buffer offset without copying.
+    const vector = new DataView(embedding.buffer, embedding.byteOffset, embedding.byteLength);
+    for (let k = 0; k < query.length; k++) similarity += query[k] * vector.getFloat32(k * 4, true);
     if (!Number.isFinite(similarity)) throw new Error('Invalid stored embedding');
+    const last = best[limit - 1];
+    if (last && (similarity < last.similarity || (similarity === last.similarity && id >= last.id))) continue;
     const index = best.findIndex(item => similarity > item.similarity || (similarity === item.similarity && id < item.id));
     if (index >= 0) best.splice(index, 0, { id, similarity });
     else if (best.length < limit) best.push({ id, similarity });

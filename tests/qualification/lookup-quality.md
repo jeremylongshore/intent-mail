@@ -12,3 +12,20 @@ node --import tsx tests/qualification/lookup-quality.mts 100000
 ```
 
 The harness creates and removes a temporary archive. The larger run indexes 100,000 messages locally and can take several hours on CPU. Both runs use a single reader for relevance measurement. Concurrent latency during sync is a separate qualification.
+
+### Concurrent lookup during incremental indexing
+
+Supply a new output path to preserve the completed synthetic index. Keep it on the same filesystem as the temporary directory. The load harness copies that database before starting four search processes and a fifth process that commits generated messages through archive upsert. Every search uses the production hybrid path, including its incremental indexer.
+
+```sh
+fixture_dir=$(mktemp -d)
+node --import tsx tests/qualification/lookup-quality.mts 100000 "$fixture_dir/archive.db"
+systemd-run --user --scope -p MemoryMax=8G -p MemorySwapMax=0 taskset -c 0-3 \
+  node --import tsx tests/qualification/hybrid-load.mts "$fixture_dir/archive.db"
+```
+
+The receipt includes latency for all 100 queries, the number of writes committed while all four readers were active, and the number that entered the vector index. Fixture validation warms the archive cache. CPU and memory figures cover the archive clients and writer. The loopback inference service runs outside their cgroup. This measures hybrid search under concurrent archive writes, including any inference queue delay at the local model service.
+
+The 1,000-message run recorded 2,133 ms p95 for 100 queries. Seventy-three collector writes overlapped all four readers and 73 new messages entered the vector index. The 100,000-message relevance run shared the same model service during this measurement. This smaller run exceeded the proposed 2,000 ms threshold and does not establish the release-scale result.
+
+An in-memory comparison scanned 100,000 synthetic 384-dimensional vectors for each of ten queries, alternating the previous and revised rankers on one CPU. All ten ordered top-50 lists matched. Median scan time fell from 866.5 ms to 318 ms. This timing excludes SQLite, model inference, and concurrent writes.

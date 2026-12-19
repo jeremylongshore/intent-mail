@@ -1,7 +1,7 @@
 /** Synthetic known-item judgments fixed independently of the two rankings. */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, linkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { generateMessages } from '../../src/benchmarks/corpus.js';
@@ -79,4 +79,10 @@ try {
   console.log(JSON.stringify({count,questions:ranks.length,model,modelDigest:db.prepare('SELECT DISTINCT model_digest FROM message_embeddings').pluck().all(),
     indexed:db.prepare('SELECT count(*) FROM message_embeddings').pluck().get(),fingerprint:fingerprint.digest('hex'),
     lexical:score('lexical'),lexicalLeg:score('lexicalLeg'),hybrid:score('hybrid'),ranks},null,2));
+  // An optional new destination preserves this synthetic index for the concurrent load qualification.
+  if (process.argv[3]) {
+    const snapshot = join(root,'completed.db');
+    await db.backup(snapshot);
+    linkSync(snapshot,process.argv[3]);
+  }
 } finally { closeDatabase(); rmSync(root,{recursive:true,force:true}); }
