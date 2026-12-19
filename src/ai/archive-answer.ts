@@ -12,6 +12,21 @@ type ArchiveAnswer = {
   retrievedEmailIds: number[];
 };
 
+const sentences = new Intl.Segmenter(undefined, { granularity: 'sentence' });
+
+function containsWholeSentences(text: string, quote: string, truncated: boolean): boolean {
+  const starts = new Set<number>();
+  for (const { index, segment } of sentences.segment(text)) {
+    starts.add(index + segment.length - segment.trimStart().length);
+    // The final segment at a clipping boundary may continue beyond the model's view.
+    if (truncated && index + segment.length === text.length) break;
+    const end = index + segment.trimEnd().length;
+    const start = end - quote.length;
+    if (starts.has(start) && text.slice(start, end) === quote) return true;
+  }
+  return false;
+}
+
 export function answerArchiveQuestion(accountId: number, question: string): Promise<ArchiveAnswer> {
   return withAccount(accountId, async () => {
     const policy = currentLocalModel();
@@ -31,9 +46,11 @@ export function answerArchiveQuestion(accountId: number, question: string): Prom
       const citations: ClaimCitation[] = [];
       for (const { emailId, quote } of excerpts) {
         const supplied = messages.find(message => message.emailId === emailId);
-        if (!supplied?.email.body.includes(quote)) return insufficient;
+        if (!supplied || !containsWholeSentences(supplied.email.body, quote, supplied.email.bodyTruncated)) return insufficient;
         const current = getEmailById(emailId);
-        if (!current || current.accountId !== accountId || taskEmail(current, 1500).body !== supplied.email.body) return insufficient;
+        if (!current?.bodyText || current.accountId !== accountId) return insufficient;
+        const latest = taskEmail(current, 1500);
+        if (latest.body !== supplied.email.body || latest.bodyTruncated !== supplied.email.bodyTruncated) return insufficient;
         citations.push({ claim: quote, sources: citationSources([current]) });
       }
       return { status: 'answered', citations, retrievedEmailIds };
