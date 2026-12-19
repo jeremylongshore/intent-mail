@@ -183,6 +183,28 @@ describe('callbacks over the scoped archive', () => {
     expect(effects.updateDraft).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['update', 'delete', 'review'] as const)('rejects a delayed first review after a completed %s', async operation => {
+    const writer = await openArchiveConnector({ credentialFile: ownerFile });
+    const id = 'delayed-first-review-' + operation;
+    const draft = { to: [{ email: 'recipient@example.invalid' }], subject: 'Delayed review', body: 'Original body' };
+    providerCopy(draft.subject, draft.body);
+    const original = await effects.snapshot();
+    let entered!: () => void;
+    const started = new Promise<void>(resolve => { entered = resolve; });
+    let resume!: () => void;
+    const delay = new Promise<void>(resolve => { resume = resolve; });
+    effects.snapshot.mockImplementationOnce(async () => { entered(); await delay; return original; });
+    const pending = writer.reviewDraft(id, draft);
+    await started;
+    if (operation === 'update') await writer.updateDraft(id, { ...draft, body: 'Changed' });
+    else if (operation === 'delete') await writer.deleteDraft(id);
+    else await writer.reviewDraft(id, draft);
+    resume();
+    await expect(pending).rejects.toMatchObject({ code: 'DRAFT_REVIEW_CONFLICT' });
+    const rows = getDatabase().prepare('SELECT version,state FROM draft_review_versions WHERE provider_draft_id=?').all(id);
+    expect(rows).toEqual(operation === 'review' ? [{ version: 1, state: 'current' }] : []);
+  });
+
   it.each(['updated', 'update-uncertain', 'delete-uncertain'] as const)(
     'invalidates a review recorded while the provider mutation is pending (%s)', async outcome => {
       const writer = await openArchiveConnector({ credentialFile: ownerFile });

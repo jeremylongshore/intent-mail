@@ -16,7 +16,7 @@ import { getProviderClientForAccount } from '../connectors/provider-client.js';
 import { composeMessage, mailSendTool, MailSendInputSchema } from '../mcp/tools/mail-send.js';
 import { mailListLabelsTool } from '../mcp/tools/mail-list-labels.js';
 import { matchesProviderDraft } from './draft-review.js';
-import { DraftReviewConflictError, recordDraftReview, invalidateDraftReview, invalidateDraftReviewBeforeUpdate, markDraftReviewDeleted, type StoredDraftReview } from '../storage/services/draft-reviews.js';
+import { DraftReviewConflictError, draftReviewCheckpoint, recordDraftReview, invalidateDraftReview, invalidateDraftReviewBeforeUpdate, markDraftReviewDeleted, type StoredDraftReview } from '../storage/services/draft-reviews.js';
 import { z } from 'zod';
 
 function localId(id: string): number {
@@ -189,12 +189,13 @@ export class ArchiveEmailConnector implements EmailConnector {
       const reviewed = structuredClone(draft);
       const client = await this.draftClient();
       const normalized = await this.validatedDraft(account.id, reviewed, client);
+      const checkpoint = draftReviewCheckpoint(account.id, account.provider, id);
       const snapshot = await (client.outlook ?? client.gmail!).getDraftSnapshot(id);
       if ((normalized.threadId && normalized.threadId !== snapshot.threadId) ||
           !(await matchesProviderDraft(snapshot.raw, reviewed, normalized.from, normalized.inReplyTo, normalized.references))) {
         throw new DraftReviewConflictError();
       }
-      return recordDraftReview(account.id, account.provider, id, reviewed, snapshot.revision);
+      return recordDraftReview(account.id, account.provider, id, reviewed, snapshot.revision, checkpoint);
     });
   }
   async updateDraft(id: string, draft: EmailDraft, expectedReviewVersion?: number): Promise<void> {

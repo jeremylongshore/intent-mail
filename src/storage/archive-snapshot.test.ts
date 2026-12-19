@@ -55,7 +55,7 @@ describe('private archive snapshots', () => {
     competingWriter.prepare("UPDATE emails SET subject='after snapshot' WHERE id=?").run(emailId);
     competingWriter.close();
 
-    expect(manifest).toMatchObject({ format: 'intentmail-archive-snapshot-v1', state: 'complete', database: { integrity: 'ok', schemaVersion: 30 },
+    expect(manifest).toMatchObject({ format: 'intentmail-archive-snapshot-v1', state: 'complete', database: { integrity: 'ok', schemaVersion: 31 },
       counts: { accounts: 1, messages: 1, folders: 1, cursors: 1 } });
     expect(manifest.blobs).toHaveLength(1);
     expect(manifest.blobs[0]).toMatchObject({ sha256: blob.sha256, bytes: blob.size });

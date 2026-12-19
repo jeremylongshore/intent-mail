@@ -470,6 +470,16 @@ ALTER TABLE draft_review_versions ADD COLUMN provider_revision TEXT;
 UPDATE draft_review_versions SET state='stale', invalidated_at=created_at WHERE state='current';
 ` });
 
+migrations.push({ version: 31, name: 'draft_mutation_generations', checksum: '', up: `
+CREATE TABLE draft_mutation_generations (
+  account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  provider TEXT NOT NULL,
+  provider_draft_id TEXT NOT NULL,
+  generation INTEGER NOT NULL,
+  PRIMARY KEY (account_id, provider, provider_draft_id)
+);
+` });
+
 // Calculate checksums for all migrations
 migrations.forEach((migration) => {
   migration.checksum = calculateChecksum(migration.up);
