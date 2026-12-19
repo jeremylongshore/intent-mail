@@ -1,8 +1,10 @@
 /** Consistent local mail archive bundles for encrypted backup tooling. */
 import { createHash, randomBytes } from 'node:crypto';
-import { constants, closeSync, existsSync, fstatSync, fsyncSync, mkdirSync, openSync, readSync, readdirSync, renameSync, rmSync, writeSync } from 'node:fs';
+import { constants, closeSync, existsSync, fstatSync, fsyncSync, mkdirSync, mkdtempSync, readFileSync, openSync, readSync, readdirSync, renameSync, rmSync, writeSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import Database from 'better-sqlite3';
+import { tmpdir } from 'node:os';
+import { z } from 'zod';
 import { getDatabase } from '../database.js';
 import { DATA_DIR, DB_PATH } from '../../config.js';
 import { readBlob, type BlobReference } from '../blob-store.js';
@@ -87,7 +89,7 @@ function hashPrivateFile(path: string): { sha256: string; bytes: number } {
   return { sha256: digest.digest('hex'), bytes };
 }
 
-function snapshotBlobs(snapshot: Database.Database, destination: string): ArchiveSnapshotManifest['blobs'] {
+function referencedBlobs(snapshot: Database.Database) {
   const refs = snapshot.prepare(`SELECT sha256, size_bytes AS bytes FROM archive_sources
     UNION SELECT sha256, size_bytes AS bytes FROM archive_parts WHERE sha256 IS NOT NULL ORDER BY sha256`).all() as Array<{ sha256: string; bytes: number | null }>;
   const unique = new Map<string, number>();
@@ -99,7 +101,11 @@ function snapshotBlobs(snapshot: Database.Database, destination: string): Archiv
     if (previous !== undefined && previous !== ref.bytes) throw new Error('Conflicting archive blob sizes');
     unique.set(ref.sha256, ref.bytes);
   }
-  return [...unique.entries()].map(([sha256, bytes]) => {
+  return unique;
+}
+
+function snapshotBlobs(snapshot: Database.Database, destination: string): ArchiveSnapshotManifest['blobs'] {
+  return [...referencedBlobs(snapshot)].map(([sha256, bytes]) => {
     const reference: BlobReference = { sha256, size: bytes };
     const content = readBlob(reference);
     const path = `blobs/sha256/${sha256.slice(0, 2)}/${sha256.slice(2, 4)}/${sha256}`;
@@ -180,4 +186,60 @@ export async function createArchiveSnapshot(target: string, options: { onProgres
     rmSync(staging, { recursive: true, force: true });
     throw error;
   }
+}
+
+const natural = z.number().int().nonnegative().safe();
+const artifact = z.object({ path: z.string(), sha256: z.string().regex(/^[a-f0-9]{64}$/), bytes: natural });
+const snapshotManifest = z.object({
+  format: z.literal('intentmail-archive-snapshot-v1'), state: z.literal('complete'), createdAt: z.string().datetime(),
+  database: artifact.extend({ path: z.literal('intentmail.db'), schemaVersion: natural, integrity: z.literal('ok') }),
+  blobs: z.array(artifact), attachments: z.array(artifact.extend({ id: natural.positive() })),
+  counts: z.object({ accounts: natural, messages: natural, folders: natural, cursors: natural }),
+});
+
+/** Verify a decrypted bundle without opening its database in place or accessing live state. */
+export function verifyArchiveSnapshot(directory: string) {
+  const started = performance.now();
+  const source = assertPrivateStatePath(directory, true);
+  const databaseFiles = readdirSync(source).filter(name => name.startsWith('intentmail.db-'));
+  if (databaseFiles.length) throw new Error('Snapshot contains unexpected SQLite sidecars');
+  const encoded = readFileSync(assertPrivateStatePath(join(source, 'manifest.json')));
+  const manifest = snapshotManifest.parse(JSON.parse(encoded.toString('utf8')));
+  const temp = mkdtempSync(join(tmpdir(), 'intentmail-verify-'));
+  try {
+    const databasePath = join(temp, 'intentmail.db');
+    const copied = copyPrivate(join(source, manifest.database.path), databasePath);
+    if (copied.sha256 !== manifest.database.sha256 || copied.bytes !== manifest.database.bytes) throw new Error('Snapshot database digest mismatch');
+    const db = new Database(databasePath, { readonly: true, fileMustExist: true });
+    try {
+      const scalar = (sql: string) => db.prepare(sql).pluck().get();
+      if (db.pragma('integrity_check', { simple: true }) !== 'ok' || (db.pragma('foreign_key_check') as unknown[]).length ||
+          scalar('SELECT COALESCE(MAX(version),0) FROM migrations') !== manifest.database.schemaVersion) throw new Error('Snapshot schema or integrity mismatch');
+      const tables = { accounts: 'accounts', messages: 'emails', folders: 'mail_folders', cursors: 'sync_cursors' } as const;
+      for (const key of Object.keys(tables) as Array<keyof typeof tables>) {
+        if (scalar(`SELECT COUNT(*) FROM ${tables[key]}`) !== manifest.counts[key]) throw new Error('Snapshot count mismatch');
+      }
+      const verifyArtifact = (entry: z.infer<typeof artifact>, path: string, bytes: number | undefined) => {
+        if (entry.path !== path || entry.bytes !== bytes) throw new Error('Snapshot artifact reference mismatch');
+        const actual = hashPrivateFile(join(source, path));
+        if (actual.bytes !== bytes || actual.sha256 !== entry.sha256) throw new Error('Snapshot artifact digest mismatch');
+      };
+      const blobs = referencedBlobs(db);
+      for (const entry of manifest.blobs) {
+        const sha = entry.sha256;
+        verifyArtifact(entry, `blobs/sha256/${sha.slice(0, 2)}/${sha.slice(2, 4)}/${sha}`, blobs.get(sha));
+        blobs.delete(sha);
+      }
+      const rows = db.prepare('SELECT id, size_bytes FROM attachments WHERE local_path IS NOT NULL').all() as Array<{ id: number; size_bytes: number }>;
+      const attachments = new Map(rows.map(row => [row.id, row.size_bytes]));
+      for (const entry of manifest.attachments) {
+        verifyArtifact(entry, `attachments/${entry.id}`, attachments.get(entry.id));
+        attachments.delete(entry.id);
+      }
+      if (blobs.size || attachments.size) throw new Error('Snapshot manifest omits referenced artifacts');
+      return { state: 'verified', snapshotTime: manifest.createdAt, manifestSha256: createHash('sha256').update(encoded).digest('hex'),
+        databaseSha256: copied.sha256, counts: manifest.counts, blobs: manifest.blobs.length, attachments: manifest.attachments.length,
+        elapsedMs: Math.ceil(performance.now() - started) };
+    } finally { db.close(); }
+  } finally { rmSync(temp, { recursive: true, force: true }); }
 }

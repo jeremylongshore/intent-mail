@@ -116,6 +116,11 @@ archive.command('snapshot <destination>').description('Create a private consiste
         blobs: manifest.blobs.length, attachments: manifest.attachments.length, counts: manifest.counts }));
     } finally { closeDatabase(); }
   });
+archive.command('verify-snapshot <directory>').description('Verify a decrypted snapshot against its SQLite records and artifact hashes')
+  .action(async (directory: string) => {
+    const { verifyArchiveSnapshot } = await import('../storage/services/archive-snapshot.js');
+    console.log(JSON.stringify(verifyArchiveSnapshot(directory)));
+  });
 archive.command('purge-list <accountId>').description('Find interrupted purge jobs after restart; defaults to purging state')
   .option('--state <state>', 'preview, purging, or complete', 'purging').option('--after-id <id>', 'Continue after this plan ID')
   .option('--limit <count>', 'Plans to list, 1–100', '20')

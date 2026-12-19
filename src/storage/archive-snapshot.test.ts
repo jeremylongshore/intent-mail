@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import Database from 'better-sqlite3';
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 const root = mkdtempSync(join(tmpdir(), 'intentmail-snapshot-'));
 process.env.INTENTMAIL_DB_PATH = join(root, 'live', 'intentmail.db');
@@ -12,7 +14,7 @@ const { runMigrations } = await import('./migrations.js');
 const { createAccount } = await import('./services/account-storage.js');
 const { storeBlob } = await import('./blob-store.js');
 const { preparePrivateDirectory, writePrivateFile } = await import('./private-state.js');
-const { createArchiveSnapshot } = await import('./services/archive-snapshot.js');
+const { createArchiveSnapshot, verifyArchiveSnapshot } = await import('./services/archive-snapshot.js');
 let emailId: number;
 let accountId: number;
 let attachmentPath: string;
@@ -71,6 +73,34 @@ describe('private archive snapshots', () => {
       expect(JSON.parse((snapshotDb.prepare('SELECT cursor_json FROM sync_cursors WHERE account_id=?').get(accountId) as { cursor_json: string }).cursor_json))
         .toEqual({ uidValidity: 7, uidNext: 42 });
     } finally { snapshotDb.close(); }
+  });
+
+  it('verifies bundle-only artifacts and catches omitted, corrupt, and missing files', async () => {
+    const bundle = join(root, 'snapshots', 'recovery');
+    const manifest = await createArchiveSnapshot(bundle);
+    const manifestPath = join(bundle, 'manifest.json');
+    const originalManifest = readFileSync(manifestPath);
+    const receipt = verifyArchiveSnapshot(bundle);
+    expect(receipt).toMatchObject({ state: 'verified', counts: manifest.counts, snapshotTime: manifest.createdAt,
+      manifestSha256: createHash('sha256').update(originalManifest).digest('hex'), databaseSha256: manifest.database.sha256,
+      blobs: 1, attachments: 1 });
+    const cli = fileURLToPath(new URL('../cli/index.ts', import.meta.url));
+    const cliReceipt = execFileSync(process.execPath, ['--import', 'tsx', cli, 'archive', 'verify-snapshot', bundle], {
+      encoding: 'utf8', env: { ...process.env, INTENTMAIL_DB_PATH: '/unavailable/archive/intentmail.db' },
+    });
+    expect(JSON.parse(cliReceipt)).toMatchObject({ state: 'verified', manifestSha256: receipt.manifestSha256 });
+    const sidecar = join(bundle, 'intentmail.db-wal');
+    writePrivateFile(sidecar, 'unrelated WAL');
+    expect(() => verifyArchiveSnapshot(bundle)).toThrow('unexpected SQLite sidecars');
+    rmSync(sidecar);
+    writePrivateFile(manifestPath, JSON.stringify({ ...manifest, blobs: [] }));
+    expect(() => verifyArchiveSnapshot(bundle)).toThrow('omits referenced artifacts');
+    writePrivateFile(manifestPath, originalManifest);
+    const part = join(bundle, manifest.attachments[0]!.path);
+    writePrivateFile(part, Buffer.alloc(manifest.attachments[0]!.bytes));
+    expect(() => verifyArchiveSnapshot(bundle)).toThrow('artifact digest mismatch');
+    rmSync(part);
+    expect(() => verifyArchiveSnapshot(bundle)).toThrow(/ENOENT/);
   });
 
   it('does not publish a completion manifest when artifact copying is interrupted', async () => {
