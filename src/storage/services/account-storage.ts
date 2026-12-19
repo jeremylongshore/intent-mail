@@ -15,6 +15,7 @@ import {
 } from '../token-crypto.js';
 import {
   Account,
+  AccountBackend,
   AccountRow,
   AccountWithStats,
   CreateAccountInput,
@@ -157,11 +158,14 @@ export function getAccountById(id: number, includeTokens = false): Account | nul
 /**
  * Get account by email
  */
-export function getAccountByEmail(email: string, includeTokens = false): Account | null {
+export function getAccountByEmail(email: string, includeTokens = false, backend?: AccountBackend): Account | null {
   const db = getDatabase();
 
-  const stmt = db.prepare('SELECT * FROM accounts WHERE email = ?');
-  const row = stmt.get(email) as AccountRow | undefined;
+  const rows = backend === undefined
+    ? db.prepare('SELECT * FROM accounts WHERE email = ? LIMIT 2').all(email)
+    : db.prepare('SELECT * FROM accounts WHERE email = ? AND backend = ?').all(email, backend);
+  if (rows.length > 1) throw new StorageError('Select the account by backend or ID', 'ACCOUNT_AMBIGUOUS');
+  const row = rows[0] as AccountRow | undefined;
 
   if (!row) {
     return null;

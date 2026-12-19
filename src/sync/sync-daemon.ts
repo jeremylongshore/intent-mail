@@ -80,7 +80,7 @@ export async function processPushNotification(
   log.info('Processing push notification', { accountEmail, historyId });
 
   // Find account by email
-  const account = db.prepare('SELECT * FROM accounts WHERE email = ? AND is_active = 1')
+  const account = db.prepare("SELECT * FROM accounts WHERE backend='gmail-api' AND email = ? AND is_active = 1")
     .get(accountEmail) as AccountRow | undefined;
 
   if (!account || isAccountDisconnected(account.id)) {

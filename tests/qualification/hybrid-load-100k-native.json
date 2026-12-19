@@ -1,0 +1,822 @@
+{
+  "count": 100000,
+  "modelDigest": "1b226e2802dbb772b5fc32a58f103ca1804ef7501331012de126ab22f67475ef",
+  "archiveClientCpus": 4,
+  "archiveClientMemoryMax": "8589934592",
+  "archiveClientSwapMax": "0",
+  "archiveClientPeakBytes": "721231872",
+  "inference": "existing loopback Ollama daemon outside client cgroup",
+  "readers": 4,
+  "queries": 100,
+  "writerCommits": 62,
+  "overlappingCommits": 59,
+  "indexedWrites": 61,
+  "recallAt10": 1,
+  "p95Ms": 1740.4685089999984,
+  "maxMs": 2172.6630920000007,
+  "peakReaderKiB": 125868,
+  "writerPeakKiB": 95204,
+  "cache": "prebuilt index; pages warmed by fixture validation",
+  "samples": [
+    {
+      "started": 1797661107751,
+      "finished": 1797661108722,
+      "ms": 970.0877619999999,
+      "hits": 10,
+      "questionIndex": 0,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661108722,
+      "finished": 1797661110032,
+      "ms": 1310.5294170000002,
+      "hits": 10,
+      "questionIndex": 4,
+      "targetRank": 3
+    },
+    {
+      "started": 1797661110033,
+      "finished": 1797661111525,
+      "ms": 1492.1423869999994,
+      "hits": 10,
+      "questionIndex": 8,
+      "targetRank": 2
+    },
+    {
+      "started": 1797661111525,
+      "finished": 1797661113373,
+      "ms": 1848.0991459999996,
+      "hits": 10,
+      "questionIndex": 12,
+      "targetRank": 2
+    },
+    {
+      "started": 1797661113373,
+      "finished": 1797661114461,
+      "ms": 1087.9907750000002,
+      "hits": 10,
+      "questionIndex": 16,
+      "targetRank": 3
+    },
+    {
+      "started": 1797661114461,
+      "finished": 1797661115756,
+      "ms": 1295.4802989999998,
+      "hits": 10,
+      "questionIndex": 20,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661115756,
+      "finished": 1797661116973,
+      "ms": 1216.1525550000006,
+      "hits": 10,
+      "questionIndex": 24,
+      "targetRank": 6
+    },
+    {
+      "started": 1797661116973,
+      "finished": 1797661118160,
+      "ms": 1187.687421999999,
+      "hits": 10,
+      "questionIndex": 28,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661118160,
+      "finished": 1797661119050,
+      "ms": 889.5236850000001,
+      "hits": 10,
+      "questionIndex": 32,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661119050,
+      "finished": 1797661119854,
+      "ms": 804.1436329999997,
+      "hits": 10,
+      "questionIndex": 36,
+      "targetRank": 3
+    },
+    {
+      "started": 1797661119854,
+      "finished": 1797661121062,
+      "ms": 1207.9533769999998,
+      "hits": 10,
+      "questionIndex": 40,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661121062,
+      "finished": 1797661122235,
+      "ms": 1172.6660250000004,
+      "hits": 10,
+      "questionIndex": 44,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661122235,
+      "finished": 1797661123670,
+      "ms": 1434.8374079999994,
+      "hits": 10,
+      "questionIndex": 48,
+      "targetRank": 2
+    },
+    {
+      "started": 1797661123670,
+      "finished": 1797661125083,
+      "ms": 1413.4475810000004,
+      "hits": 10,
+      "questionIndex": 52,
+      "targetRank": 2
+    },
+    {
+      "started": 1797661125083,
+      "finished": 1797661126238,
+      "ms": 1154.8979349999972,
+      "hits": 10,
+      "questionIndex": 56,
+      "targetRank": 3
+    },
+    {
+      "started": 1797661126238,
+      "finished": 1797661127330,
+      "ms": 1092.0776350000015,
+      "hits": 10,
+      "questionIndex": 60,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661127330,
+      "finished": 1797661128427,
+      "ms": 1097.0897089999999,
+      "hits": 10,
+      "questionIndex": 64,
+      "targetRank": 3
+    },
+    {
+      "started": 1797661128427,
+      "finished": 1797661130033,
+      "ms": 1605.8276030000015,
+      "hits": 10,
+      "questionIndex": 68,
+      "targetRank": 2
+    },
+    {
+      "started": 1797661130033,
+      "finished": 1797661131131,
+      "ms": 1097.6267799999987,
+      "hits": 10,
+      "questionIndex": 72,
+      "targetRank": 2
+    },
+    {
+      "started": 1797661131131,
+      "finished": 1797661132378,
+      "ms": 1247.4886939999997,
+      "hits": 10,
+      "questionIndex": 76,
+      "targetRank": 3
+    },
+    {
+      "started": 1797661132378,
+      "finished": 1797661133460,
+      "ms": 1081.758816999998,
+      "hits": 10,
+      "questionIndex": 80,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661133460,
+      "finished": 1797661134885,
+      "ms": 1425.007719000001,
+      "hits": 10,
+      "questionIndex": 84,
+      "targetRank": 3
+    },
+    {
+      "started": 1797661134885,
+      "finished": 1797661136658,
+      "ms": 1773.0330869999998,
+      "hits": 10,
+      "questionIndex": 88,
+      "targetRank": 2
+    },
+    {
+      "started": 1797661136658,
+      "finished": 1797661137893,
+      "ms": 1235.1152500000026,
+      "hits": 10,
+      "questionIndex": 92,
+      "targetRank": 2
+    },
+    {
+      "started": 1797661137894,
+      "finished": 1797661138815,
+      "ms": 921.424375999999,
+      "hits": 10,
+      "questionIndex": 96,
+      "targetRank": 5
+    },
+    {
+      "started": 1797661107758,
+      "finished": 1797661108819,
+      "ms": 1059.3178780000003,
+      "hits": 10,
+      "questionIndex": 1,
+      "targetRank": 3
+    },
+    {
+      "started": 1797661108819,
+      "finished": 1797661110428,
+      "ms": 1608.6310859999999,
+      "hits": 10,
+      "questionIndex": 5,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661110428,
+      "finished": 1797661111677,
+      "ms": 1248.9358329999995,
+      "hits": 10,
+      "questionIndex": 9,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661111677,
+      "finished": 1797661113463,
+      "ms": 1786.5680199999997,
+      "hits": 10,
+      "questionIndex": 13,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661113463,
+      "finished": 1797661114719,
+      "ms": 1255.4623190000002,
+      "hits": 10,
+      "questionIndex": 17,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661114719,
+      "finished": 1797661115888,
+      "ms": 1169.1147930000006,
+      "hits": 10,
+      "questionIndex": 21,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661115888,
+      "finished": 1797661117372,
+      "ms": 1484.6889030000002,
+      "hits": 10,
+      "questionIndex": 25,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661117372,
+      "finished": 1797661118531,
+      "ms": 1158.8911620000017,
+      "hits": 10,
+      "questionIndex": 29,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661118531,
+      "finished": 1797661119583,
+      "ms": 1051.4343009999993,
+      "hits": 10,
+      "questionIndex": 33,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661119583,
+      "finished": 1797661120526,
+      "ms": 942.9793630000004,
+      "hits": 10,
+      "questionIndex": 37,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661120526,
+      "finished": 1797661121471,
+      "ms": 945.5402410000006,
+      "hits": 10,
+      "questionIndex": 41,
+      "targetRank": 2
+    },
+    {
+      "started": 1797661121471,
+      "finished": 1797661122751,
+      "ms": 1279.976743000001,
+      "hits": 10,
+      "questionIndex": 45,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661122751,
+      "finished": 1797661123720,
+      "ms": 968.2876400000005,
+      "hits": 10,
+      "questionIndex": 49,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661123720,
+      "finished": 1797661125119,
+      "ms": 1399.5054830000008,
+      "hits": 10,
+      "questionIndex": 53,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661125119,
+      "finished": 1797661126366,
+      "ms": 1246.5521929999995,
+      "hits": 10,
+      "questionIndex": 57,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661126366,
+      "finished": 1797661127438,
+      "ms": 1072.4243929999975,
+      "hits": 10,
+      "questionIndex": 61,
+      "targetRank": 2
+    },
+    {
+      "started": 1797661127438,
+      "finished": 1797661128786,
+      "ms": 1347.2415669999973,
+      "hits": 10,
+      "questionIndex": 65,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661128786,
+      "finished": 1797661129883,
+      "ms": 1097.6695,
+      "hits": 10,
+      "questionIndex": 69,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661129883,
+      "finished": 1797661131071,
+      "ms": 1187.1024099999995,
+      "hits": 10,
+      "questionIndex": 73,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661131071,
+      "finished": 1797661132276,
+      "ms": 1205.74453,
+      "hits": 10,
+      "questionIndex": 77,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661132276,
+      "finished": 1797661133470,
+      "ms": 1193.2413440000018,
+      "hits": 10,
+      "questionIndex": 81,
+      "targetRank": 2
+    },
+    {
+      "started": 1797661133470,
+      "finished": 1797661135131,
+      "ms": 1660.8453279999994,
+      "hits": 10,
+      "questionIndex": 85,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661135131,
+      "finished": 1797661136944,
+      "ms": 1813.3244659999982,
+      "hits": 10,
+      "questionIndex": 89,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661136944,
+      "finished": 1797661137987,
+      "ms": 1042.9423040000001,
+      "hits": 10,
+      "questionIndex": 93,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661137987,
+      "finished": 1797661138924,
+      "ms": 937.149564000003,
+      "hits": 10,
+      "questionIndex": 97,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661107741,
+      "finished": 1797661108706,
+      "ms": 963.7832300000002,
+      "hits": 10,
+      "questionIndex": 2,
+      "targetRank": 2
+    },
+    {
+      "started": 1797661108706,
+      "finished": 1797661110019,
+      "ms": 1312.5887430000002,
+      "hits": 10,
+      "questionIndex": 6,
+      "targetRank": 3
+    },
+    {
+      "started": 1797661110019,
+      "finished": 1797661111237,
+      "ms": 1218.7375119999997,
+      "hits": 10,
+      "questionIndex": 10,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661111237,
+      "finished": 1797661112839,
+      "ms": 1601.7530989999996,
+      "hits": 10,
+      "questionIndex": 14,
+      "targetRank": 2
+    },
+    {
+      "started": 1797661112839,
+      "finished": 1797661114193,
+      "ms": 1353.996811,
+      "hits": 10,
+      "questionIndex": 18,
+      "targetRank": 2
+    },
+    {
+      "started": 1797661114193,
+      "finished": 1797661115375,
+      "ms": 1181.2487720000008,
+      "hits": 10,
+      "questionIndex": 22,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661115375,
+      "finished": 1797661116400,
+      "ms": 1025.6036649999987,
+      "hits": 10,
+      "questionIndex": 26,
+      "targetRank": 3
+    },
+    {
+      "started": 1797661116400,
+      "finished": 1797661117575,
+      "ms": 1175.199885,
+      "hits": 10,
+      "questionIndex": 30,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661117575,
+      "finished": 1797661118588,
+      "ms": 1012.1726909999998,
+      "hits": 10,
+      "questionIndex": 34,
+      "targetRank": 3
+    },
+    {
+      "started": 1797661118588,
+      "finished": 1797661119779,
+      "ms": 1191.7728609999995,
+      "hits": 10,
+      "questionIndex": 38,
+      "targetRank": 2
+    },
+    {
+      "started": 1797661119779,
+      "finished": 1797661120855,
+      "ms": 1075.423710000001,
+      "hits": 10,
+      "questionIndex": 42,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661120855,
+      "finished": 1797661122032,
+      "ms": 1177.4585619999998,
+      "hits": 10,
+      "questionIndex": 46,
+      "targetRank": 3
+    },
+    {
+      "started": 1797661122032,
+      "finished": 1797661122952,
+      "ms": 920.0028810000003,
+      "hits": 10,
+      "questionIndex": 50,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661122952,
+      "finished": 1797661124686,
+      "ms": 1733.9453130000002,
+      "hits": 10,
+      "questionIndex": 54,
+      "targetRank": 3
+    },
+    {
+      "started": 1797661124686,
+      "finished": 1797661126025,
+      "ms": 1338.8437369999992,
+      "hits": 10,
+      "questionIndex": 58,
+      "targetRank": 2
+    },
+    {
+      "started": 1797661126025,
+      "finished": 1797661127201,
+      "ms": 1175.962604999997,
+      "hits": 10,
+      "questionIndex": 62,
+      "targetRank": 2
+    },
+    {
+      "started": 1797661127201,
+      "finished": 1797661128370,
+      "ms": 1168.4936039999993,
+      "hits": 10,
+      "questionIndex": 66,
+      "targetRank": 4
+    },
+    {
+      "started": 1797661128370,
+      "finished": 1797661129548,
+      "ms": 1178.0526769999997,
+      "hits": 10,
+      "questionIndex": 70,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661129548,
+      "finished": 1797661130528,
+      "ms": 980.2580689999995,
+      "hits": 10,
+      "questionIndex": 74,
+      "targetRank": 3
+    },
+    {
+      "started": 1797661130528,
+      "finished": 1797661131736,
+      "ms": 1207.4576210000014,
+      "hits": 10,
+      "questionIndex": 78,
+      "targetRank": 2
+    },
+    {
+      "started": 1797661131736,
+      "finished": 1797661132888,
+      "ms": 1152.1946260000004,
+      "hits": 10,
+      "questionIndex": 82,
+      "targetRank": 2
+    },
+    {
+      "started": 1797661132888,
+      "finished": 1797661134031,
+      "ms": 1142.9583549999988,
+      "hits": 10,
+      "questionIndex": 86,
+      "targetRank": 3
+    },
+    {
+      "started": 1797661134031,
+      "finished": 1797661135334,
+      "ms": 1303.0601029999998,
+      "hits": 10,
+      "questionIndex": 90,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661135334,
+      "finished": 1797661136983,
+      "ms": 1649.136430999999,
+      "hits": 10,
+      "questionIndex": 94,
+      "targetRank": 3
+    },
+    {
+      "started": 1797661136983,
+      "finished": 1797661138166,
+      "ms": 1182.644257,
+      "hits": 10,
+      "questionIndex": 98,
+      "targetRank": 2
+    },
+    {
+      "started": 1797661107750,
+      "finished": 1797661108734,
+      "ms": 982.1042619999998,
+      "hits": 10,
+      "questionIndex": 3,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661108734,
+      "finished": 1797661110095,
+      "ms": 1361.600684,
+      "hits": 10,
+      "questionIndex": 7,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661110095,
+      "finished": 1797661111415,
+      "ms": 1319.7249930000003,
+      "hits": 10,
+      "questionIndex": 11,
+      "targetRank": 2
+    },
+    {
+      "started": 1797661111415,
+      "finished": 1797661113588,
+      "ms": 2172.6630920000007,
+      "hits": 10,
+      "questionIndex": 15,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661113588,
+      "finished": 1797661114578,
+      "ms": 989.8347190000004,
+      "hits": 10,
+      "questionIndex": 19,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661114578,
+      "finished": 1797661115839,
+      "ms": 1261.1267169999992,
+      "hits": 10,
+      "questionIndex": 23,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661115839,
+      "finished": 1797661117264,
+      "ms": 1425.5510840000006,
+      "hits": 10,
+      "questionIndex": 27,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661117264,
+      "finished": 1797661118466,
+      "ms": 1201.8163970000005,
+      "hits": 10,
+      "questionIndex": 31,
+      "targetRank": 2
+    },
+    {
+      "started": 1797661118466,
+      "finished": 1797661119772,
+      "ms": 1306.154477,
+      "hits": 10,
+      "questionIndex": 35,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661119772,
+      "finished": 1797661120929,
+      "ms": 1156.1440870000006,
+      "hits": 10,
+      "questionIndex": 39,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661120929,
+      "finished": 1797661122162,
+      "ms": 1233.5312810000014,
+      "hits": 10,
+      "questionIndex": 43,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661122162,
+      "finished": 1797661123240,
+      "ms": 1077.867561000001,
+      "hits": 10,
+      "questionIndex": 47,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661123240,
+      "finished": 1797661124849,
+      "ms": 1608.879578,
+      "hits": 10,
+      "questionIndex": 51,
+      "targetRank": 2
+    },
+    {
+      "started": 1797661124849,
+      "finished": 1797661126168,
+      "ms": 1318.9037309999985,
+      "hits": 10,
+      "questionIndex": 55,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661126168,
+      "finished": 1797661127288,
+      "ms": 1119.5450010000022,
+      "hits": 10,
+      "questionIndex": 59,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661127288,
+      "finished": 1797661128477,
+      "ms": 1189.5701670000017,
+      "hits": 10,
+      "questionIndex": 63,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661128477,
+      "finished": 1797661129925,
+      "ms": 1447.6687039999997,
+      "hits": 10,
+      "questionIndex": 67,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661129925,
+      "finished": 1797661131090,
+      "ms": 1165.0388999999996,
+      "hits": 10,
+      "questionIndex": 71,
+      "targetRank": 2
+    },
+    {
+      "started": 1797661131090,
+      "finished": 1797661132690,
+      "ms": 1600.0309149999994,
+      "hits": 10,
+      "questionIndex": 75,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661132690,
+      "finished": 1797661133969,
+      "ms": 1279.2286889999996,
+      "hits": 10,
+      "questionIndex": 79,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661133969,
+      "finished": 1797661135264,
+      "ms": 1294.134457,
+      "hits": 10,
+      "questionIndex": 83,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661135264,
+      "finished": 1797661137004,
+      "ms": 1740.4685089999984,
+      "hits": 10,
+      "questionIndex": 87,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661137004,
+      "finished": 1797661138192,
+      "ms": 1187.9449999999997,
+      "hits": 10,
+      "questionIndex": 91,
+      "targetRank": 2
+    },
+    {
+      "started": 1797661138192,
+      "finished": 1797661139291,
+      "ms": 1099.3512899999987,
+      "hits": 10,
+      "questionIndex": 95,
+      "targetRank": 1
+    },
+    {
+      "started": 1797661139291,
+      "finished": 1797661140008,
+      "ms": 716.7925749999995,
+      "hits": 10,
+      "questionIndex": 99,
+      "targetRank": 1
+    }
+  ]
+}

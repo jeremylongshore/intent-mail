@@ -11,7 +11,7 @@ process.env.INTENTMAIL_DB_PATH = join(temp, 'mail.db');
 process.env.INTENTMAIL_MASTER_KEY = 'e'.repeat(64);
 const { initDatabase, getDatabase, closeDatabase } = await import('./database.js');
 const { runMigrations, getCurrentVersion, getMigrationHistory } = await import('./migrations.js');
-const { createAccount, getAccountById } = await import('./services/account-storage.js');
+const { createAccount, getAccountById, getAccountByEmail } = await import('./services/account-storage.js');
 const { encryptToken } = await import('./token-crypto.js');
 const { getProviderClientForAccount } = await import('../connectors/provider-client.js');
 const { issueAccessGrant, withAccessToken } = await import('../security/access.js');
@@ -61,7 +61,7 @@ describe('v0.5.1 account migration', () => {
     const manifest = JSON.parse(readFileSync(join(temp, 'migration-snapshots', snapshots[0]!), 'utf8')) as {
       fromVersion: number; toVersion: number; databaseSnapshot: string; integrity: string; scope: string;
     };
-    expect(manifest).toMatchObject({ fromVersion: 6, toVersion: 34, integrity: 'ok' });
+    expect(manifest).toMatchObject({ fromVersion: 6, toVersion: 36, integrity: 'ok' });
     expect(manifest.scope).toContain('database only');
     const backup = new Database(manifest.databaseSnapshot, { readonly: true, fileMustExist: true });
     try {
@@ -74,7 +74,7 @@ describe('v0.5.1 account migration', () => {
   it('preserves tokens, mail, references, custom objects, counters and historical checksums', () => {
     runMigrations();
     const db = getDatabase();
-    expect(getCurrentVersion()).toBe(34);
+    expect(getCurrentVersion()).toBe(36);
     expect(db.prepare('SELECT * FROM message_group_dirty').all()).toEqual([{ account_id: 1, email_id: 1 }]);
     expect(getMigrationHistory().slice(0, 6).map((m) => m.checksum)).toEqual(legacyChecksums);
     expect(db.prepare("SELECT rowid FROM emails_fts WHERE emails_fts MATCH 'Keep'").all()).toEqual([]);
@@ -96,6 +96,18 @@ describe('v0.5.1 account migration', () => {
     expect(created.tokens).toBeUndefined();
     expect(db.prepare('SELECT * FROM migration_trigger_receipts WHERE account_id=?').get(created.id)).toEqual({ account_id: created.id });
     expect(() => runMigrations()).not.toThrow();
+  });
+
+  it('keeps same-address IMAP and Workspace mail and credentials scoped to different account IDs', () => {
+    const email = 'cutover@example.invalid';
+    const old = createAccount({ provider: EmailProvider.IMAP, email });
+    const workspace = createAccount({ provider: EmailProvider.GMAIL, email, tokens: {
+      accessToken: 'synthetic-current', refreshToken: 'synthetic-refresh', expiresAt: '2099-01-01T00:00:00.000Z' } });
+    expect(workspace.id).not.toBe(old.id);
+    expect(getAccountByEmail(email, true, AccountBackend.IMAP)?.tokens).toBeUndefined();
+    expect(getAccountByEmail(email, true, AccountBackend.GMAIL_API)?.tokens?.accessToken).toBe('synthetic-current');
+    expect(() => getAccountByEmail(email)).toThrow('Select the account');
+    expect(() => createAccount({ provider: EmailProvider.IMAP, email })).toThrow('already exists');
   });
 
   it('exposes adapter capabilities while keeping unsupported calls away from credentials/network', async () => {
