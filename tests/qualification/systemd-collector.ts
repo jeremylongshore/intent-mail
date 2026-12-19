@@ -51,8 +51,11 @@ try {
   await admin.connect();
   let originalId = '';
   for (let count = 1; count <= 3; count++) {
+    // When this call returns the SSH client and its server have both exited.
+    const sshPid = count === 1 ? execFileSync('bash', ['tests/qualification/collector-ssh.sh'],
+      { encoding: 'utf8', timeout: 45000 }).trim() : undefined;
     await admin.append('INBOX', rawMessage('synthetic collector ' + count));
-    sudo('systemctl', 'start', unit);
+    if (sshPid === undefined) sudo('systemctl', 'start', unit);
     const cursor = () => sudo('-u', 'intentmail', 'sqlite3', '-readonly', db,
       "SELECT json_extract(cursor_json,'$.lastUid') FROM sync_cursors WHERE folder_id='INBOX' AND account_id=1");
     for (let attempt = 0; attempt < 60 && cursor() !== String(count); attempt++) await delay(500);
@@ -62,6 +65,7 @@ try {
     if (count === 1) originalId = ids[0];
     assert.equal(ids[0], originalId);
     const pid = sudo('systemctl', 'show', '--value', '-p', 'MainPID', unit);
+    if (sshPid !== undefined) assert.equal(pid, sshPid);
     assert.match(pid, /^[1-9]\d*$/);
     assert.equal(sudo('ps', '-o', 'user=', '-p', pid), 'intentmail');
     assert.equal(sudo('systemctl', 'show', '--value', '-p', 'KillMode', unit), 'control-group');
