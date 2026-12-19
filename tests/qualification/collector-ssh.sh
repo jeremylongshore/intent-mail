@@ -6,11 +6,13 @@ umask 077
 scratch=$(mktemp -d /tmp/intentmail-ssh.XXXXXXXX)
 cleanup() {
   if [[ -f "$scratch/sshd.pid" ]]; then sudo kill "$(cat "$scratch/sshd.pid")" || true; fi
+  sudo rm -f /etc/ssh/intentmail-ci-authorized-keys
   rm -rf "$scratch"
 }
 trap cleanup EXIT
 ssh-keygen -q -t ed25519 -N '' -f "$scratch/host"
 ssh-keygen -q -t ed25519 -N '' -f "$scratch/client"
+sudo install -o root -g root -m 0644 "$scratch/client.pub" /etc/ssh/intentmail-ci-authorized-keys
 port=32222
 printf '[127.0.0.1]:%s %s\n' "$port" "$(cat "$scratch/host.pub")" > "$scratch/known_hosts"
 cat > "$scratch/sshd_config" <<CONFIG
@@ -21,7 +23,7 @@ PidFile $scratch/sshd.pid
 AllowUsers $(id -un)
 UsePAM yes
 AuthenticationMethods publickey
-AuthorizedKeysFile $scratch/client.pub
+AuthorizedKeysFile /etc/ssh/intentmail-ci-authorized-keys
 DisableForwarding yes
 PermitTTY no
 ForceCommand sudo -n systemctl start intentmail-imap@1.service && systemctl show --value -p MainPID intentmail-imap@1.service
