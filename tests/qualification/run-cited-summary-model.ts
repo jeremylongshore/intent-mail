@@ -15,6 +15,7 @@ const originalFetch = globalThis.fetch;
 let remoteAttempts = 0;
 let interrupted = false;
 const localRequests: Array<{ path: string; status: number; elapsedMs: number }> = [];
+let selectionCounts: { proposed: number; fromRetrieved: number; verbatim: number } | null = null;
 let closeDatabase: (() => void) | undefined;
 const cancellation = new AbortController();
 process.once('SIGINT', () => { interrupted = true; cancellation.abort(); });
@@ -75,8 +76,27 @@ try {
     const observation = { path: new URL(target).pathname, status: 0, elapsedMs: 0 };
     localRequests.push(observation);
     const signal = init?.signal ? AbortSignal.any([init.signal, cancellation.signal]) : cancellation.signal;
-    return originalFetch(input, { ...init, signal }).then(response => {
+    return originalFetch(input, { ...init, signal }).then(async response => {
       observation.status = response.status;
+      // Only this synthetic runner inspects the transport response. Never log rejected excerpts.
+      if (observation.path === '/api/generate' && response.ok) {
+        try {
+          const payload = await response.clone().json();
+          if (!payload || typeof payload !== 'object' || !('response' in payload) || typeof payload.response !== 'string') return response;
+          const excerpts = JSON.parse(payload.response).excerpts;
+          const request = JSON.parse(String(init?.body));
+          const messages = JSON.parse(request.prompt).data.messages as Array<{ emailId: number; email: { body: string } }>;
+          if (Array.isArray(excerpts)) {
+            const counts = { proposed: excerpts.length, fromRetrieved: 0, verbatim: 0 };
+            for (const excerpt of excerpts) {
+              const message = messages.find(item => item.emailId === excerpt?.emailId);
+              if (message) counts.fromRetrieved++;
+              if (message && typeof excerpt.quote === 'string' && excerpt.quote.trim() && message.email.body.includes(excerpt.quote.trim())) counts.verbatim++;
+            }
+            selectionCounts = counts;
+          }
+        } catch { /* Invalid response remains unscored and follows the normal application parser. */ }
+      }
       return response;
     }).finally(() => { observation.elapsedMs = Math.round(performance.now() - started); });
   }) as typeof fetch;
@@ -85,9 +105,10 @@ try {
     const results = [];
     for (const item of fixture.cases) {
       if (interrupted) break;
+      selectionCounts = null;
       const answer = await answerArchiveQuestion(item.accountId, item.query);
       const fixtureId = (localId: number) => fixtureIdByLocalId.get(localId) ?? -1;
-      results.push({ caseId: item.id, query: item.query, status: answer.status,
+      results.push({ caseId: item.id, query: item.query, status: answer.status, selectionCounts,
         retrievedEmailIds: answer.retrievedEmailIds.map(fixtureId),
         citations: answer.citations.map(({ claim, sources }) => ({
           claim, citationEmailIds: sources.map(source => fixtureId(source.emailId)),
