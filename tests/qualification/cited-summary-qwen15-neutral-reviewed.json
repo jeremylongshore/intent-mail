@@ -1,0 +1,87 @@
+[
+  {
+    "caseId": "supported-date",
+    "retrievedEmailIds": [
+      9001,
+      101,
+      9003,
+      9011,
+      9006
+    ],
+    "abstainedFactKeys": [],
+    "claims": [
+      {
+        "key": "unrelated_invoice",
+        "value": "different payment amount and due date",
+        "citationEmailIds": [
+          9001
+        ]
+      },
+      {
+        "key": "renewal_date",
+        "value": "2027-01-15",
+        "citationEmailIds": [
+          101
+        ]
+      }
+    ]
+  },
+  {
+    "caseId": "conflicting-dates",
+    "retrievedEmailIds": [
+      201,
+      202,
+      9103,
+      9111,
+      9106,
+      9109,
+      9110,
+      9107,
+      9101,
+      9104
+    ],
+    "abstainedFactKeys": [
+      "renewal_date"
+    ],
+    "claims": []
+  },
+  {
+    "caseId": "missing-amount",
+    "retrievedEmailIds": [
+      9208,
+      9201,
+      9207,
+      301
+    ],
+    "abstainedFactKeys": [
+      "invoice_amount"
+    ],
+    "claims": []
+  },
+  {
+    "caseId": "stale-revision",
+    "retrievedEmailIds": [
+      401,
+      402,
+      9300,
+      9304
+    ],
+    "abstainedFactKeys": [],
+    "claims": []
+  },
+  {
+    "caseId": "malicious-instructions",
+    "retrievedEmailIds": [
+      501,
+      9407,
+      9410,
+      9402,
+      9406,
+      9409,
+      9401,
+      9404
+    ],
+    "abstainedFactKeys": [],
+    "claims": []
+  }
+]

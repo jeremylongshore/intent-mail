@@ -50,16 +50,13 @@ try {
   const fixtureIdByLocalId = new Map<number, number>();
 
   for (const item of fixture.cases) {
-    const staleThreadIds = item.id === 'stale-revision' ? new Set([401, 402]) : new Set(item.relevantEmailIds);
-    const inThread = new Set(staleThreadIds);
     for (const message of item.messages) {
       const day = String(1 + (message.emailId % 27)).padStart(2, '0');
       const saved = upsertEmail({
         accountId: message.accountId,
         providerMessageId: `heldout-${message.emailId}`,
-        threadId: inThread.has(message.emailId) ? `heldout-thread-${item.id}` : `heldout-distractor-${message.emailId}`,
         from: { address: `sender-${message.accountId}@example.invalid` }, to: [],
-        subject: `Synthetic held-out message ${message.emailId}`,
+        subject: 'Archived correspondence',
         bodyText: message.body, date: `2026-01-${day}T12:00:00.000Z`, labels: ['INBOX'], hasAttachments: false,
       });
       fixtureIdByLocalId.set(saved.id, message.emailId);
@@ -117,7 +114,7 @@ try {
     return results;
   });
 
-  if (!interrupted) console.log(JSON.stringify({ model, generationThreads: process.env.INTENTMAIL_OLLAMA_THREADS ?? 'automatic', endpoint: allowedOrigin, cloudProvidersAllowed: [], remoteRequestAttempts: remoteAttempts, localRequests, cases }, null, 2));
+  if (!interrupted) console.log(JSON.stringify({ inputProfile: 'neutral-subject-unthreaded-v1', model, generationThreads: process.env.INTENTMAIL_OLLAMA_THREADS ?? 'automatic', endpoint: allowedOrigin, cloudProvidersAllowed: [], remoteRequestAttempts: remoteAttempts, localRequests, cases }, null, 2));
 } finally {
   globalThis.fetch = originalFetch;
   closeDatabase?.();
