@@ -40,5 +40,6 @@ if [ ! -d "$credentials" ] || [ "$(stat -c '%u:%a' "$credentials")" != '0:700' ]
 fi
 
 install -m 0644 "$script_dir/intentmail-imap@.service" /etc/systemd/system/intentmail-imap@.service
+install -m 0644 "$script_dir/intentmail-oauth@.service" "$script_dir/intentmail-oauth@.timer" /etc/systemd/system/
 systemctl daemon-reload
-echo 'IntentMail systemd unit installed. Add credentials and register the IMAP account before enabling an account instance.'
+echo 'IntentMail systemd units installed. Provision credentials and register each account before enabling its collector.'

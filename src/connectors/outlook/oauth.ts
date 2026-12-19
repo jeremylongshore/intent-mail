@@ -1,3 +1,4 @@
+import { readPrivateText } from '../../security/secret-source.js';
 import { consentScopes, ConsentError, type OAuthProfile } from '../../security/oauth-consent.js';
 import { guardOAuthRequest } from '../../security/provider-policy.js';
 import { guardArchiveKeyAvailable } from '../../security/provider-policy.js';
@@ -26,7 +27,8 @@ export interface OutlookOAuthConfig {
  */
 export function getOutlookOAuthConfigFromEnv(profile: OAuthProfile = 'archive'): OutlookOAuthConfig {
   const clientId = process.env.OUTLOOK_CLIENT_ID;
-  const clientSecret = process.env.OUTLOOK_CLIENT_SECRET;
+  const secretFile = process.env.OUTLOOK_CLIENT_SECRET_FILE;
+  const clientSecret = secretFile ? readPrivateText(secretFile).trimEnd() : process.env.OUTLOOK_CLIENT_SECRET;
   const redirectUri = process.env.OUTLOOK_REDIRECT_URI || 'http://localhost:3000/oauth/callback';
   const tenantId = process.env.OUTLOOK_TENANT_ID || 'common';
 
