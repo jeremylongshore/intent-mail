@@ -31,6 +31,8 @@ The runner creates a private temporary SQLite archive, enables only the chosen l
 npx tsx tests/qualification/run-cited-summary-eval.ts /private/path/responses.json
 ```
 
+Citation precision counts each distinct message cited per claim. A link earns credit when it points to a current, authorized message in the retrieved top ten that supports the reviewed fact. Citation resolution checks that a link can be resolved. A supported fact can still carry an extraneous citation, which reduces precision.
+
 The evaluator reports Recall@10, retrieval authorization rate, unsupported-answer rate, citation resolution, supported answer coverage, and abstention recall. It rejects unknown/duplicate case IDs, unknown response fields, stale or cross-account retrieval/citations, claims with no citations, wrong fact values, answers to gold abstain keys, and missing expected answers. The normalized claim annotations are a human review input; this harness does not infer entailment from arbitrary prose.
 
 The evaluator's oracle test checks metric behavior only. Its 100% oracle smoke is not a model score. `intent-mail-vlf` remains open until an actual run over this held-out set records model identity/version, policy route, reviewed responses, metric report, and review evidence. A green evaluator unit test alone does not satisfy that gate.

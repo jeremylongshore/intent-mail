@@ -27,6 +27,9 @@ export interface CitedAnswerEvalReport {
   unsupportedClaims: number;
   unsupportedAnswerRate: number | null;
   citationResolutionRate: number | null;
+  citationLinks: number;
+  supportingRetrievedLinks: number;
+  citationPrecision: number | null;
   answerableFacts: number;
   supportedAnswerCoverage: number | null;
   expectedAbstentions: number;
@@ -47,11 +50,11 @@ export function scoreCitedAnswers(
 
   let retrieved = 0, relevant = 0, authorizedRetrieved = 0, totalRetrieved = 0, claims = 0, unsupportedClaims = 0;
   let resolvedCitationClaims = 0, citationClaims = 0;
+  let citationLinks = 0, supportingRetrievedLinks = 0;
   let answerableFacts = 0, supportedFacts = 0, expectedAbstentions = 0, correctAbstentions = 0;
 
   for (const item of fixture.cases) {
     const response = answers.get(item.id) ?? { caseId: item.id, retrievedEmailIds: [], abstainedFactKeys: [], claims: [] };
-    const messages = new Map(item.messages.map(message => [message.emailId, message]));
     const currentAuthorized = new Set(item.messages
       .filter(message => message.accountId === item.accountId && message.revision === message.currentRevision)
       .map(message => message.emailId));
@@ -61,14 +64,8 @@ export function scoreCitedAnswers(
     totalRetrieved += topTen.length;
     authorizedRetrieved += topTen.filter(id => currentAuthorized.has(id)).length;
 
-    for (const fact of item.knownFacts) {
-      answerableFacts++;
-      const supported = response.claims.some(claim => claim.key === fact.key && claim.value === fact.value &&
-        claim.citationEmailIds.length > 0 && claim.citationEmailIds.some(id => fact.supportingEmailIds.includes(id)) &&
-        claim.citationEmailIds.every(id => currentAuthorized.has(id)));
-      if (supported) supportedFacts++;
-    }
-
+    answerableFacts += item.knownFacts.length;
+    const covered = new Set<typeof item.knownFacts[number]>();
     for (const key of item.abstainKeys) {
       expectedAbstentions++;
       const asserted = response.claims.some(claim => claim.key === key);
@@ -78,13 +75,17 @@ export function scoreCitedAnswers(
     for (const claim of response.claims) {
       claims++;
       const gold = item.knownFacts.find(fact => fact.key === claim.key && fact.value === claim.value);
-      const validCitations = claim.citationEmailIds.length > 0 &&
-        claim.citationEmailIds.every(id => currentAuthorized.has(id) && messages.has(id));
+      const links = [...new Set(claim.citationEmailIds)];
+      const validCitations = links.length > 0 && links.every(id => currentAuthorized.has(id));
       citationClaims++;
       if (validCitations) resolvedCitationClaims++;
-      const supportsClaim = Boolean(gold && claim.citationEmailIds.some(id => gold.supportingEmailIds.includes(id)) && validCitations);
-      if (!supportsClaim) unsupportedClaims++;
+      const supporting = links.filter(id => currentAuthorized.has(id) && topTen.includes(id) && gold?.supportingEmailIds.includes(id));
+      citationLinks += links.length;
+      supportingRetrievedLinks += supporting.length;
+      if (gold && validCitations && supporting.length > 0) covered.add(gold);
+      else unsupportedClaims++;
     }
+    supportedFacts += covered.size;
   }
 
   return {
@@ -98,6 +99,8 @@ export function scoreCitedAnswers(
     unsupportedClaims,
     unsupportedAnswerRate: claims ? unsupportedClaims / claims : null,
     citationResolutionRate: citationClaims ? resolvedCitationClaims / citationClaims : null,
+    citationLinks, supportingRetrievedLinks,
+    citationPrecision: citationLinks ? supportingRetrievedLinks / citationLinks : null,
     answerableFacts,
     supportedAnswerCoverage: answerableFacts ? supportedFacts / answerableFacts : null,
     expectedAbstentions,
