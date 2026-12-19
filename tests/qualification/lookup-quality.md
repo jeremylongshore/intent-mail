@@ -31,3 +31,9 @@ The 1,000-message run recorded 2,133 ms p95 for 100 queries. Seventy-three colle
 An in-memory comparison scanned 100,000 synthetic 384-dimensional vectors for each of ten queries, alternating the previous and revised rankers on one CPU. All ten ordered top-50 lists matched. Median scan time fell from 866.5 ms to 318 ms. This timing excludes SQLite, model inference, and concurrent writes.
 
 Repeating the concurrent 1,000-message workload on the revised ranker gave 1,880 ms p95. 56 writes overlapped all four readers and 55 new messages entered the vector index. The original 2,133 ms result remains in the adjacent receipt. Both runs shared the model service with ongoing indexing, so changes in queue delay also affect this comparison.
+
+### notmuch on the same questions
+
+Run `node --import tsx tests/qualification/notmuch-lookup-quality.mts 100000` with notmuch on PATH. Both harnesses use the same fixture builder, ordered subjects, bodies, target IDs and questions. The notmuch harness first verifies each target by its Message-ID. It submits each question verbatim and then repeats it with its words joined by OR. It uses the default notmuch ordering with an identical date for every message.
+
+On 100,000 synthetic messages, notmuch 0.38.3 found all 100 targets by ID. Verbatim questions retrieved zero targets in the first ten. The word-disjunction variant retrieved 26 and scored 0.110 nDCG@10. Indexing took 95.9 seconds after writing the messages. This measures this set of paraphrases and order of results. Exact-filter lookups use a separate fixture. Per-question ranks and the corpus fingerprint are in `notmuch-lookup-100k.json`.
