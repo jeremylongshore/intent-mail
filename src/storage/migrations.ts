@@ -22,6 +22,7 @@ import { ARCHIVE_PURGE_SCHEMA } from './schema-v25.js';
 import { PROVIDER_ACTION_RECEIPTS_SCHEMA } from './schema-v27.js';
 import { ATTACHMENT_TEXT_SCHEMA } from './schema-v26.js';
 import { SAVED_SEARCHES_SCHEMA } from './schema-v28.js';
+import { DRAFT_REVIEW_SCHEMA } from './schema-v29.js';
 
 /**
  * Calculate SHA-256 checksum of SQL string
@@ -462,6 +463,22 @@ migrations.push({ version: 25, name: 'recoverable_local_archive_purge', checksum
 migrations.push({ version: 26, name: 'bounded_attachment_text_index', checksum: '', up: ATTACHMENT_TEXT_SCHEMA });
 migrations.push({ version: 27, name: 'content_free_provider_action_receipts', checksum: '', up: PROVIDER_ACTION_RECEIPTS_SCHEMA });
 migrations.push({ version: 28, name: 'grant_scoped_saved_archive_searches', checksum: '', up: SAVED_SEARCHES_SCHEMA });
+migrations.push({ version: 29, name: 'content_free_draft_review_versions', checksum: '', up: DRAFT_REVIEW_SCHEMA });
+
+migrations.push({ version: 30, name: 'provider_draft_review_revisions', checksum: '', up: `
+ALTER TABLE draft_review_versions ADD COLUMN provider_revision TEXT;
+UPDATE draft_review_versions SET state='stale', invalidated_at=created_at WHERE state='current';
+` });
+
+migrations.push({ version: 31, name: 'draft_mutation_generations', checksum: '', up: `
+CREATE TABLE draft_mutation_generations (
+  account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  provider TEXT NOT NULL,
+  provider_draft_id TEXT NOT NULL,
+  generation INTEGER NOT NULL,
+  PRIMARY KEY (account_id, provider, provider_draft_id)
+);
+` });
 
 // Calculate checksums for all migrations
 migrations.forEach((migration) => {
