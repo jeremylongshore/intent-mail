@@ -43,9 +43,17 @@ original=$(sql "SELECT id FROM emails WHERE subject='Reboot 1'")
 [[ "$original" =~ ^[1-9][0-9]*$ ]]
 before=$(guest cat /proc/sys/kernel/random/boot_id)
 multipass restart "$vm" --timeout 300
-after=$(guest cat /proc/sys/kernel/random/boot_id)
+after=''
+for _ in {1..120}; do
+  if after=$(guest cat /proc/sys/kernel/random/boot_id 2>/dev/null) && [[ -n "$after" && "$after" != "$before" ]]; then break; fi
+  sleep 1
+done
 [[ -n "$before" && -n "$after" && "$before" != "$after" ]]
 guest systemctl is-enabled intentmail-imap@1.service
+for _ in {1..60}; do
+  if guest systemctl is-active --quiet intentmail-imap@1.service; then break; fi
+  sleep 1
+done
 guest systemctl is-active intentmail-imap@1.service
 await_cursor 1
 guest sudo /usr/bin/node /opt/intentmail/reboot-fixture.mjs 2
