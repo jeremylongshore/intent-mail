@@ -178,11 +178,13 @@ export class ArchiveEmailConnector implements EmailConnector {
   }
   /** Persist a content-free immutable review version tied to this account and provider draft. */
   async reviewDraft(id: string, draft: EmailDraft): Promise<StoredDraftReview> {
-    return this.session.run(['read', 'draft'], () => {
+    return this.session.run(['read', 'draft'], async () => {
       const account = getAccountById(this.session.accountId);
       if (!account) throw new AccessDeniedError();
       this.validatedDraft(account.id, draft);
-      return recordDraftReview(account.id, account.provider, id, draft);
+      const client = await this.draftClient();
+      const revision = await (client.outlook ?? client.gmail!).getDraftRevision(id);
+      return recordDraftReview(account.id, account.provider, id, draft, revision);
     });
   }
   async updateDraft(id: string, draft: EmailDraft, expectedReviewVersion?: number): Promise<void> {
@@ -190,13 +192,13 @@ export class ArchiveEmailConnector implements EmailConnector {
       const account = getAccountById(this.session.accountId);
       if (!account) throw new AccessDeniedError();
       const normalized = this.validatedDraft(account.id, draft);
-      invalidateDraftReviewBeforeUpdate(account.id, account.provider, id, expectedReviewVersion);
+      const revision = invalidateDraftReviewBeforeUpdate(account.id, account.provider, id, expectedReviewVersion);
       const client = await this.draftClient();
       try {
-        if (client.outlook) await client.outlook.updateDraftMessage(id, this.graphDraft(normalized));
+        if (client.outlook) await client.outlook.updateDraftMessage(id, this.graphDraft(normalized), revision);
         else {
           const raw = composeMessage(account.email, normalized);
-          await client.gmail!.updateDraftMessage(id, Buffer.from(raw).toString('base64url'));
+          await client.gmail!.updateDraftMessage(id, Buffer.from(raw).toString('base64url'), revision);
         }
       } finally {
         // A review recorded during the remote write cannot attest to its outcome.
@@ -208,11 +210,11 @@ export class ArchiveEmailConnector implements EmailConnector {
     await this.session.run(['read', 'draft'], async () => {
       const account = getAccountById(this.session.accountId);
       if (!account) throw new AccessDeniedError();
-      invalidateDraftReviewBeforeUpdate(account.id, account.provider, id, expectedReviewVersion);
+      const revision = invalidateDraftReviewBeforeUpdate(account.id, account.provider, id, expectedReviewVersion);
       const client = await this.draftClient();
       try {
-        if (client.gmail) await client.gmail.deleteDraftMessage(id);
-        else await client.outlook!.deleteDraftMessage(id);
+        if (client.gmail) await client.gmail.deleteDraftMessage(id, revision);
+        else await client.outlook!.deleteDraftMessage(id, revision);
       } catch (error) {
         // A transport failure can arrive after the provider applied the deletion.
         invalidateDraftReview(account.id, account.provider, id);

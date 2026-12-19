@@ -261,9 +261,19 @@ export class GmailClient {
     return response.data.id;
   }
 
-  /** Replace the content of an existing Gmail draft without sending it. */
-  async updateDraftMessage(draftId: string, rawMessage: string): Promise<void> {
+  async getDraftRevision(draftId: string): Promise<string> {
     if (!draftId || draftId.length > 2048) throw new Error('Invalid draft ID');
+    const { data } = await this.gmail.users.drafts.get({
+      userId: this.userId, id: draftId, format: 'minimal', fields: 'id,message/id',
+    });
+    if (data.id !== draftId || !data.message?.id) throw new Error('A versioned Gmail draft is required');
+    return data.message.id;
+  }
+
+  /** Replace the content of an existing Gmail draft without sending it. */
+  async updateDraftMessage(draftId: string, rawMessage: string, expected?: string): Promise<void> {
+    if (!draftId || draftId.length > 2048) throw new Error('Invalid draft ID');
+    if (expected !== undefined && await this.getDraftRevision(draftId) !== expected) throw new Error('Gmail draft revision changed');
     await this.gmail.users.drafts.update({
       userId: this.userId,
       id: draftId,
@@ -272,8 +282,9 @@ export class GmailClient {
   }
 
   /** Delete an existing Gmail draft; this API cannot send it. */
-  async deleteDraftMessage(draftId: string): Promise<void> {
+  async deleteDraftMessage(draftId: string, expected?: string): Promise<void> {
     if (!draftId || draftId.length > 2048) throw new Error('Invalid draft ID');
+    if (expected !== undefined && await this.getDraftRevision(draftId) !== expected) throw new Error('Gmail draft revision changed');
     await this.gmail.users.drafts.delete({ userId: this.userId, id: draftId });
   }
 

@@ -9,7 +9,7 @@ process.env.INTENTMAIL_DB_PATH = join(root, 'mail.db');
 const effects = vi.hoisted(() => ({ labels: vi.fn(), trash: vi.fn(), createDraft: vi.fn(async () => 'draft-id'), updateDraft: vi.fn(), deleteDraft: vi.fn(), send: vi.fn(), outlookReply: vi.fn(async () => ({ id: 'outlook-reply-draft' })) }));
 vi.mock('../connectors/provider-client.js', () => ({ getProviderClientForAccount: async (id: number) => id === 4
   ? ({ accountId: id, provider: 'outlook', outlook: { createReplyDraftMessage: effects.outlookReply } })
-  : ({ accountId: id, provider: 'gmail', gmail: { modifyMessageLabels: effects.labels, trashMessage: effects.trash, createDraftMessage: effects.createDraft, updateDraftMessage: effects.updateDraft, deleteDraftMessage: effects.deleteDraft, sendMessage: effects.send } }) }));
+  : ({ accountId: id, provider: 'gmail', gmail: { getDraftRevision: async () => 'synthetic-revision', modifyMessageLabels: effects.labels, trashMessage: effects.trash, createDraftMessage: effects.createDraft, updateDraftMessage: effects.updateDraft, deleteDraftMessage: effects.deleteDraft, sendMessage: effects.send } }) }));
 const { initDatabase, getDatabase, closeDatabase } = await import('../storage/database.js');
 const { runMigrations } = await import('../storage/migrations.js');
 const { issueAccessGrant, revokeAccessGrant } = await import('./access.js');
@@ -88,8 +88,8 @@ describe('callbacks over the scoped archive', () => {
   it('saves, updates and deletes provider drafts under explicit draft permission without sending', async () => {
     const writer = await openArchiveConnector({ credentialFile: ownerFile });
     const draft = { to: [{ email: 'recipient@example.invalid' }], cc: [{ email: 'copy@example.invalid' }],
-      bcc: [{ email: 'blind@example.invalid' }], subject: 'Résumé — café', body: 'Synthetic body',
-      bodyHtml: '<p>Synthetic body</p>', attachments: [{ id: 'part-1', filename: 'fixture.txt', mimeType: 'text/plain', size: 9,
+      bcc: [{ email: 'blind@example.invalid' }], subject: 'Résumé — café', body: 'Résumé =41 東京',
+      bodyHtml: '<p>Résumé =41 東京</p>', attachments: [{ id: 'part-1', filename: 'fixture.txt', mimeType: 'text/plain', size: 9,
         content: Buffer.from('synthetic').toString('base64') }] };
     expect(await writer.createDraft({ ...draft, from: 'A@example.invalid' })).toBe('draft-id');
     const raw = Buffer.from(effects.createDraft.mock.calls[0][0], 'base64url').toString('utf8');
@@ -98,10 +98,12 @@ describe('callbacks over the scoped archive', () => {
     expect(raw).toContain('Résumé — café'); expect(raw).toContain('filename="fixture.txt"');
     const parsed = await simpleParser(raw);
     expect(parsed.subject).toBe('Résumé — café');
+    expect(parsed.text).toBe(draft.body);
+    expect(parsed.html).toBe(draft.bodyHtml);
     expect(parsed.attachments[0]?.content.toString()).toBe('synthetic');
     await writer.updateDraft('draft-id', draft); await writer.deleteDraft('draft-id');
-    expect(effects.updateDraft).toHaveBeenCalledWith('draft-id', expect.any(String));
-    expect(effects.deleteDraft).toHaveBeenCalledWith('draft-id');
+    expect(effects.updateDraft).toHaveBeenCalledWith('draft-id', expect.any(String), undefined);
+    expect(effects.deleteDraft).toHaveBeenCalledWith('draft-id', undefined);
     expect(effects.send).not.toHaveBeenCalled();
     await writer.createDraft({ ...draft, replyToMessageId: '11' });
     const replyRaw = Buffer.from(effects.createDraft.mock.calls.at(-1)![0], 'base64url').toString('utf8');
@@ -135,6 +137,7 @@ describe('callbacks over the scoped archive', () => {
     expect(second.version).toBe(2);
     await writer.deleteDraft('draft-id', second.version);
     expect(getDatabase().prepare('SELECT state FROM draft_review_versions WHERE id=?').get(second.id)).toEqual({ state: 'deleted' });
+    expect(effects.deleteDraft).toHaveBeenCalledWith('draft-id', 'synthetic-revision');
     expect(effects.send).not.toHaveBeenCalled();
   });
 
@@ -193,8 +196,8 @@ describe('callbacks over the scoped archive', () => {
     expect(providerId).toBe('graph-parent');
     const mime = Buffer.from(mimeBase64, 'base64').toString('utf8');
     expect(mime).toContain('In-Reply-To: <graph-parent@example.invalid>');
-    expect(mime).toContain('Synthetic Graph reply');
     const parsed = await simpleParser(mime);
+    expect(parsed.text).toBe('Synthetic Graph reply');
     expect(parsed.attachments[0]?.filename).toBe('reply.txt');
     expect(parsed.attachments[0]?.content.toString()).toBe('synthetic');
     expect(effects.send).not.toHaveBeenCalled();

@@ -25,6 +25,23 @@ describe('Gmail provider draft operations', () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it('rejects a replaced draft message before update or deletion', async () => {
+    const gmail = client();
+    const api = (gmail as unknown as { gmail: { users: { drafts: {
+      get: (...args: unknown[]) => unknown; update: (...args: unknown[]) => unknown; delete: (...args: unknown[]) => unknown;
+    } } } }).gmail.users.drafts;
+    const get = vi.spyOn(api, 'get').mockResolvedValueOnce({ data: { id: 'd', message: { id: 'original' } } })
+      .mockResolvedValue({ data: { id: 'd', message: { id: 'replacement' } } });
+    const update = vi.spyOn(api, 'update');
+    const remove = vi.spyOn(api, 'delete');
+    const reviewed = await gmail.getDraftRevision('d');
+    await expect(gmail.updateDraftMessage('d', 'synthetic', reviewed)).rejects.toThrow('revision changed');
+    await expect(gmail.deleteDraftMessage('d', reviewed)).rejects.toThrow('revision changed');
+    expect(get).toHaveBeenCalledWith({ userId: 'me', id: 'd', format: 'minimal', fields: 'id,message/id' });
+    expect(update).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+  });
+
   it('rejects malformed draft IDs without issuing update or delete calls', async () => {
     const gmail = client();
     const api = (gmail as unknown as { gmail: { users: { drafts: { update: (...args: unknown[]) => unknown; delete: (...args: unknown[]) => unknown } } } }).gmail;

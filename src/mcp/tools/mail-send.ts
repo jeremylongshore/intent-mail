@@ -112,51 +112,31 @@ export function composeMessage(
 
   lines.push(`MIME-Version: 1.0`);
 
-  if (hasAttachments) {
-    // Multipart/mixed for attachments
-    const mixedBoundary = `----=_Mixed_${Date.now()}_${Math.random().toString(36).substring(7)}`;
-    lines.push(`Content-Type: multipart/mixed; boundary="${mixedBoundary}"`);
-    lines.push('');
+  function appendTextPart(type: 'plain' | 'html', text: string): void {
+    lines.push(`Content-Type: text/${type}; charset=UTF-8`, 'Content-Transfer-Encoding: base64', '');
+    const encoded = Buffer.from(text, 'utf8').toString('base64');
+    lines.push(encoded.match(/.{1,76}/g)?.join('\r\n') ?? '');
+  }
 
-    // Message body part
-    lines.push(`--${mixedBoundary}`);
-
+  function appendBody(): void {
     if (input.bodyHtml && input.bodyText) {
-      // Multipart/alternative for text + HTML
-      const altBoundary = `----=_Alt_${Date.now()}_${Math.random().toString(36).substring(7)}`;
-      lines.push(`Content-Type: multipart/alternative; boundary="${altBoundary}"`);
-      lines.push('');
-
-      // Plain text part
-      lines.push(`--${altBoundary}`);
-      lines.push('Content-Type: text/plain; charset=UTF-8');
-      lines.push('Content-Transfer-Encoding: quoted-printable');
-      lines.push('');
-      lines.push(input.bodyText);
-      lines.push('');
-
-      // HTML part
-      lines.push(`--${altBoundary}`);
-      lines.push('Content-Type: text/html; charset=UTF-8');
-      lines.push('Content-Transfer-Encoding: quoted-printable');
-      lines.push('');
-      lines.push(input.bodyHtml);
-      lines.push('');
-
-      lines.push(`--${altBoundary}--`);
+      const boundary = `----=_Alt_${Date.now()}_${Math.random().toString(36).substring(7)}`;
+      lines.push(`Content-Type: multipart/alternative; boundary="${boundary}"`, '', `--${boundary}`);
+      appendTextPart('plain', input.bodyText);
+      lines.push('', `--${boundary}`);
+      appendTextPart('html', input.bodyHtml);
+      lines.push('', `--${boundary}--`);
     } else if (input.bodyHtml) {
-      // HTML only
-      lines.push('Content-Type: text/html; charset=UTF-8');
-      lines.push('Content-Transfer-Encoding: quoted-printable');
-      lines.push('');
-      lines.push(input.bodyHtml);
+      appendTextPart('html', input.bodyHtml);
     } else {
-      // Plain text only
-      lines.push('Content-Type: text/plain; charset=UTF-8');
-      lines.push('Content-Transfer-Encoding: quoted-printable');
-      lines.push('');
-      lines.push(input.bodyText!);
+      appendTextPart('plain', input.bodyText ?? '');
     }
+  }
+
+  if (hasAttachments) {
+    const mixedBoundary = `----=_Mixed_${Date.now()}_${Math.random().toString(36).substring(7)}`;
+    lines.push(`Content-Type: multipart/mixed; boundary="${mixedBoundary}"`, '', `--${mixedBoundary}`);
+    appendBody();
     lines.push('');
 
     // Attachment parts
@@ -177,43 +157,7 @@ export function composeMessage(
 
     lines.push(`--${mixedBoundary}--`);
   } else {
-    // No attachments - same as before
-    if (input.bodyHtml && input.bodyText) {
-      // Multipart: both HTML and text
-      const boundary = `----=_Part_${Date.now()}_${Math.random().toString(36).substring(7)}`;
-      lines.push(`Content-Type: multipart/alternative; boundary="${boundary}"`);
-      lines.push('');
-
-      // Plain text part
-      lines.push(`--${boundary}`);
-      lines.push('Content-Type: text/plain; charset=UTF-8');
-      lines.push('Content-Transfer-Encoding: quoted-printable');
-      lines.push('');
-      lines.push(input.bodyText);
-      lines.push('');
-
-      // HTML part
-      lines.push(`--${boundary}`);
-      lines.push('Content-Type: text/html; charset=UTF-8');
-      lines.push('Content-Transfer-Encoding: quoted-printable');
-      lines.push('');
-      lines.push(input.bodyHtml);
-      lines.push('');
-
-      lines.push(`--${boundary}--`);
-    } else if (input.bodyHtml) {
-      // HTML only
-      lines.push('Content-Type: text/html; charset=UTF-8');
-      lines.push('Content-Transfer-Encoding: quoted-printable');
-      lines.push('');
-      lines.push(input.bodyHtml);
-    } else {
-      // Plain text only
-      lines.push('Content-Type: text/plain; charset=UTF-8');
-      lines.push('Content-Transfer-Encoding: quoted-printable');
-      lines.push('');
-      lines.push(input.bodyText!);
-    }
+    appendBody();
   }
 
   return lines.join('\r\n');

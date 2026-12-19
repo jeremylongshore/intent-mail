@@ -560,7 +560,7 @@ export class OutlookClient {
   }
 
   /** Bind a draft write to the version just observed on Graph. */
-  private async draftWriteHeaders(draftId: string): Promise<Record<string, string>> {
+  async getDraftRevision(draftId: string): Promise<string> {
     if (!draftId || draftId.length > 2048) throw new Error('Invalid draft ID');
     const current = await this.request<{ isDraft?: boolean; '@odata.etag'?: string }>(
       `/me/messages/${encodeURIComponent(draftId)}?$select=isDraft`);
@@ -568,12 +568,18 @@ export class OutlookClient {
     if (!current.isDraft || typeof etag !== 'string' || !/^(?:W\/)?"[!#-~]+"$/.test(etag) || etag.includes(',')) {
       throw new Error('A versioned Outlook draft is required');
     }
-    return { 'If-Match': etag };
+    return etag;
+  }
+
+  private async draftWriteHeaders(draftId: string, expected?: string): Promise<Record<string, string>> {
+    const current = await this.getDraftRevision(draftId);
+    if (expected !== undefined && current !== expected) throw new Error('Outlook draft revision changed');
+    return { 'If-Match': current };
   }
 
   /** Update an existing provider draft in place, preserving its provider identity. */
-  async updateDraftMessage(draftId: string, draft: GraphDraftInput): Promise<GraphMessage> {
-    const headers = await this.draftWriteHeaders(draftId);
+  async updateDraftMessage(draftId: string, draft: GraphDraftInput, expected?: string): Promise<GraphMessage> {
+    const headers = await this.draftWriteHeaders(draftId, expected);
     return this.request<GraphMessage>(`/me/messages/${encodeURIComponent(draftId)}`, {
       method: 'PATCH', headers,
       body: JSON.stringify(draft),
@@ -581,8 +587,8 @@ export class OutlookClient {
   }
 
   /** Delete an existing provider draft; this operation cannot send it. */
-  async deleteDraftMessage(draftId: string): Promise<void> {
-    const headers = await this.draftWriteHeaders(draftId);
+  async deleteDraftMessage(draftId: string, expected?: string): Promise<void> {
+    const headers = await this.draftWriteHeaders(draftId, expected);
     await this.request<void>(`/me/messages/${encodeURIComponent(draftId)}`, { method: 'DELETE', headers }, undefined, 'draft');
   }
 

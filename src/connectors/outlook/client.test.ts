@@ -242,6 +242,17 @@ describe('OutlookClient flag / importance / folders', () => {
     expect(fetchMock.mock.calls[2][1].headers['If-Match']).toBe('"one"');
   });
 
+  it('rejects an external edit between review and mutation without issuing PATCH or DELETE', async () => {
+    const client = new OutlookClient(makeOAuth());
+    fetchMock.mockResolvedValueOnce(resp(200, { isDraft: true, '@odata.etag': '"reviewed"' }));
+    const reviewed = await client.getDraftRevision('draft');
+    fetchMock.mockResolvedValue(resp(200, { isDraft: true, '@odata.etag': '"external-edit"' }));
+    await expect(client.deleteDraftMessage('draft', reviewed)).rejects.toThrow('revision changed');
+    await expect(client.updateDraftMessage('draft', { subject: 'change', body: { contentType: 'Text', content: 'x' },
+      toRecipients: [] }, reviewed)).rejects.toThrow('revision changed');
+    expect(fetchMock.mock.calls.every(([, init]) => init.method === undefined)).toBe(true);
+  });
+
   it('creates an in-thread reply draft with MIME and never sends it', async () => {
     fetchMock.mockResolvedValueOnce(resp(201, { id: 'reply-draft', isDraft: true }));
     const client = new OutlookClient(makeOAuth());

@@ -38,8 +38,9 @@ function fromRow(row: ReviewRow): StoredDraftReview {
 }
 
 /** Create a new immutable review version and make every previous version stale. */
-export function recordDraftReview(accountId: number, provider: string, providerDraftId: string, draft: EmailDraft): StoredDraftReview {
+export function recordDraftReview(accountId: number, provider: string, providerDraftId: string, draft: EmailDraft, revision: string): StoredDraftReview {
   const scope = scoped(accountId, provider, providerDraftId);
+  const providerRevision = z.string().min(1).max(2048).parse(revision);
   const digest = draftReviewDigest(draft);
   const now = Date.now();
   const db = getDatabase();
@@ -53,9 +54,9 @@ export function recordDraftReview(accountId: number, provider: string, providerD
     const row: ReviewRow = { id: randomUUID(), account_id: scope.id, provider: scope.backend,
       provider_draft_id: scope.draftId, version: previous.version + 1, digest, state: 'current', created_at: now };
     db.prepare(`INSERT INTO draft_review_versions
-      (id,account_id,provider,provider_draft_id,version,digest,state,created_at,invalidated_at)
-      VALUES(?,?,?,?,?,?,?, ?,NULL)`)
-      .run(row.id,row.account_id,row.provider,row.provider_draft_id,row.version,row.digest,row.state,row.created_at);
+      (id,account_id,provider,provider_draft_id,version,digest,state,created_at,invalidated_at,provider_revision)
+      VALUES(?,?,?,?,?,?,?,?,NULL,?)`)
+      .run(row.id,row.account_id,row.provider,row.provider_draft_id,row.version,row.digest,row.state,row.created_at,providerRevision);
     return fromRow(row);
   })();
 }
@@ -70,19 +71,20 @@ export function invalidateDraftReview(accountId: number, provider: string, provi
 }
 
 /** The connector calls this before a provider update, so a stale review cannot race an edit. */
-export function invalidateDraftReviewBeforeUpdate(accountId: number, provider: string, providerDraftId: string, expectedVersion?: number): boolean {
+export function invalidateDraftReviewBeforeUpdate(accountId: number, provider: string, providerDraftId: string, expectedVersion?: number): string | undefined {
   if (expectedVersion !== undefined && (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1)) throw new DraftReviewConflictError();
   const scope = scoped(accountId, provider, providerDraftId);
   const db = getDatabase(); const now = Date.now();
   return db.transaction(() => {
-    const current = db.prepare(`SELECT id,version FROM draft_review_versions WHERE account_id=? AND provider=?
-      AND provider_draft_id=? AND state='current'`).get(scope.id,scope.backend,scope.draftId) as { id: string; version: number } | undefined;
+    const current = db.prepare(`SELECT id,version,provider_revision FROM draft_review_versions WHERE account_id=? AND provider=?
+      AND provider_draft_id=? AND state='current'`).get(scope.id,scope.backend,scope.draftId) as { id: string; version: number; provider_revision: string | null } | undefined;
     if (expectedVersion === undefined && current) throw new DraftReviewConflictError();
     if (expectedVersion !== undefined && current?.version !== expectedVersion) throw new DraftReviewConflictError();
-    if (!current) return false;
+    if (!current) return undefined;
+    if (!current.provider_revision) throw new DraftReviewConflictError();
     db.prepare("UPDATE draft_review_versions SET state='stale',invalidated_at=? WHERE id=? AND state='current'").run(now,current.id);
-    return true;
-  })();
+    return current.provider_revision;
+  }).immediate();
 }
 
 /** Mark a provider draft and its latest review as deleted after successful deletion. */
