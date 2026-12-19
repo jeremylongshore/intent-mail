@@ -106,9 +106,12 @@ describe('private archive snapshots', () => {
   it('restores blob and cache paths, full-text indexes and cursor into an exclusive offline directory', async () => {
     const bundle = join(root, 'snapshots', 'relocation');
     const dest = join(root, 'recovered');
+    const vector = Buffer.from(new Float32Array(384).fill(0.125).buffer);
     getDatabase().prepare("UPDATE emails SET subject='after snapshot' WHERE id=?").run(emailId);
     getDatabase().prepare("UPDATE attachments SET text_extraction_status='indexed',extracted_text='recoverablephrase' WHERE id=1").run();
     getDatabase().prepare('DELETE FROM attachment_text_fts WHERE rowid=1').run();
+    getDatabase().prepare('INSERT INTO message_embeddings(email_id,model_digest,vector) VALUES(?,?,?)')
+      .run(emailId, 'synthetic-model', vector);
     const manifest = await createArchiveSnapshot(bundle);
     const cli = fileURLToPath(new URL('../cli/index.ts', import.meta.url));
     const receipt = execFileSync(process.execPath, ['--import', 'tsx', cli, 'archive', 'restore-snapshot', bundle, dest], {
@@ -117,6 +120,8 @@ describe('private archive snapshots', () => {
     expect(JSON.parse(receipt)).toMatchObject({ state: 'restored', counts: manifest.counts });
     const recovered = new Database(join(dest, 'intentmail.db'), { readonly: true, fileMustExist: true });
     try {
+      expect(recovered.prepare('SELECT model_digest,vector FROM message_embeddings WHERE email_id=?').get(emailId))
+        .toEqual({ model_digest: 'synthetic-model', vector });
       const path = recovered.prepare('SELECT local_path FROM attachments WHERE id=1').pluck().get() as string;
       expect(path.startsWith(join(dest, 'attachment-cache') + '/')).toBe(true);
       expect(readFileSync(path).toString()).toBe('synthetic attachment bytes');

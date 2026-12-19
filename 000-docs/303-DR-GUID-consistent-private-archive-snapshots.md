@@ -6,7 +6,7 @@ The snapshot operation reserves SQLite's writer lock while it creates the Online
 
 A snapshot destination that has no `manifest.json` in `state: complete` is incomplete. A killed process may leave a directory with no manifest or a manifest marked `staged`; do not upload or restore it. Remove such a directory only after confirming it is not the active backup target. The complete directory is only a local staging artifact; it is **not encrypted**. Encrypt it before it leaves the machine, keep the decryption key in a separate recovery location, and verify the exact manifest paths in both the local and offsite repositories. Do not count an unrelated backup job as proof that this archive was included. Offsite destination, key escrow, retention and immutable-storage settings must be explicitly configured and restore-tested before claiming backup coverage.
 
-The current implementation includes the SQLite database, FTS state, original archive blobs and files referenced by attachment cache rows. It does not claim to back up external caches, provider secrets, machine credentials, or a vector index. Those must be separately scoped if added. Keep the database and WAL sidecars on one host and a local filesystem; do not run the live SQLite database from NFS/SMB.
+The current implementation includes the SQLite database, FTS state, original archive blobs and files referenced by attachment cache rows. For schema 35 and later, the SQLite snapshot also includes stored message embeddings and their model digests. Recover external model weights, machine credentials, and keys separately. Keep the database and WAL sidecars on one host and a local filesystem; do not run the live SQLite database from NFS/SMB.
 
 ## Local snapshot workflow
 
