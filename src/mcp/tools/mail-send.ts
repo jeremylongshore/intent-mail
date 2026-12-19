@@ -289,6 +289,11 @@ export const mailSendTool = secureTool({
         const copy = findArchivedSentCopy(accountId,receiptId);
         if (copy) recordSentCopy(accountId,receiptId,copy);
       }
+      if (unresolved && provider === EmailProvider.OUTLOOK) {
+        const client = (await getProviderClientForAccount(accountId,'oauth-api')).outlook!;
+        const copy = await client.findSentSubmission(receiptId);
+        if (copy) recordSentCopy(accountId,receiptId,copy);
+      }
       if (unresolved && provider === EmailProvider.GMAIL) {
         const client = (await getProviderClientForAccount(accountId,'oauth-api')).gmail!;
         const sent = await client.listMessages({query:'rfc822msgid:' + receiptId + '@intentmail.invalid',labelIds:['SENT'],maxResults:2});
@@ -402,7 +407,7 @@ export const mailSendTool = secureTool({
         console.error('Sending email via Outlook...');
         beginSubmission(account.id,digest,approvalId);
         attempted = true;
-        await client.sendMessage(message);
+        await client.sendMessage(message,approvalId);
 
         // Graph accepts the request without returning a message identifier.
         console.error('Email sent successfully via Outlook');

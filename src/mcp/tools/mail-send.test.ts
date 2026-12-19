@@ -66,7 +66,7 @@ describe('authorized send contract', () => {
     fake.provider = 'outlook';
     const result = await send({ bodyHtml: '<p>Synthetic</p>', cc: [{ address: 'copy@example.invalid' }], bcc: [{ address: 'blind@example.invalid' }], attachments: [{ filename: 'fixture.txt', mimeType: 'text/plain', content: 'Zml4dHVyZQ==' }] });
     expect(result.success).toBe(true); expect(fake.sendGmail).not.toHaveBeenCalled();
-    expect(fake.sendOutlook).toHaveBeenCalledWith(expect.objectContaining({ subject: 'Synthetic subject', body: { contentType: 'HTML', content: '<p>Synthetic</p>' }, attachments: [expect.objectContaining({ contentBytes: 'Zml4dHVyZQ==' })] }));
+    expect(fake.sendOutlook).toHaveBeenCalledWith(expect.objectContaining({ subject: 'Synthetic subject', body: { contentType: 'HTML', content: '<p>Synthetic</p>' }, attachments: [expect.objectContaining({ contentBytes: 'Zml4dHVyZQ==' })] }),result.approvalId);
     expect(fake.factory).toHaveBeenCalledExactlyOnceWith(1, 'send');
   });
   it('uses the authorized provider factory and reports failure without retrying submission', async () => {

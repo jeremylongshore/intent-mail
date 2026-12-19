@@ -117,6 +117,25 @@ describe('OutlookClient empty-body tolerance', () => {
     ).resolves.toBeUndefined();
   });
 
+  it('binds a submission to a unique property and reconciles only an unambiguous Sent match',async()=>{
+    const receipt='0ac619fd-67a7-4594-839c-8e62dc780479';
+    const client=new OutlookClient(makeOAuth());
+    fetchMock.mockResolvedValueOnce(resp(202,undefined));
+    await client.sendMessage({subject:'fixture',body:{contentType:'Text',content:'fixture'},toRecipients:[]},receipt);
+    const payload=JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    expect(payload.saveToSentItems).toBe(true);
+    const property=payload.message.singleValueExtendedProperties[0];
+    expect(property.value).toBe(receipt);
+    fetchMock.mockResolvedValueOnce(resp(200,{value:[{id:'unique-copy'}]}));
+    expect(await client.findSentSubmission(receipt)).toBe('unique-copy');
+    const url=new URL(String(fetchMock.mock.calls[1][0]));
+    expect(url.pathname).toBe('/v1.0/me/mailFolders/sentitems/messages');
+    expect(url.searchParams.get('$filter')).toContain(property.id);
+    expect(url.searchParams.get('$filter')).toContain(receipt);
+    fetchMock.mockResolvedValueOnce(resp(200,{value:[{id:'one'},{id:'two'}]}));
+    expect(await client.findSentSubmission(receipt)).toBeUndefined();
+  });
+
   it('does not replay a send after an ambiguous transient failure', async () => {
     fetchMock.mockResolvedValue(resp(503, { error: { code: 'Unavailable' } }));
     const client = new OutlookClient(makeOAuth(), { retryPolicy: { ...DEFAULT_RETRY_POLICY, baseDelayMs: 0, maxDelayMs: 0 } });

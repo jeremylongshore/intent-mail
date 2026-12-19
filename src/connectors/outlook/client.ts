@@ -112,6 +112,8 @@ export interface GraphMailFolder {
 /**
  * Message from Graph API
  */
+const SUBMISSION_PROPERTY = 'String {24927b43-29b6-4fbe-94fd-7efbd7e08c4b} Name IntentMailSubmission';
+
 export interface GraphMessage {
   id: string;
   parentFolderId?: string;
@@ -517,6 +519,14 @@ export class OutlookClient {
   /**
    * Send message
    */
+  async findSentSubmission(receipt: string): Promise<string | undefined> {
+    if (!/^[a-f0-9-]{36}$/.test(receipt)) throw new Error('Invalid receipt');
+    const filter = "singleValueExtendedProperties/Any(ep: ep/id eq '" + SUBMISSION_PROPERTY + "' and ep/value eq '" + receipt + "')";
+    const params = new URLSearchParams({'$select':'id','$filter':filter,'$top':'2'});
+    const page = await this.request<GraphMessagesResponse>('/me/mailFolders/sentitems/messages?' + params);
+    return page.value.length === 1 && !page['@odata.nextLink'] ? page.value[0].id : undefined;
+  }
+
   async sendMessage(message: {
     subject: string;
     body: {
@@ -534,10 +544,11 @@ export class OutlookClient {
       contentBytes: string;
       contentId?: string;
     }>;
-  }): Promise<void> {
+  }, receipt?: string): Promise<void> {
+    const submitted = receipt ? {...message,singleValueExtendedProperties:[{id:SUBMISSION_PROPERTY,value:receipt}]} : message;
     await this.request<void>('/me/sendMail', {
       method: 'POST',
-      body: JSON.stringify({ message }),
+      body: JSON.stringify({ message:submitted,saveToSentItems:true }),
     });
   }
 
