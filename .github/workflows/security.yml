@@ -38,7 +38,7 @@ jobs:
       # Report 280 verifies the former native-build findings are removed.
       # Keep both independent scans blocking; there is no exception list.
       - name: Run OSV scanner
-        uses: google/osv-scanner-action/osv-scanner-action@v2.7.1
+        uses: google/osv-scanner-action/osv-scanner-action@v2.8.0
         with:
           scan-args: |-
             --lockfile=package-lock.json
