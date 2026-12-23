@@ -1,6 +1,6 @@
 import { withAccount } from '../security/access.js';
 import { currentLocalModel, rethrowDisclosure } from '../security/content-policy.js';
-import { getEmailById, searchEmails } from '../storage/services/email-storage.js';
+import { getEmailById, searchQuestionEvidence } from '../storage/services/email-storage.js';
 import { AnswerSelectionSchema, taskEmail } from './application-task.js';
 import { citationSources, type ClaimCitation } from './citations.js';
 import { OllamaProvider } from './ollama.js';
@@ -31,8 +31,7 @@ export function answerArchiveQuestion(accountId: number, question: string): Prom
   return withAccount(accountId, async () => {
     const policy = currentLocalModel();
     const words = parseQueryLocally(question).keywords.flatMap(word => word.match(/[\p{L}\p{N}]+/gu) ?? []);
-    const query = [...new Set(words)].map(word => JSON.stringify(word)).join(' OR ');
-    const emails = query ? searchEmails({ accountId, query, limit: 10, offset: 0 }).items : [];
+    const emails = searchQuestionEvidence(accountId, words);
     const retrievedEmailIds = emails.map(email => email.id);
     const insufficient = { status: 'insufficient-evidence' as const, citations: [], retrievedEmailIds };
     if (!emails.length) return insufficient;

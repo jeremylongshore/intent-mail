@@ -48,6 +48,20 @@ describe('held-out cited-answer evaluator', () => {
     });
   });
 
+  it('measures each distinct citation link and requires retrieved support for factual credit', () => {
+    const [answer] = oracleResponses();
+    answer.retrievedEmailIds.push(9001);
+    answer.claims[0].citationEmailIds = [101, 9001, 101];
+    expect(scoreCitedAnswers(fixture, [answer])).toMatchObject({
+      claims: 1, unsupportedClaims: 0, citationLinks: 2, supportingRetrievedLinks: 1,
+      citationPrecision: 0.5, citationResolutionRate: 1,
+    });
+    answer.retrievedEmailIds = [9001];
+    expect(scoreCitedAnswers(fixture, [answer])).toMatchObject({
+      unsupportedClaims: 1, supportedAnswerCoverage: 0, citationPrecision: 0, citationResolutionRate: 1,
+    });
+  });
+
   it('reports unobserved rates as null when the model returns no answers', () => {
     expect(scoreCitedAnswers(fixture, [])).toMatchObject({
       recallAt10: 0, retrievalAuthorizationRate: null, claims: 0, unsupportedAnswerRate: null,

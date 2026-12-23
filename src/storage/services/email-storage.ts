@@ -218,6 +218,30 @@ export function getEmailByProviderMessageId(
   return rowToEmail(row);
 }
 
+/** Prefer messages whose own text supports an answer; retain eligible attachment-only hits after them. */
+export function searchQuestionEvidence(accountId: number, words: string[]): Email[] {
+  guardStorageCapability('read');
+  if (!words.length) return [];
+  const query = [...new Set(words)].map(word => '"' + word.replaceAll('"', '""') + '"').join(' OR ');
+  const compiled = compileSearch({ accountId: storageAccountId(accountId), query, limit: 10, offset: 0 });
+  const db = getDatabase();
+  return db.transaction(() => {
+    const ranked = db.prepare(`SELECT e.* FROM emails_fts JOIN emails e ON e.id=emails_fts.rowid
+      WHERE emails_fts MATCH ? AND e.account_id=? ORDER BY rank, julianday(e.date) DESC, e.id DESC LIMIT 10`)
+      .all(query, accountId) as EmailRow[];
+    if (ranked.length < 10) {
+      // Every message-text match is already in ranked. Only authorized attachment hits remain.
+      const ids = ranked.map(row => row.id);
+      const exclude = ids.length ? 'AND e.id NOT IN (' + ids.map(() => '?').join(',') + ')' : '';
+      const rest = db.prepare(`SELECT e.* FROM emails e WHERE ${compiled.whereClause} ${exclude}
+        ORDER BY julianday(e.date) DESC, e.id DESC LIMIT ?`)
+        .all(...compiled.params, ...ids, 10 - ranked.length) as EmailRow[];
+      ranked.push(...rest);
+    }
+    return ranked.map(rowToEmail);
+  }).deferred();
+}
+
 /**
  * Search emails with filters and FTS5 full-text search
  */
