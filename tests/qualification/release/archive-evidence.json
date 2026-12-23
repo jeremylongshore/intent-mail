@@ -257,5 +257,18 @@
     "Held-out answer accuracy and abstention with resolvable citations",
     "Qualification and integration of child Beads on the release revision"
   ],
-  "optionalWriteMode": "Implementation qualified on synthetic sinks in PR #210. Write-mode enablement on the release revision remains pending."
+  "optionalWriteMode": "Implementation qualified on synthetic sinks in PR #210. Write-mode enablement on the release revision remains pending.",
+  "operatorWorkflowComparison": {
+    "scope": "Synthetic two-account offline retrieval and three-message portable restore",
+    "files": [
+      {
+        "path": "tests/qualification/release/compare-offline.mjs",
+        "sha256": "665af8d95f139b2123b9278baf9f1fc44c66bd029a3c29dbf25193387cadf5b8"
+      },
+      {
+        "path": "tests/qualification/release/operator-comparison.md",
+        "sha256": "681a45478118bced8197546c77ea4b933b468bcda7ab5e342e37ad9574269348"
+      }
+    ]
+  }
 }

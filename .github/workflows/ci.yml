@@ -152,5 +152,10 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Verify release pilot observations and search parity scoring
+        run: |
+          python3 -B -m unittest discover -s tests/qualification/release
+          node --test tests/qualification/release/test-observe-*.mjs
+
       - name: Build web bundle
         run: npm run build:web
