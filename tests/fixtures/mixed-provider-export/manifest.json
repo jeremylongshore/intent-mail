@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "format": "eml",
+  "createdAt": "2026-12-19T02:10:42.762Z",
+  "accountId": 1,
+  "accountIds": [
+    1,
+    2,
+    3
+  ],
+  "sources": [
+    {
+      "sourceId": 1,
+      "sourceAccountId": 1,
+      "provider": "gmail",
+      "folderId": "INBOX",
+      "epoch": "synthetic-1",
+      "remoteId": "source-1",
+      "sha256": "f0a983a0b649a56f8cc3adb6119c4b0af2002a19fa06afb308e4efd526f45c5d",
+      "size": 182,
+      "provenance": "provider-original",
+      "parts": [],
+      "file": "messages/1-1-f0a983a0b649a56f8cc3adb6119c4b0af2002a19fa06afb308e4efd526f45c5d.eml"
+    },
+    {
+      "sourceId": 2,
+      "sourceAccountId": 2,
+      "provider": "outlook",
+      "folderId": "INBOX",
+      "epoch": "synthetic-1",
+      "remoteId": "source-2",
+      "sha256": "49f9032033b5ba1debdaaa350d9c71830ffd0a131f019e55b43ce5cb3a415530",
+      "size": 188,
+      "provenance": "provider-original",
+      "parts": [],
+      "file": "messages/2-2-49f9032033b5ba1debdaaa350d9c71830ffd0a131f019e55b43ce5cb3a415530.eml"
+    },
+    {
+      "sourceId": 3,
+      "sourceAccountId": 3,
+      "provider": "imap",
+      "folderId": "INBOX",
+      "epoch": "synthetic-1",
+      "remoteId": "source-3",
+      "sha256": "1acf7b0e7118be95af1e6694ed7b7218ea33c122c7c5051fd543baf90337e496",
+      "size": 179,
+      "provenance": "provider-original",
+      "parts": [],
+      "file": "messages/3-3-1acf7b0e7118be95af1e6694ed7b7218ea33c122c7c5051fd543baf90337e496.eml"
+    }
+  ],
+  "errors": [],
+  "coverage": {
+    "normalizedEmails": 0,
+    "withoutPreservedSource": 0,
+    "exportedOriginals": 3
+  }
+}

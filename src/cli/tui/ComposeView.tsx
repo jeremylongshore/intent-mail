@@ -4,6 +4,7 @@ import { SafeText as Text } from './SafeText.js';
 import { terminalText } from '../../security/untrusted-content.js';
 import TextInput from 'ink-text-input';
 import Spinner from 'ink-spinner';
+import { randomUUID } from 'node:crypto';
 import { useState, type ReactElement } from 'react';
 import type { Email, EmailConnector, EmailDraft } from '../../agents/email-connector.js';
 import { withConnectorAccess } from '../../security/connector-session.js';
@@ -33,6 +34,8 @@ export function ComposeView({ useAI, replyTo, connector, onBack }: ComposeViewPr
   const [subject, setSubject] = useState(terminalText(replySubject));
   const [body, setBody] = useState('');
   const [activeField, setActiveField] = useState<ComposeField>('to');
+  const [draftId] = useState(() => randomUUID());
+  const [approvalId,setApprovalId] = useState<string>();
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
   const [aiGenerating, setAiGenerating] = useState(false);
@@ -85,7 +88,16 @@ export function ComposeView({ useAI, replyTo, connector, onBack }: ComposeViewPr
           replyToMessageId: replyTo?.id,
           threadId: replyTo?.threadId,
         };
-        await withConnectorAccess(connector, ['read', 'draft', 'send'], () => connector.send(draft));
+        if (!approvalId) {
+          const id = await withConnectorAccess(connector, ['read','send'], () => {
+            if (!connector.reviewSend) throw new Error('Reviewed submission unavailable for this connector');
+            return connector.reviewSend(draft,draftId);
+          });
+          setApprovalId(id);
+          setSending(false);
+          return;
+        }
+        await withConnectorAccess(connector, ['read','send'], () => connector.send(draft,approvalId,draftId));
       } else {
         throw new Error('No authorized email connector configured');
       }
@@ -95,6 +107,7 @@ export function ComposeView({ useAI, replyTo, connector, onBack }: ComposeViewPr
       }, 1500);
     } catch (err) {
       setError(safeDiagnostic(err));
+      setApprovalId(undefined);
       setSending(false);
     }
   };
@@ -111,6 +124,7 @@ export function ComposeView({ useAI, replyTo, connector, onBack }: ComposeViewPr
         if (!result.success) throw new Error('Unable to generate a draft');
         return result.draft as { body: string; suggestedSubject?: string };
       });
+      setApprovalId(undefined);
       setBody(terminalText(draft.body));
       if (!subject && draft.suggestedSubject) setSubject(terminalText(draft.suggestedSubject));
     } catch (err) {
@@ -166,7 +180,7 @@ export function ComposeView({ useAI, replyTo, connector, onBack }: ComposeViewPr
         <Box flexGrow={1}>
           <TextInput
             value={to}
-            onChange={value => setTo(terminalText(value))}
+            onChange={value => {setApprovalId(undefined); setTo(terminalText(value));}}
             focus={activeField === 'to'}
             placeholder="recipient@example.com"
           />
@@ -180,7 +194,7 @@ export function ComposeView({ useAI, replyTo, connector, onBack }: ComposeViewPr
         <Box flexGrow={1}>
           <TextInput
             value={subject}
-            onChange={value => setSubject(terminalText(value))}
+            onChange={value => {setApprovalId(undefined); setSubject(terminalText(value));}}
             focus={activeField === 'subject'}
             placeholder="Email subject"
           />
@@ -203,7 +217,7 @@ export function ComposeView({ useAI, replyTo, connector, onBack }: ComposeViewPr
             <Box flexDirection="column">
               <TextInput
                 value={body}
-                onChange={value => setBody(terminalText(value))}
+                onChange={value => {setApprovalId(undefined); setBody(terminalText(value));}}
                 focus={activeField === 'body'}
                 placeholder="Write your message... (multi-line support coming soon)"
               />
@@ -225,7 +239,7 @@ export function ComposeView({ useAI, replyTo, connector, onBack }: ComposeViewPr
         <Text dimColor>{'─'.repeat(80)}</Text>
         <Box marginTop={1}>
           <Text dimColor>
-            [Tab] next field | [Shift+Tab] prev | [Ctrl+S] send | [Esc] cancel
+            [Tab] next field | [Shift+Tab] prev | [Ctrl+S] {approvalId ? 'confirm send' : 'review send'} | [Esc] cancel
             {useAI && ' | [Ctrl+G] AI generate'}
           </Text>
         </Box>

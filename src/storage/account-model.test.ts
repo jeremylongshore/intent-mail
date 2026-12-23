@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import Database from 'better-sqlite3';
 import { AccountBackend, EmailProvider, requireBackendCapability } from '../types/account.js';
@@ -11,7 +11,8 @@ process.env.INTENTMAIL_DB_PATH = join(temp, 'mail.db');
 process.env.INTENTMAIL_MASTER_KEY = 'e'.repeat(64);
 const { initDatabase, getDatabase, closeDatabase } = await import('./database.js');
 const { runMigrations, getCurrentVersion, getMigrationHistory } = await import('./migrations.js');
-const { createAccount, getAccountById } = await import('./services/account-storage.js');
+const { createAccount, getAccountById, getAccountByEmail } = await import('./services/account-storage.js');
+const { restorePreUpgradeDatabase } = await import('./services/archive-snapshot.js');
 const { encryptToken } = await import('./token-crypto.js');
 const { getProviderClientForAccount } = await import('../connectors/provider-client.js');
 const { issueAccessGrant, withAccessToken } = await import('../security/access.js');
@@ -59,10 +60,11 @@ describe('v0.5.1 account migration', () => {
     const snapshots = readdirSync(join(temp, 'migration-snapshots')).filter(name => name.endsWith('.db.json'));
     expect(snapshots).toHaveLength(1);
     const manifest = JSON.parse(readFileSync(join(temp, 'migration-snapshots', snapshots[0]!), 'utf8')) as {
-      fromVersion: number; toVersion: number; databaseSnapshot: string; integrity: string; scope: string;
+      fromVersion: number; toVersion: number; databaseSnapshot: string; databaseSha256: string; integrity: string; scope: string;
     };
-    expect(manifest).toMatchObject({ fromVersion: 6, toVersion: 28, integrity: 'ok' });
+    expect(manifest).toMatchObject({ fromVersion: 6, toVersion: 36, integrity: 'ok' });
     expect(manifest.scope).toContain('database only');
+    expect(manifest.databaseSha256).toMatch(/^[a-f0-9]{64}$/);
     const backup = new Database(manifest.databaseSnapshot, { readonly: true, fileMustExist: true });
     try {
       expect(backup.prepare('SELECT COUNT(*) AS count FROM emails').get()).toEqual({ count: 1 });
@@ -71,10 +73,45 @@ describe('v0.5.1 account migration', () => {
     } finally { backup.close(); }
   });
 
+  it('rolls back only the private pre-upgrade database and preserves the upgraded archive', () => {
+    const directory = join(temp, 'migration-snapshots');
+    const manifest = join(directory, readdirSync(directory).find(name => name.endsWith('.db.json'))!);
+    const parent = mkdtempSync(join(tmpdir(), 'intentmail-rollback-'));
+    const target = join(parent, 'legacy');
+    try {
+      expect(() => restorePreUpgradeDatabase(manifest, target, 7)).toThrow('version or filename mismatch');
+      expect(restorePreUpgradeDatabase(manifest, target, 6)).toMatchObject({ scope: 'database-only', schemaVersion: 6 });
+      const old = new Database(join(target, 'intentmail.db'), { fileMustExist: true });
+      try {
+        expect(old.prepare('SELECT last_history_id,access_token FROM accounts WHERE id=1').get())
+          .toEqual({ last_history_id: '123', access_token: tokenCiphertext });
+        expect(old.prepare('SELECT subject FROM emails WHERE id=1').pluck().get()).toBe('replacementsubject');
+        old.prepare('UPDATE accounts SET last_history_id=? WHERE id=1').run('124');
+      } finally { old.close(); }
+      expect(getDatabase().prepare('SELECT last_history_id FROM accounts WHERE id=1').pluck().get()).toBe('123');
+      expect(() => restorePreUpgradeDatabase(manifest, target, 6)).toThrow(/EEXIST/);
+      const relocated = join(parent, basename(manifest));
+      copyFileSync(manifest, relocated);
+      copyFileSync(manifest.slice(0, -5), relocated.slice(0, -5));
+      const altered = new Database(relocated.slice(0, -5));
+      altered.prepare("UPDATE accounts SET last_history_id='different' WHERE id=1").run();
+      altered.close();
+      const rejected = join(parent, 'rejected');
+      expect(() => restorePreUpgradeDatabase(relocated, rejected, 6)).toThrow('digest mismatch');
+      expect(existsSync(rejected)).toBe(false);
+      // Pre-digest manifests remain recoverable after full schema and SQLite checks.
+      const historical = JSON.parse(readFileSync(manifest, 'utf8'));
+      delete historical.databaseSha256;
+      writeFileSync(relocated, JSON.stringify(historical));
+      copyFileSync(manifest.slice(0, -5), relocated.slice(0, -5));
+      expect(restorePreUpgradeDatabase(relocated, rejected, 6).schemaVersion).toBe(6);
+    } finally { rmSync(parent, { recursive: true, force: true }); }
+  });
+
   it('preserves tokens, mail, references, custom objects, counters and historical checksums', () => {
     runMigrations();
     const db = getDatabase();
-    expect(getCurrentVersion()).toBe(28);
+    expect(getCurrentVersion()).toBe(36);
     expect(db.prepare('SELECT * FROM message_group_dirty').all()).toEqual([{ account_id: 1, email_id: 1 }]);
     expect(getMigrationHistory().slice(0, 6).map((m) => m.checksum)).toEqual(legacyChecksums);
     expect(db.prepare("SELECT rowid FROM emails_fts WHERE emails_fts MATCH 'Keep'").all()).toEqual([]);
@@ -96,6 +133,18 @@ describe('v0.5.1 account migration', () => {
     expect(created.tokens).toBeUndefined();
     expect(db.prepare('SELECT * FROM migration_trigger_receipts WHERE account_id=?').get(created.id)).toEqual({ account_id: created.id });
     expect(() => runMigrations()).not.toThrow();
+  });
+
+  it('keeps same-address IMAP and Workspace mail and credentials scoped to different account IDs', () => {
+    const email = 'cutover@example.invalid';
+    const old = createAccount({ provider: EmailProvider.IMAP, email });
+    const workspace = createAccount({ provider: EmailProvider.GMAIL, email, tokens: {
+      accessToken: 'synthetic-current', refreshToken: 'synthetic-refresh', expiresAt: '2099-01-01T00:00:00.000Z' } });
+    expect(workspace.id).not.toBe(old.id);
+    expect(getAccountByEmail(email, true, AccountBackend.IMAP)?.tokens).toBeUndefined();
+    expect(getAccountByEmail(email, true, AccountBackend.GMAIL_API)?.tokens?.accessToken).toBe('synthetic-current');
+    expect(() => getAccountByEmail(email)).toThrow('Select the account');
+    expect(() => createAccount({ provider: EmailProvider.IMAP, email })).toThrow('already exists');
   });
 
   it('exposes adapter capabilities while keeping unsupported calls away from credentials/network', async () => {

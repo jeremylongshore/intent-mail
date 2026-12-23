@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { GmailSyncOptions } from './sync.js';
@@ -401,4 +401,38 @@ describe('durable read-only Gmail sync through the real SDK client', () => {
       } finally { now.mockRestore(); }
     } finally { spy.mockRestore(); vi.unstubAllEnvs(); }
   });
+});
+
+it('collects from the scoped OAuth timer entry point and resumes a second activation', async () => {
+  const { collectOAuthAccount } = await import('../../cli/commands/oauth-sync.js');
+  const f = fixture([message('timer-message')]);
+  const other = fixture([]);
+  const tokenFile = join(root, 'timer.token');
+  const secretFile = join(root, 'timer.secret');
+  writeFileSync(tokenFile, f.grant.token, { mode: 0o600 });
+  writeFileSync(secretFile, 'synthetic-only', { mode: 0o400 });
+  const originalTokenFile = process.env.INTENTMAIL_ACCESS_TOKEN_FILE;
+  const originalSecretFile = process.env.GMAIL_CLIENT_SECRET_FILE;
+  process.env.INTENTMAIL_ACCESS_TOKEN_FILE = tokenFile;
+  process.env.GMAIL_CLIENT_SECRET_FILE = secretFile;
+  vi.stubEnv('GMAIL_CLIENT_ID', 'synthetic');
+  const original = GmailOAuth.prototype.getClient;
+  const spy = vi.spyOn(GmailOAuth.prototype, 'getClient').mockImplementation(function (this: InstanceType<typeof GmailOAuth>) {
+    const client = original.call(this); client.transporter.request = f.transport as never; return client;
+  });
+  try {
+    await expect(collectOAuthAccount(other.account.id)).rejects.toThrow();
+    await collectOAuthAccount(f.account.id);
+    await collectOAuthAccount(f.account.id);
+    await initDatabase();
+    expect(f.email('timer-message')).toBeTruthy();
+    expect(other.email('timer-message')).toBeNull();
+  } finally {
+    if (originalTokenFile === undefined) delete process.env.INTENTMAIL_ACCESS_TOKEN_FILE;
+    else process.env.INTENTMAIL_ACCESS_TOKEN_FILE = originalTokenFile;
+    if (originalSecretFile === undefined) delete process.env.GMAIL_CLIENT_SECRET_FILE;
+    else process.env.GMAIL_CLIENT_SECRET_FILE = originalSecretFile;
+    spy.mockRestore(); vi.unstubAllEnvs();
+    await initDatabase();
+  }
 });

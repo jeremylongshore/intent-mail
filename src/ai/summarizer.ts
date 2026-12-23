@@ -38,6 +38,8 @@ export type EmailCategory =
  * Structured email summary
  */
 export interface EmailSummary {
+  /** Set by the application when no model summary was available. */
+  unavailable?: true;
   /** One sentence summary */
   oneLiner: string;
   /** 3-5 key points as bullet points */
@@ -93,6 +95,7 @@ function parseSummaryResponse(text: string): EmailSummary {
     // Return a fallback summary if parsing fails
     console.error('[summarizer] Failed to parse LLM response:', safeDiagnostic(error));
     return {
+      unavailable: true,
       oneLiner: 'Unable to generate summary',
       keyPoints: ['Email content could not be analyzed'],
       actionItems: [],
@@ -170,6 +173,7 @@ export async function batchSummarize(
           return {
             id: String(email.id),
             summary: {
+              unavailable: true as const,
               oneLiner: 'Summarization failed',
               keyPoints: ['Error processing email'],
               actionItems: [],

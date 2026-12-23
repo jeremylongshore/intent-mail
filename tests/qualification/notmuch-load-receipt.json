@@ -1,0 +1,25 @@
+{
+  "version": "notmuch 0.38.3",
+  "seed": "lexical-100k-v1",
+  "corpusCount": 100000,
+  "corpusSha256": "be2e2b2b7940634022c224fcbdfe735c36da636776b1b38673d10a169983cf7b",
+  "indexMs": 90439.498705,
+  "indexBytes": 202424689,
+  "availableCpus": 4,
+  "memoryMax": "8589934592",
+  "peakBytes": "886013952",
+  "readers": 4,
+  "queries": 100,
+  "exactFilterMatches": 100,
+  "lookupRecallAt10": 1,
+  "firstQueryMs": [
+    32.42053099999612,
+    43.05485299999418,
+    55.433642999996664,
+    43.02023900000495
+  ],
+  "warmP95Ms": 85.07224599999608,
+  "syncCommits": 8,
+  "commitsOverlappingAllReaders": 6,
+  "cacheState": "OS cache warm after indexing. Each query starts a new notmuch CLI process."
+}

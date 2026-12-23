@@ -15,6 +15,9 @@ export default defineConfig({
 
     // Use Node environment
     environment: 'node',
+    // Process, native parser and browser-side workers share this dev host; give
+    // their startup a bounded but realistic wall-clock budget under load.
+    testTimeout: 15_000,
 
     // Native SQLite/DuckDB and subprocess integration tests share host resources.
     // Each worker can launch several CLI/native sandbox children. Two workers

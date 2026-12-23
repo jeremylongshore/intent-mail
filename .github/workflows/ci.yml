@@ -96,6 +96,11 @@ jobs:
           fi
           sudo sh deploy/systemd/install.sh
           sudo sh deploy/systemd/install.sh
+          sudo apt-get update -qq
+          sudo apt-get install -y age
+          sudo install -m 0644 tests/qualification/encrypted-recovery.sh /opt/intentmail/
+          sudo systemd-analyze verify intentmail-oauth@1.service intentmail-oauth@1.timer
+          test "$(systemctl is-enabled intentmail-oauth@1.timer)" = disabled
           sudo install -m 0644 tests/qualification/systemd-worker.cjs /opt/intentmail/
           sudo install -d /etc/systemd/system/intentmail-imap@1.service.d
           echo -e '[Service]\nEnvironment=NODE_OPTIONS=--require=/opt/intentmail/systemd-worker.cjs' | sudo tee /etc/systemd/system/intentmail-imap@1.service.d/qualification.conf
@@ -107,9 +112,9 @@ jobs:
       - name: Verify uninstall preserves the synthetic archive
         run: |
           sudo systemctl disable intentmail-imap@1.service
-          sudo rm /etc/systemd/system/intentmail-imap@.service /etc/sysusers.d/intentmail.conf
+          sudo rm /etc/systemd/system/intentmail-{imap@.service,oauth@.service,oauth@.timer} /etc/sysusers.d/intentmail.conf
           sudo systemctl daemon-reload
-          test "$(sudo -u intentmail sqlite3 -readonly /var/lib/intentmail/intentmail.db 'SELECT count(*) FROM emails')" = 4
+          test "$(sudo -u intentmail sqlite3 -readonly /var/lib/intentmail/restored/intentmail.db 'SELECT count(*) FROM emails')" = 5
       - name: Collector status on failure
         if: failure()
         run: sudo journalctl -b -u intentmail-imap@1.service --no-pager -n 100
@@ -148,6 +153,11 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: Verify release pilot observations and search parity scoring
+        run: |
+          python3 -B -m unittest discover -s tests/qualification/release
+          node --test tests/qualification/release/test-observe-*.mjs
 
       - name: Build web bundle
         run: npm run build:web

@@ -28,6 +28,7 @@ import {
 } from './inbox-triage.js';
 import { summarizeEmail, summarizeThread, EmailCategory } from './summarizer.js';
 import { Email, EmailFlag } from '../types/email.js';
+import { citationSources as citationSourceRefs, type CitationSource, type ClaimCitation } from './citations.js';
 
 /** Options controlling the digest window. */
 export interface DailyDigestOptions {
@@ -75,12 +76,15 @@ export interface DigestEmailEntry {
   threadSize: number;
   collapsed: boolean;
   suggestedAction?: string;
-  /** Evidence the summary/priority rests on (key points). */
-  citations: string[];
+  /** Model-authored claims with stable, account-scoped local message references. */
+  citations: ClaimCitation[];
   meeting?: { detected: boolean };
   /** Write ops offered for this row, wired to mail_action. */
   actions: DigestAction[];
 }
+
+/** Metadata-only source link; resolving it still goes through normal read authorization. */
+export type DigestCitationSource = CitationSource;
 
 /** A category section of the digest. */
 export interface DigestGroup {
@@ -140,16 +144,19 @@ interface CachedEntry {
     | 'reason'
     | 'suggestedNextStep'
   >;
-  summary: { oneLiner: string; category: EmailCategory; keyPoints: string[] };
+  summary: { available: boolean; oneLiner: string; category: EmailCategory; keyPoints: string[] };
+  evidenceFingerprint: string;
+  sources: DigestCitationSource[];
 }
 
-function readCache(emailId: number, updatedAt: string): CachedEntry | null {
+function readCache(emailId: number, updatedAt: string, evidenceFingerprint: string): CachedEntry | null {
   const row = getDatabase()
     .prepare('SELECT payload FROM digest_cache WHERE email_id = ? AND updated_at = ?')
     .get(emailId, updatedAt) as { payload: string } | undefined;
   if (!row) return null;
   try {
-    return JSON.parse(row.payload) as CachedEntry;
+    const entry = JSON.parse(row.payload) as CachedEntry;
+    return entry.summary?.available === true && entry.evidenceFingerprint === evidenceFingerprint && Array.isArray(entry.sources) ? entry : null;
   } catch {
     return null;
   }
@@ -170,6 +177,7 @@ interface Representative {
   email: Email;
   threadSize: number;
   collapsed: boolean;
+  sources: Email[];
 }
 
 /**
@@ -194,12 +202,14 @@ function collapseThreads(emails: Email[]): Representative[] {
 
   for (const [threadId, members] of byThread) {
     const latest = members.reduce((a, b) => (a.date >= b.date ? a : b));
-    const threadSize = getThreadSize(threadId);
-    reps.push({ email: latest, threadSize, collapsed: threadSize > 1 });
+    const threadMessages = getEmailsByThreadId(threadId, latest.accountId);
+    const sources = threadMessages.some(message => message.id === latest.id) ? threadMessages : [latest];
+    const threadSize = getThreadSize(threadId, latest.accountId);
+    reps.push({ email: latest, threadSize, collapsed: threadSize > 1 && sources.length > 1, sources });
   }
 
   for (const email of singletons) {
-    reps.push({ email, threadSize: 1, collapsed: false });
+    reps.push({ email, threadSize: 1, collapsed: false, sources: [email] });
   }
 
   // Most recent first.
@@ -208,11 +218,21 @@ function collapseThreads(emails: Email[]): Representative[] {
 }
 
 /** Compute the AI-derived entry for a representative (no cache). */
+function evidenceFingerprint(sources: Email[]): string {
+  return JSON.stringify(sources
+    .map(({ id, accountId, updatedAt }) => [accountId, id, updatedAt] as const)
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1]));
+}
+
+function citationSources(sources: Email[]): DigestCitationSource[] {
+  return citationSourceRefs(sources);
+}
+
 async function computeEntry(rep: Representative): Promise<CachedEntry> {
   const [triageResults, summary] = await Promise.all([
     batchTriage([rep.email]),
     rep.collapsed && rep.email.threadId
-      ? summarizeThread(getEmailsByThreadId(rep.email.threadId))
+      ? summarizeThread(rep.sources)
       : summarizeEmail(rep.email),
   ]);
 
@@ -227,10 +247,13 @@ async function computeEntry(rep: Representative): Promise<CachedEntry> {
       suggestedNextStep: triage.suggestedNextStep,
     },
     summary: {
+      available: !summary.unavailable,
       oneLiner: summary.oneLiner,
       category: summary.category,
       keyPoints: summary.keyPoints,
     },
+    evidenceFingerprint: evidenceFingerprint(rep.sources),
+    sources: citationSources(rep.sources),
   };
 }
 
@@ -266,7 +289,12 @@ function toEntry(rep: Representative, cached: CachedEntry): DigestEmailEntry {
     threadSize: rep.threadSize,
     collapsed: rep.collapsed,
     suggestedAction: triage.suggestedNextStep,
-    citations: summary.keyPoints,
+    citations: [
+      ...(summary.available ? [summary.oneLiner, ...summary.keyPoints] : []),
+      triage.reason,
+      ...(triage.suggestedNextStep ? [triage.suggestedNextStep] : []),
+    ].filter(claim => claim.trim().length > 0)
+      .map(claim => ({ claim, sources: cached.sources })),
     meeting: { detected: summary.category === 'meeting' || triage.actionType === 'schedule' },
     actions: actionsFor(triage.actionType),
   };
@@ -298,9 +326,10 @@ export async function buildDailyDigest(options: DailyDigestOptions = {}): Promis
   const entries: DigestEmailEntry[] = [];
   await Promise.all(
     reps.map(async (rep) => {
-      const cached = useCache ? readCache(rep.email.id, rep.email.updatedAt) : null;
+      const fingerprint = evidenceFingerprint(rep.sources);
+      const cached = useCache ? readCache(rep.email.id, rep.email.updatedAt, fingerprint) : null;
       const unit = cached ?? (await computeEntry(rep));
-      if (!cached && useCache) {
+      if (!cached && useCache && unit.summary.available) {
         writeCache(rep.email.id, rep.email.accountId, epochs.get(rep.email.accountId)!, rep.email.updatedAt, unit);
       }
       entries.push(toEntry(rep, unit));

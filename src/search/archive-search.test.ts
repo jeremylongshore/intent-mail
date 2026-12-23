@@ -1,3 +1,4 @@
+import Database from 'better-sqlite3';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -78,6 +79,17 @@ describe('durable grant-bound search snapshots', () => {
     getDatabase().prepare('UPDATE search_snapshots SET expires_at=0 WHERE id=?').run(page.snapshotId);
     await expect(withAccessToken(f.token, () => searchArchivePage({ cursor: page.nextCursor }))).rejects.toMatchObject({ code: 'INVALID_CURSOR' });
     for (const limit of [0, 101, 1.5]) await expect(withAccessToken(f.token, () => searchArchivePage({ limit }))).rejects.toThrow();
+  });
+  it('serves a complete page while a separate sync connection owns the SQLite writer', async () => {
+    const f = fixture(2);
+    const writer = new Database(process.env.INTENTMAIL_DB_PATH!);
+    writer.exec('BEGIN IMMEDIATE');
+    try {
+      const page = await withAccessToken(f.token, () => searchArchivePage({ ...f.query, offset: 1 }));
+      expect(page.emails.map(row => row.id)).toEqual(f.ids.slice(1));
+      expect(page.total).toBe(2);
+      expect(page.nextCursor).toBeUndefined();
+    } finally { writer.exec('ROLLBACK'); writer.close(); }
   });
   it('limits outstanding snapshots atomically and does not retain one-page searches', async () => {
     const f = fixture();

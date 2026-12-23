@@ -4,7 +4,7 @@ import { getDatabase, isDatabaseOpen } from '../storage/database.js';
 import { requireConsent } from './oauth-consent.js';
 import { getMasterKey } from '../storage/token-crypto.js';
 
-function authorizeProviderRequest(provider: 'gmail' | 'outlook', target: string, method = 'GET'): void {
+function authorizeProviderRequest(provider: 'gmail' | 'outlook', target: string, method = 'GET', intent?: 'draft'): void {
   if (!hasAccessContext()) return; // Trusted internal/owner operations; public handlers require a context.
   const grant = requireAccess();
   const url = new URL(target);
@@ -23,6 +23,19 @@ function authorizeProviderRequest(provider: 'gmail' | 'outlook', target: string,
     requireAccess('read'); return;
   }
   if (verb === 'GET' || verb === 'HEAD') { requireAccess('read'); return; }
+  const gmailDraft = provider === 'gmail' && (
+    (verb === 'POST' && path === '/gmail/v1/users/me/drafts') ||
+    (['PUT', 'DELETE'].includes(verb) && /^\/gmail\/v1\/users\/me\/drafts\/[^/]+$/.test(path))
+  );
+  const graphDraft = provider === 'outlook' && intent === 'draft' && (
+    (verb === 'POST' && (path === '/v1.0/me/messages' || /^\/v1\.0\/me\/messages\/[^/]+\/createReply$/.test(path))) ||
+    (['PATCH', 'DELETE'].includes(verb) && /^\/v1\.0\/me\/messages\/[^/]+$/.test(path))
+  );
+  if (gmailDraft || graphDraft) {
+    requireAccess('draft');
+    requireConsent(accountId, 'write');
+    return;
+  }
   if (provider === 'gmail') {
     if (verb === 'POST' && /^\/gmail\/v1\/users\/[^/]+\/messages\/send$/.test(path)) { requireAccess('send'); requireConsent(accountId, 'send'); return; }
     if (verb === 'POST' && /^\/gmail\/v1\/users\/[^/]+\/(watch|stop)$/.test(path)) { requireAccess('sync'); return; }
@@ -37,8 +50,8 @@ function authorizeProviderRequest(provider: 'gmail' | 'outlook', target: string,
   throw new AccessDeniedError();
 }
 
-export function guardProviderRequest(provider: 'gmail' | 'outlook', target: string, method = 'GET'): void {
-  authorizeProviderRequest(provider, target, method);
+export function guardProviderRequest(provider: 'gmail' | 'outlook', target: string, method = 'GET', intent?: 'draft'): void {
+  authorizeProviderRequest(provider, target, method, intent);
   guardArchiveKeyAvailable();
 }
 export function guardArchiveKeyAvailable(): void {

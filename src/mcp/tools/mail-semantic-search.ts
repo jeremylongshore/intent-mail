@@ -9,6 +9,7 @@ import { secureTool } from '../../security/tool-policy.js';
  * E3.S3.3: Semantic Search
  */
 
+import { answerArchiveQuestion } from '../../ai/archive-answer.js';
 import { z } from 'zod';
 import {
   semanticSearch,
@@ -71,6 +72,7 @@ const GetSuggestionsInputSchema = z.object({
  * Combined input schema
  */
 const MailSemanticSearchInputSchema = z.discriminatedUnion('mode', [
+  z.object({ mode: z.literal('answer'), query: z.string().trim().min(3).max(1000), accountId: z.number().int().positive() }),
   SemanticSearchInputSchema,
   FindSimilarInputSchema,
   ParseQueryInputSchema,
@@ -91,6 +93,7 @@ export const mailSemanticSearchTool = secureTool({
 - "Important emails from this month"
 
 Modes:
+- answer: Answer a question with verbatim excerpts from the selected account using its local model
 - search: Perform semantic search with natural language query
 - similar: Find emails similar to a given email
 - parse: Parse a query to see how it's interpreted
@@ -100,7 +103,7 @@ Modes:
       properties: {
         mode: {
           type: 'string',
-          enum: ['search', 'similar', 'parse', 'suggest'],
+          enum: ['answer', 'search', 'similar', 'parse', 'suggest'],
           description: 'Search mode',
         },
         // Search mode
@@ -142,6 +145,10 @@ Modes:
 
     try {
       switch (input.mode) {
+        case 'answer': {
+          const result = await answerArchiveQuestion(input.accountId, input.query);
+          return { content: [{ type: 'text', text: JSON.stringify(result) }] };
+        }
         case 'search': {
           const results = await semanticSearch(input.query, {
             accountId: input.accountId,

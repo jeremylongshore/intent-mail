@@ -171,3 +171,9 @@ these real handlers concurrently against synthetic provider transports, checks
 one shared refresh per account, denies archive-profile sends before refresh,
 and tests unverified consent and grant revocation. Cached attachment reads remain
 local archive reads and do not require a provider token refresh.
+
+## Moving a mailbox between providers
+
+Starting at schema 36, the same address can identify an IMAP archive and a separate Gmail API or Microsoft Graph account. When the address moves, start a new archive consent session for the destination backend. Use the returned account ID for its ingestion policy, read grant and collector. The historical account retains its original numeric ID, messages, grants and cursor. Renewing an existing account by ID requires that its provider and backend match the consent flow.
+
+An address lookup that matches several backends requires a backend or numeric account ID. Gmail push notifications select the Gmail API account, and IMAP registration selects the IMAP account. Each backend can register the same address once.

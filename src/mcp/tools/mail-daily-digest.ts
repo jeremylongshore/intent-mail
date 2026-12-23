@@ -24,7 +24,7 @@ export const mailDailyDigestTool = secureTool({
   definition: {
     name: 'mail_daily_digest',
     description:
-      'Build the daily email digest: a stats header (new / need-response / high-priority), priority-ranked category groups, and per-email triage (priority P1–P4, a one-line "why", action type, urgency signals, detected deadline, summary, citations, and the actions available via mail_action). Long threads are collapsed with a thread-size badge. This is the primary read for the daily check-in and the visual daily-review surface.',
+      'Build the daily email digest: a stats header (new / need-response / high-priority), priority-ranked category groups, and per-email triage (priority P1–P4, why, action, urgency signals, deadline, summary, and citations). Each citation maps an AI-authored claim to local message references with emailId, accountId, providerMessageId, subject, and date; resolve sources through normal account-authorized mail tools. Long threads are collapsed with a thread-size badge. Follow-ups are suggestions only and are never sent automatically.',
     inputSchema: {
       type: 'object' as const,
       properties: {

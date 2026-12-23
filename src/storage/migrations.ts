@@ -1,3 +1,4 @@
+import { SEND_OUTBOX_SCHEMA } from './schema-v32.js';
 /**
  * Database Migration System
  *
@@ -10,7 +11,7 @@ import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { getDatabase } from './database.js';
 import { DATA_DIR } from '../config.js';
-import { assertPrivateStatePath, preparePrivateDirectory, usePrivateCreationMask } from './private-state.js';
+import { assertPrivateStatePath, hashPrivateFile, preparePrivateDirectory, usePrivateCreationMask } from './private-state.js';
 import { Migration, MigrationRow, StorageError } from '../types/storage.js';
 import { ALL_SCHEMA } from './schema.js';
 import { ACCOUNT_BACKENDS_AND_FOLDER_STATE } from './schema-v7.js';
@@ -22,6 +23,7 @@ import { ARCHIVE_PURGE_SCHEMA } from './schema-v25.js';
 import { PROVIDER_ACTION_RECEIPTS_SCHEMA } from './schema-v27.js';
 import { ATTACHMENT_TEXT_SCHEMA } from './schema-v26.js';
 import { SAVED_SEARCHES_SCHEMA } from './schema-v28.js';
+import { DRAFT_REVIEW_SCHEMA } from './schema-v29.js';
 
 /**
  * Calculate SHA-256 checksum of SQL string
@@ -60,7 +62,7 @@ function createPreMigrationSnapshot(fromVersion: number, toVersion: number): voi
     if (integrity !== 'ok') throw new StorageError('Pre-migration snapshot failed SQLite integrity verification', 'MIGRATION_BACKUP_INVALID');
 
     const manifest = JSON.stringify({ version: 1, createdAt: new Date().toISOString(), fromVersion, toVersion,
-      databaseSnapshot: snapshotPath, integrity, scope: 'SQLite database only; migrations do not modify original blob objects' }, null, 2) + '\n';
+      databaseSnapshot: snapshotPath, databaseSha256: hashPrivateFile(snapshotPath).sha256, integrity, scope: 'SQLite database only; migrations do not modify original blob objects' }, null, 2) + '\n';
     const fd = openSync(manifestPath, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
     try { writeFileSync(fd, manifest, 'utf8'); fsyncSync(fd); } finally { closeSync(fd); }
     assertPrivateStatePath(manifestPath);
@@ -462,11 +464,107 @@ migrations.push({ version: 25, name: 'recoverable_local_archive_purge', checksum
 migrations.push({ version: 26, name: 'bounded_attachment_text_index', checksum: '', up: ATTACHMENT_TEXT_SCHEMA });
 migrations.push({ version: 27, name: 'content_free_provider_action_receipts', checksum: '', up: PROVIDER_ACTION_RECEIPTS_SCHEMA });
 migrations.push({ version: 28, name: 'grant_scoped_saved_archive_searches', checksum: '', up: SAVED_SEARCHES_SCHEMA });
+migrations.push({ version: 29, name: 'content_free_draft_review_versions', checksum: '', up: DRAFT_REVIEW_SCHEMA });
+
+migrations.push({ version: 30, name: 'provider_draft_review_revisions', checksum: '', up: `
+ALTER TABLE draft_review_versions ADD COLUMN provider_revision TEXT;
+UPDATE draft_review_versions SET state='stale', invalidated_at=created_at WHERE state='current';
+` });
+
+migrations.push({ version: 31, name: 'draft_mutation_generations', checksum: '', up: `
+CREATE TABLE draft_mutation_generations (
+  account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  provider TEXT NOT NULL,
+  provider_draft_id TEXT NOT NULL,
+  generation INTEGER NOT NULL,
+  PRIMARY KEY (account_id, provider, provider_draft_id)
+);
+` });
+
+migrations.push({version:32,name:'reviewed_send_outbox',checksum:'',up:SEND_OUTBOX_SCHEMA});
+
+migrations.push({version:33,name:'bind_provider_reviews_to_submissions',checksum:'',up:`
+ALTER TABLE draft_review_versions ADD COLUMN submission_digest TEXT;
+`});
+
+migrations.push({ version: 34, name: 'completed_local_rule_batches', checksum: '', up: `
+ALTER TABLE rules ADD COLUMN review_revision INTEGER NOT NULL DEFAULT 1;
+CREATE TRIGGER rules_revision_after_edit
+AFTER UPDATE OF account_id, name, description, trigger, conditions, actions, is_active ON rules
+BEGIN
+  UPDATE rules SET review_revision = OLD.review_revision + 1 WHERE id = NEW.id;
+END;
+CREATE TABLE completed_rule_batches (
+  preview_id TEXT PRIMARY KEY CHECK(length(preview_id)=64),
+  account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  completed_at INTEGER NOT NULL
+);
+` });
+
+migrations.push({ version: 35, name: 'local_message_embeddings', checksum: '', up: `
+CREATE TABLE message_embeddings (
+  email_id INTEGER PRIMARY KEY REFERENCES emails(id) ON DELETE CASCADE,
+  model_digest TEXT NOT NULL,
+  vector BLOB NOT NULL CHECK(length(vector)=1536)
+);
+CREATE TRIGGER invalidate_message_embedding AFTER UPDATE OF subject,body_text,account_id ON emails
+WHEN old.subject IS NOT new.subject OR old.body_text IS NOT new.body_text OR old.account_id IS NOT new.account_id
+BEGIN DELETE FROM message_embeddings WHERE email_id=new.id; END;
+` });
+
+// Provider cutovers keep the historical and current collection streams independent.
+migrations.push({ version: 36, name: 'backend_scoped_mailbox_addresses', checksum: '', rebuildAccounts: true, up: `
+CREATE TABLE accounts_v36 (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  provider TEXT NOT NULL CHECK(provider IN ('gmail', 'outlook', 'imap')),
+  backend TEXT NOT NULL CHECK(backend IN ('gmail-api', 'microsoft-graph', 'imap')),
+  email TEXT NOT NULL,
+  display_name TEXT,
+  access_token TEXT,
+  refresh_token TEXT,
+  token_expires_at TEXT,
+  last_history_id TEXT,
+  delta_token TEXT,
+  last_sync_at TEXT,
+  is_active INTEGER NOT NULL DEFAULT 1 CHECK(is_active IN (0, 1)),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  watch_expiration TEXT,
+  watch_history_id TEXT,
+  push_enabled INTEGER DEFAULT 0,
+  token_enc_version INTEGER NOT NULL DEFAULT 0,
+  token_revision INTEGER NOT NULL DEFAULT 0,
+  sync_configuration_revision INTEGER NOT NULL DEFAULT 0,
+  UNIQUE(backend, email),
+  CHECK(backend = 'imap' OR (provider = 'gmail' AND backend = 'gmail-api')
+    OR (provider = 'outlook' AND backend = 'microsoft-graph'))
+);
+INSERT INTO accounts_v36 (
+  id, provider, backend, email, display_name, access_token, refresh_token, token_expires_at,
+  last_history_id, delta_token, last_sync_at, is_active, created_at, updated_at,
+  watch_expiration, watch_history_id, push_enabled, token_enc_version, token_revision, sync_configuration_revision
+) SELECT id, provider, backend, email, display_name, access_token, refresh_token, token_expires_at,
+  last_history_id, delta_token, last_sync_at, is_active, created_at, updated_at,
+  watch_expiration, watch_history_id, push_enabled, token_enc_version, token_revision, sync_configuration_revision
+  FROM accounts;
+DROP TABLE accounts;
+ALTER TABLE accounts_v36 RENAME TO accounts;
+` });
 
 // Calculate checksums for all migrations
 migrations.forEach((migration) => {
   migration.checksum = calculateChecksum(migration.up);
 });
+
+/** Refuse offline restore writes unless this binary recognizes the entire archive schema. */
+export function assertRestoreSchema(db: Database.Database, expectedVersion = migrations.length): void {
+  const rows = db.prepare('SELECT version, checksum FROM migrations ORDER BY version').all() as MigrationRow[];
+  if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1 || expectedVersion > migrations.length ||
+      rows.length !== expectedVersion || !rows.every((row, index) =>
+    row.version === migrations[index]?.version && row.checksum === migrations[index]?.checksum)) {
+    throw new StorageError('Use a matching application version for this snapshot', 'RESTORE_SCHEMA_MISMATCH');
+  }
+}
 
 /**
  * Get applied migrations from database

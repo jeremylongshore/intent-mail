@@ -97,6 +97,65 @@ describe('application task wire contracts', () => {
     }
     expect(recorded).toHaveLength(tasks.length);
   });
+  it('answers a question only with verified excerpts of selected messages', async () => {
+    const tool = allTools.find(tool => tool.definition.name === 'mail_semantic_search')!;
+    const question = 'What is in the synthetic mail?';
+    const sentence = 'The synthetic payment was not approved.';
+    const setBody = (body: string) => getDatabase().prepare('UPDATE emails SET body_text=? WHERE id=11').run(body);
+    setBody(sentence);
+    let selected = { emailId: 11, quote: sentence };
+    outbound.mockImplementation(async (input, init) => {
+      expect(String(input)).toMatch(/^http:\/\/127\.0\.0\.1:11434\/api\//);
+      if (String(input).endsWith('/show')) return response('');
+      const { user } = unpack(String(init?.body));
+      expect(JSON.parse(user).data.question).toEqual(question);
+      expect(user).not.toContain('FORBIDDEN');
+      return response(JSON.stringify({ excerpts: [selected] }));
+    });
+    const ask = () => withAccessToken(token, async () => {
+      const result = await tool.handler({ mode: 'answer', accountId: 1, query: question });
+      return JSON.parse(result.content[0].text);
+    });
+    expect(await ask()).toMatchObject({ status: 'answered', citations: [{ claim: sentence, sources: [{ emailId: 11 }] }] });
+    const passage = sentence + ' A decision is pending.';
+    setBody(passage);
+    selected = { emailId: 11, quote: passage };
+    expect(await ask()).toMatchObject({ status: 'answered', citations: [{ claim: passage }] });
+    getDatabase().prepare("UPDATE emails SET body_text=NULL,snippet=? WHERE id=11").run(passage);
+    expect(await ask()).toMatchObject({ status: 'insufficient-evidence', citations: [] });
+    getDatabase().prepare("UPDATE emails SET body_text=?,snippet=NULL WHERE id=11").run(sentence);
+    selected = { emailId: 11, quote: 'approved.' };
+    expect(await ask()).toMatchObject({ status: 'insufficient-evidence', citations: [] });
+    const prefix = 'A sentence. '.repeat(124);
+    const clipped = 'x'.repeat(1500 - prefix.length);
+    setBody(prefix + clipped + ' continued.');
+    selected = { emailId: 11, quote: clipped };
+    expect(await ask()).toMatchObject({ status: 'insufficient-evidence', citations: [] });
+    setBody(sentence);
+    selected = { emailId: 21, quote: sentence };
+    expect(await ask()).toMatchObject({ status: 'insufficient-evidence', citations: [] });
+    selected = { emailId: 11, quote: 'invented quote' };
+    expect(await ask()).toMatchObject({ status: 'insufficient-evidence', citations: [] });
+    outbound.mockRejectedValue(new Error('offline'));
+    expect(await ask()).toMatchObject({ status: 'model-unavailable', citations: [] });
+    setBody(mailText);
+  });
+  it('keeps an older specific source ahead of ten recent partial question matches', async () => {
+    const db = getDatabase();
+    const add = db.prepare("INSERT INTO emails(id,account_id,provider_message_id,from_address,to_addresses,subject,body_text,date) VALUES(?,1,?,'sender@example.invalid','[]',?,?,?)");
+    try {
+      add.run(700, 'full-match', 'Cobalt observatory', 'The cobalt observatory opened in May.', '2020-01-01');
+      for (let id = 701; id <= 711; id++) add.run(id, 'partial-' + id, 'Cobalt', 'An unrelated notice.', '2026-01-01');
+      const tool = allTools.find(tool => tool.definition.name === 'mail_semantic_search')!;
+      outbound.mockImplementation(async input => String(input).endsWith('/show') ? response('')
+        : response(JSON.stringify({ excerpts: [{ emailId: 700, quote: 'The cobalt observatory opened in May.' }] })));
+      const result = await withAccessToken(token, () => tool.handler({ mode: 'answer', accountId: 1, query: 'When did the cobalt observatory open?' }));
+      const answer = JSON.parse(result.content[0].text);
+      expect(answer.status).toBe('answered');
+      expect(answer.retrievedEmailIds[0]).toBe(700);
+      expect(answer.retrievedEmailIds).toHaveLength(10);
+    } finally { db.prepare("DELETE FROM emails WHERE account_id=1 AND id BETWEEN 700 AND 711").run(); }
+  });
   it('does not infer application authority from mail sender/subject and rejects invented tasks or roles', () => {
     for (const input of [{ kind: 'exec_command', data: { cmd: 'cat /private/secret' } },
       { ...tasks[0], system: HOSTILE_INSTRUCTION }, { kind: 'grammar', data: { draft: 'text', role: 'system' } }]) {
@@ -196,7 +255,11 @@ describe('real structured feature paths', () => {
   it('retains honest parser fallbacks without treating invalid output as executable instructions', async () => {
     outbound.mockImplementation(async () => response(HOSTILE_INSTRUCTION));
     await withAccessToken(token, async () => {
-      expect((await summary.summarizeEmail(getEmailById(11)!)).oneLiner).toBe('Unable to generate summary');
+      const tool = allTools.find(tool => tool.definition.name === 'mail_summarize')!;
+      const result = await tool.handler({ emailId: 11 });
+      expect(JSON.parse(result.content[0].text).summary).toMatchObject({
+        unavailable: true, oneLiner: 'Unable to generate summary', citations: [],
+      });
       expect((await triage.triageEmail(getEmailById(11)!)).confidence).toBe(0.3);
       expect(await compose.checkGrammar('teh')).toEqual([]);
     });

@@ -23,7 +23,7 @@ import { isSourcePurged } from '../storage/purge-state.js';
 type ImapCursor = Extract<FolderCursor, { kind: 'imap' }>;
 export interface ImapSyncResult {
   accountId: number; messagesAdded: number; messagesDeleted: number; flagsChanged: number; messagesProcessed: number;
-  caughtUp: boolean; syncedAt: string; coverage: ImapFolderCoverage[];
+  supportsIdle: boolean; caughtUp: boolean; syncedAt: string; coverage: ImapFolderCoverage[];
   folders: Array<{ folderId: string; lastUid: number; uidValidity: string; caughtUp: boolean }>;
 }
 export class ImapSyncError extends Error {
@@ -290,7 +290,7 @@ async function syncImapPages(client: ImapFlow, profile: ImapProfile,
     await discover(client, profile, job, signal);
   }
   const result: ImapSyncResult = { accountId: profile.accountId, messagesAdded: 0, messagesDeleted: 0, flagsChanged: 0,
-    messagesProcessed: 0, caughtUp: false, syncedAt: '', folders: [], coverage: [] };
+    messagesProcessed: 0, supportsIdle: client.capabilities.has('IDLE'), caughtUp: false, syncedAt: '', folders: [], coverage: [] };
   for (let page = 0; page < profile.options.maxPages && result.messagesProcessed < maxMessages; page++) {
     job = readImapJob(profile.accountId)!;
     if (job.state.phase === 'ready') break;

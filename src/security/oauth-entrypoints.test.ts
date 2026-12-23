@@ -38,7 +38,9 @@ function fixture(provider: 'gmail' | 'outlook', profile: 'archive' | 'full' = 'f
   return { account, email, grant };
 }
 async function call(name: string, args: unknown, token: string) {
-  return JSON.parse((await withAccessToken(token, () => allTools.find(tool => tool.definition.name === name)!.handler(args))).content[0].text);
+  const invoke = async (input:unknown) => JSON.parse((await withAccessToken(token, () => allTools.find(tool => tool.definition.name === name)!.handler(input))).content[0].text);
+  const review = await invoke(args);
+  return name === 'mail_send' && review.state === 'review' ? invoke({...args as object,approvalId:review.approvalId}) : review;
 }
 beforeAll(async () => {
   for (const name of ['GMAIL_CLIENT_ID', 'GMAIL_CLIENT_SECRET', 'OUTLOOK_CLIENT_ID', 'OUTLOOK_CLIENT_SECRET']) vi.stubEnv(name, 'synthetic');

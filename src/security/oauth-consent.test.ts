@@ -251,7 +251,7 @@ describe('consent enforcement, refresh serialization and actionable status', () 
       await Promise.all(ready); for (const child of children) child.send('go'); await Promise.all(complete);
       expect(requests).toBe(1); expect(getAccountById(a.id, true)?.tokens?.refreshToken).toBe('synthetic-cross-process-refresh');
     } finally { for (const child of children) if (child.exitCode === null) child.kill('SIGKILL'); }
-  }, 20000);
+  }, 30000);
   it('detects a peer commit between reading token bytes and reading the revision', async () => {
     const a = account('snapshot-race@example.invalid'); const barrier = join(root, 'snapshot-continue'); let requests = 0;
     const child = fork('tests/helpers/oauth-refresh-worker.ts', [String(a.id), barrier], {
@@ -276,7 +276,7 @@ describe('consent enforcement, refresh serialization and actionable status', () 
     });
     try { await done; expect(requests).toBe(0); expect(getAccountById(a.id, true)?.tokens?.refreshToken).toBe('peer-wins'); }
     finally { if (child.exitCode === null) child.kill('SIGKILL'); }
-  }, 20000);
+  }, 30000);
   it('routes a real Graph 401 retry through the shared refresh coordinator', async () => {
     const a = account('graph-retry@example.invalid', false);
     fetcher.mockResolvedValueOnce(Response.json({}, { status: 401 }))

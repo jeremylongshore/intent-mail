@@ -112,6 +112,8 @@ export interface GraphMailFolder {
 /**
  * Message from Graph API
  */
+const SUBMISSION_PROPERTY = 'String {24927b43-29b6-4fbe-94fd-7efbd7e08c4b} Name IntentMailSubmission';
+
 export interface GraphMessage {
   id: string;
   parentFolderId?: string;
@@ -370,7 +372,7 @@ export class OutlookClient {
    *  3. Transient throttling (429) and 5xx are retried with backoff, and a
    *     single 401 triggers a token refresh + one retry.
    */
-  private async request<T>(endpoint: string, options: RequestInit = {}, consume?: (response: Response) => Promise<T>): Promise<T> {
+  private async request<T>(endpoint: string, options: RequestInit = {}, consume?: (response: Response) => Promise<T>, intent?: 'draft'): Promise<T> {
     const syncSignal = currentSyncSignal();
     if (syncSignal) options = { ...options, signal: options.signal ? AbortSignal.any([options.signal, syncSignal]) : syncSignal };
     const url = validateGraphLink(endpoint.startsWith('http') ? endpoint : `${GRAPH_API_BASE}${endpoint}`);
@@ -381,7 +383,7 @@ export class OutlookClient {
 
     const doFetch = (signal: AbortSignal): Promise<Response> => {
       currentSyncSignal()?.throwIfAborted();
-      guardProviderRequest('outlook', url, options.method ?? 'GET');
+      guardProviderRequest('outlook', url, options.method ?? 'GET', intent);
       this.guardIdentity(url);
       const accessToken = this.oauth.getAccessToken();
       return fetch(url, {
@@ -517,6 +519,25 @@ export class OutlookClient {
   /**
    * Send message
    */
+  async findSentSubmission(receipt: string): Promise<string | undefined> {
+    if (!/^[a-f0-9-]{36}$/.test(receipt)) throw new Error('Invalid receipt');
+    const filter = "singleValueExtendedProperties/Any(ep: ep/id eq '" + SUBMISSION_PROPERTY + "' and ep/value eq '" + receipt + "')";
+    const params = new URLSearchParams({'$select':'id','$filter':filter,'$top':'2'});
+    const page = await this.request<GraphMessagesResponse>('/me/mailFolders/sentitems/messages?' + params);
+    if (page.value.length || page['@odata.nextLink']) {
+      return page.value.length === 1 && !page['@odata.nextLink'] ? page.value[0].id : undefined;
+    }
+    params.set('$filter', "internetMessageId eq '<" + receipt + "@intentmail.invalid>'");
+    const mime = await this.request<GraphMessagesResponse>('/me/mailFolders/sentitems/messages?' + params);
+    return mime.value.length === 1 && !mime['@odata.nextLink'] ? mime.value[0].id : undefined;
+  }
+
+  async sendMime(raw: string): Promise<void> {
+    await this.request<void>('/me/sendMail',{
+      method:'POST',headers:{'Content-Type':'text/plain'},body:Buffer.from(raw).toString('base64'),
+    });
+  }
+
   async sendMessage(message: {
     subject: string;
     body: {
@@ -534,10 +555,11 @@ export class OutlookClient {
       contentBytes: string;
       contentId?: string;
     }>;
-  }): Promise<void> {
+  }, receipt?: string): Promise<void> {
+    const submitted = receipt ? {...message,singleValueExtendedProperties:[{id:SUBMISSION_PROPERTY,value:receipt}]} : message;
     await this.request<void>('/me/sendMail', {
       method: 'POST',
-      body: JSON.stringify({ message }),
+      body: JSON.stringify({ message:submitted,saveToSentItems:true }),
     });
   }
 
@@ -546,22 +568,63 @@ export class OutlookClient {
     return this.request<GraphMessage>('/me/messages', {
       method: 'POST',
       body: JSON.stringify(draft),
+    }, undefined, 'draft');
+  }
+
+  /** Create a real in-thread reply draft from base64 encoded RFC 5322 MIME. */
+  async createReplyDraftMessage(messageId: string, mimeBase64: string): Promise<GraphMessage> {
+    if (!messageId || messageId.length > 2048 || !/^[A-Za-z0-9+/]+={0,2}$/.test(mimeBase64) || mimeBase64.length > 96 * 1024 * 1024) {
+      throw new Error('Invalid reply draft input');
+    }
+    return this.request<GraphMessage>(`/me/messages/${encodeURIComponent(messageId)}/createReply`, {
+      method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: mimeBase64,
+    }, undefined, 'draft');
+  }
+
+  /** Bind a draft write to the version just observed on Graph. */
+  async getDraftRevision(draftId: string): Promise<string> {
+    if (!draftId || draftId.length > 2048) throw new Error('Invalid draft ID');
+    const current = await this.request<{ isDraft?: boolean; '@odata.etag'?: string }>(
+      `/me/messages/${encodeURIComponent(draftId)}?$select=isDraft`);
+    const etag = current['@odata.etag'];
+    if (!current.isDraft || typeof etag !== 'string' || !/^(?:W\/)?"[!#-~]+"$/.test(etag) || etag.includes(',')) {
+      throw new Error('A versioned Outlook draft is required');
+    }
+    return etag;
+  }
+
+  async getDraftSnapshot(draftId: string) {
+    const revision = await this.getDraftRevision(draftId);
+    const metadata = await this.request<{ conversationId?: string }>(
+      `/me/messages/${encodeURIComponent(draftId)}?$select=conversationId`);
+    const raw = await this.consumeMessageSource(draftId, async bytes => {
+      const chunks: Uint8Array[] = [];
+      for await (const chunk of bytes) chunks.push(chunk);
+      return Buffer.concat(chunks);
     });
+    if (await this.getDraftRevision(draftId) !== revision) throw new Error('Outlook draft revision changed');
+    return { revision, threadId: metadata.conversationId, raw };
+  }
+
+  private async draftWriteHeaders(draftId: string, expected?: string): Promise<Record<string, string>> {
+    const current = await this.getDraftRevision(draftId);
+    if (expected !== undefined && current !== expected) throw new Error('Outlook draft revision changed');
+    return { 'If-Match': current };
   }
 
   /** Update an existing provider draft in place, preserving its provider identity. */
-  async updateDraftMessage(draftId: string, draft: GraphDraftInput): Promise<GraphMessage> {
-    if (!draftId || draftId.length > 2048) throw new Error('Invalid draft ID');
+  async updateDraftMessage(draftId: string, draft: GraphDraftInput, expected?: string): Promise<GraphMessage> {
+    const headers = await this.draftWriteHeaders(draftId, expected);
     return this.request<GraphMessage>(`/me/messages/${encodeURIComponent(draftId)}`, {
-      method: 'PATCH',
+      method: 'PATCH', headers,
       body: JSON.stringify(draft),
-    });
+    }, undefined, 'draft');
   }
 
   /** Delete an existing provider draft; this operation cannot send it. */
-  async deleteDraftMessage(draftId: string): Promise<void> {
-    if (!draftId || draftId.length > 2048) throw new Error('Invalid draft ID');
-    await this.request<void>(`/me/messages/${encodeURIComponent(draftId)}`, { method: 'DELETE' });
+  async deleteDraftMessage(draftId: string, expected?: string): Promise<void> {
+    const headers = await this.draftWriteHeaders(draftId, expected);
+    await this.request<void>(`/me/messages/${encodeURIComponent(draftId)}`, { method: 'DELETE', headers }, undefined, 'draft');
   }
 
   /**

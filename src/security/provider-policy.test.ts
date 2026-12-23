@@ -15,7 +15,7 @@ beforeAll(() => {
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 afterAll(() => db.close());
-const grant = (capabilities: ('read' | 'write' | 'send' | 'sync')[]) => issueAccessGrant({ label: 'provider fixture', accountIds: [1], capabilities });
+const grant = (capabilities: ('read' | 'write' | 'send' | 'sync' | 'draft')[]) => issueAccessGrant({ label: 'provider fixture', accountIds: [1], capabilities });
 const scope = <T>(token: string, fn: () => Promise<T>) => withAccessToken(token, () => withAccount(1, fn));
 const credentials = { accessToken: 'synthetic-access', refreshToken: 'synthetic-refresh', expiresAt: '2099-01-01T00:00:00Z' };
 function outlook() {
@@ -56,6 +56,22 @@ describe('provider effect boundary', () => {
       expect(() => guardProviderRequest('outlook', 'https://graph.microsoft.com/v1.0/$batch', 'POST')).toThrow('Access denied');
       expect(() => guardProviderRequest('outlook', 'https://graph.microsoft.com/v1.0/me/messages/id', 'PATCH')).toThrow('Access denied');
     });
+  });
+  it('allows scoped draft operations and keeps send and general mutations gated', async () => {
+    const client = new OutlookClient(outlook());
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(response(200, { isDraft: true, '@odata.etag': '"one"' }))
+      .mockResolvedValueOnce(response(204, undefined));
+    vi.stubGlobal('fetch', fetch);
+    await scope(grant(['read', 'draft']).token, async () => {
+      await client.deleteDraftMessage('fixture');
+      await expect(client.setFlag('fixture')).rejects.toThrow('Access denied');
+      const drafts = 'https://gmail.googleapis.com/gmail/v1/users/me/drafts';
+      expect(() => guardProviderRequest('gmail', drafts, 'POST')).not.toThrow();
+      expect(() => guardProviderRequest('gmail', drafts + '/fixture', 'PUT')).not.toThrow();
+      expect(() => guardProviderRequest('gmail', drafts + '/send', 'POST')).toThrow('Access denied');
+    });
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
   it('checks actual Outlook requests after an awaited refresh, before retrying a send', async () => {
     const credential = grant(['read', 'send']);

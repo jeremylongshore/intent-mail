@@ -11,6 +11,9 @@ import { safeDiagnostic } from '../security/diagnostics.js';
 import { z } from 'zod';
 import { ParsedQuerySchema, RankingResultSchema, taskEmail } from './application-task.js';
 import type { Email as StorageEmail } from '../types/email.js';
+import { hasAccessContext, requireAccount, visibleAccountIds } from '../security/access.js';
+import { readContentPolicy } from '../security/content-policy.js';
+import { embeddingModel, localEmbeddingSearch } from './local-embedding-search.js';
 import { EmailFlag } from '../types/email.js';
 import { MultiProviderRouter } from './router.js';
 import { searchEmails } from '../storage/services/email-storage.js';
@@ -25,6 +28,8 @@ import { searchEmails } from '../storage/services/email-storage.js';
 export interface ParsedQuery {
   /** Original natural language query */
   originalQuery: string;
+  /** Local question fallback matches alternatives when query parsing is unavailable. */
+  matchAnyKeyword?: boolean;
   /** Extracted search intent */
   intent: QueryIntent;
   /** Keywords extracted from query */
@@ -221,16 +226,23 @@ export async function parseQuery(query: string): Promise<ParsedQuery> {
     console.error('[semantic-search] Query parsing failed:', safeDiagnostic(error));
   }
 
-  // Fallback: basic keyword extraction
-  const keywords = query
-    .toLowerCase()
-    .split(/\s+/)
-    .filter((word) => word.length > 2 && !['the', 'and', 'for', 'from', 'with', 'about'].includes(word));
+  return parseQueryLocally(query);
+}
+
+export function parseQueryLocally(query: string): ParsedQuery {
+  const isQuestion = /^(?:what|when|where|which|who|why|how)\b/i.test(query.trim());
+  const stopWords = new Set(['the', 'and', 'for', 'from', 'with', 'about']);
+  if (isQuestion) {
+    for (const word of ['what', 'when', 'where', 'which', 'who', 'why', 'how', 'was', 'are', 'did', 'this', 'that', 'these', 'those']) stopWords.add(word);
+  }
+  const words = isQuestion ? query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [] : query.toLowerCase().split(/\s+/);
+  const keywords = words.filter(word => word.length > 2 && !stopWords.has(word));
 
   return {
     originalQuery: query,
     intent: 'general_search',
     keywords,
+    ...(isQuestion ? { matchAnyKeyword: true } : {}),
     confidence: 0.3,
   };
 }
@@ -255,6 +267,13 @@ export async function semanticSearch(
   const startTime = Date.now();
   const { accountId, limit = 20, minRelevance = 0.3 } = options;
 
+  if (hasAccessContext()) {
+    const accounts = accountId === undefined ? visibleAccountIds() : [requireAccount(accountId)];
+    if (accounts.some(id => readContentPolicy(id).localEmbedding?.model === embeddingModel)) {
+      return localEmbeddingSearch(query, requireAccount(accountId), limit, minRelevance);
+    }
+  }
+
   // Step 1: Parse the natural language query
   const parsedQuery = await parseQuery(query);
 
@@ -266,8 +285,13 @@ export async function semanticSearch(
   };
 
   // Apply extracted filters
+  if (parsedQuery.matchAnyKeyword && !parsedQuery.keywords.length) {
+    return { parsedQuery, results: [], totalMatches: 0, executionTimeMs: Date.now() - startTime };
+  }
   if (parsedQuery.keywords.length > 0) {
-    dbFilters.query = parsedQuery.keywords.join(' ');
+    dbFilters.query = parsedQuery.matchAnyKeyword
+      ? [...new Set(parsedQuery.keywords)].map(word => JSON.stringify(word)).join(' OR ')
+      : parsedQuery.keywords.join(' ');
   }
   if (parsedQuery.fromFilter) {
     dbFilters.from = parsedQuery.fromFilter;
@@ -358,7 +382,7 @@ export async function semanticSearch(
 
   // Fallback: if AI ranking failed, use basic scoring
   if (rankedResults.length === 0) {
-    rankedResults = dbResults.items.slice(0, limit).map((email) => {
+    rankedResults = dbResults.items.map((email) => {
       const queryLower = query.toLowerCase();
       const subjectMatch = email.subject.toLowerCase().includes(queryLower) ? 0.3 : 0;
       const bodyMatch = (email.bodyText || '').toLowerCase().includes(queryLower) ? 0.2 : 0;
@@ -379,6 +403,7 @@ export async function semanticSearch(
 
     // Sort by score
     rankedResults.sort((a, b) => b.relevanceScore - a.relevanceScore);
+    rankedResults = rankedResults.slice(0, limit);
   }
 
   // Generate suggestions if few results

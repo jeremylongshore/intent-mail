@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 
 const root = mkdtempSync(join(tmpdir(), 'intentmail-tool-policy-'));
@@ -154,10 +155,82 @@ describe('every exported MCP handler', () => {
     expect(created.success).toBe(true); expect(created.rule.accountId).toBe(1);
     const preview = body(await call('mail_apply_rule', { ruleId: created.rule.id, dryRun: true }, ownerToken));
     expect(preview.success).toBe(true); expect(JSON.stringify(preview)).not.toContain('forbidden');
+    const repeat = body(await call('mail_apply_rule', { ruleId: created.rule.id }, ownerToken));
+    expect(repeat.previewId).toBe(preview.previewId);
+    expect(preview.previewId).toMatch(/^[a-f0-9]{64}$/);
+    getDatabase().prepare("UPDATE rules SET actions=? WHERE id=?").run(JSON.stringify([{type:'mark_unread'}]),created.rule.id);
+    const stale = body(await call('mail_apply_rule', { ruleId: created.rule.id, dryRun:false, previewId:preview.previewId }, ownerToken));
+    expect(stale.success).toBe(false);
+    expect(stale.message).toContain('confirm its exact preview ID');
+    const fresh = body(await call('mail_apply_rule', { ruleId: created.rule.id }, ownerToken));
+    expect(fresh.previewId).not.toBe(preview.previewId);
+    expect(body(await call('mail_apply_rule', { ruleId: created.rule.id, dryRun:false, previewId:fresh.previewId }, ownerToken)).success).toBe(true);
+    const replay = body(await call('mail_apply_rule', { ruleId: created.rule.id, dryRun:false, previewId:fresh.previewId }, ownerToken));
+    expect(replay.success).toBe(false);
+    expect(replay.message).toContain('already applied');
     expect(body(await call('mail_delete_rule', { ruleId: created.rule.id }, ownerToken)).success).toBe(true);
     expect(getDatabase().prepare('SELECT id FROM rules WHERE id = 32').get()).toEqual({ id: 32 });
     expect(fetchSpy).not.toHaveBeenCalled();
   });
+  it('recovers reviewed local rules across crashes before and after commit', async () => {
+    const ruleId = 31;
+    const db = getDatabase();
+    const setActions = (actions: object[]) => db.prepare('UPDATE rules SET actions=? WHERE id=?')
+      .run(JSON.stringify(actions), ruleId);
+    const actions = [{ type: 'add_label', value: 'crash-fixture' }];
+    db.prepare('UPDATE rules SET conditions=? WHERE id=?').run('[]', ruleId);
+    setActions(actions);
+    const preview = async () => body(await call('mail_apply_rule', { ruleId }, ownerToken));
+    const apply = async (previewId: string) => body(await call('mail_apply_rule', { ruleId, previewId, dryRun: false }, ownerToken));
+    const first = await preview();
+    setActions([{ type: 'forward', value: 'fixture@example.invalid' }]);
+    expect((await apply((await preview()).previewId)).message).toContain('separate authorization');
+    setActions(actions);
+    expect((await apply(first.previewId)).message).toContain('confirm its exact preview ID');
+
+    const countAudit = () => db.prepare('SELECT count(*) AS n FROM audit_log WHERE rule_id=?').get(ruleId);
+    const before = countAudit();
+    setActions([...actions, { type: 'remove_label' }]);
+    expect((await apply((await preview()).previewId)).message).toContain('rolled back');
+    const countChanged = () => db.prepare("SELECT count(*) AS n FROM emails WHERE labels LIKE '%crash-fixture%'").get();
+    expect(countChanged()).toEqual({ n: 0 });
+    expect(countAudit()).toEqual(before);
+
+    setActions(actions);
+    const { previewId } = await preview();
+    // Kill the writer inside SQLite, then kill a second writer after commit before it returns a response.
+    const killWriter = (duringUpdate: boolean) => {
+      const script = `
+        import { readFileSync } from 'node:fs';
+        import { initDatabase, getDatabase } from './src/storage/database.ts';
+        import { withAccessToken } from './src/security/access.ts';
+        import { mailApplyRuleTool } from './src/mcp/tools/mail-apply-rule.ts';
+        const { token, args, duringUpdate } = JSON.parse(readFileSync(0, 'utf8'));
+        await initDatabase();
+        if (duringUpdate) {
+          const db = getDatabase();
+          db.function('interrupt_writer', () => process.kill(process.pid, 'SIGKILL'));
+          db.exec('CREATE TEMP TRIGGER interrupt_rule AFTER UPDATE OF labels ON emails BEGIN SELECT interrupt_writer(); END');
+        }
+        const result = await withAccessToken(token, () => mailApplyRuleTool.handler(args));
+        if (!JSON.parse(result.content[0].text).success || duringUpdate) process.exit(1);
+        process.kill(process.pid, 'SIGKILL');
+      `;
+      const child = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script], {
+        input: JSON.stringify({ token: ownerToken, args: { accountId: 1, ruleId, dryRun: false, previewId }, duringUpdate }),
+        encoding: 'utf8', timeout: 20000,
+      });
+      expect(child.signal, child.stderr).toBe('SIGKILL');
+    };
+    killWriter(true);
+    expect(countChanged()).toEqual({ n: 0 });
+    expect(countAudit()).toEqual(before);
+    killWriter(false);
+    expect(countChanged()).toEqual({ n: 2 });
+    const committed = countAudit();
+    expect((await apply(previewId)).message).toContain('already applied');
+    expect(countAudit()).toEqual(committed);
+  }, 60000);
   it('exports only selected account rows and provides all analytics sections', async () => {
     mkdirSync(join(root, 'exports'), { mode: 0o700, recursive: true });
     writeFileSync(join(root, 'exports', 'forbidden-account.parquet'), 'synthetic private file', { mode: 0o600 });

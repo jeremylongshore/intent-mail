@@ -25,6 +25,47 @@ describe('Gmail provider draft operations', () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it('accepts only a matching verified send-as identity on the authenticated account', async () => {
+    const gmail = client();
+    const sendAs = (gmail as unknown as { gmail: { users: { settings: { sendAs: { get: (...args: unknown[]) => unknown } } } } }).gmail.users.settings.sendAs;
+    const alias = 'alias@example.invalid';
+    const get = vi.spyOn(sendAs, 'get').mockResolvedValueOnce({ data: { sendAsEmail: alias, verificationStatus: 'accepted' } })
+      .mockResolvedValueOnce({ data: { sendAsEmail: alias, verificationStatus: 'pending' } })
+      .mockResolvedValueOnce({ data: { sendAsEmail: 'foreign@example.invalid', verificationStatus: 'accepted' } });
+    await expect(gmail.verifiedDraftAlias(alias)).resolves.toBe(alias);
+    await expect(gmail.verifiedDraftAlias(alias)).rejects.toThrow('not authorized');
+    await expect(gmail.verifiedDraftAlias(alias)).rejects.toThrow('not authorized');
+    expect(get).toHaveBeenCalledWith({ userId: 'me', sendAsEmail: alias, fields: 'sendAsEmail,verificationStatus' });
+  });
+
+  it('obtains MIME, thread and revision from one response for the requested draft', async () => {
+    const gmail = client();
+    const api = (gmail as unknown as { gmail: { users: { drafts: { get: (...args: unknown[]) => unknown } } } }).gmail.users.drafts;
+    const raw = Buffer.from('From: synthetic@example.invalid\r\n\r\nfixture');
+    const message = { id: 'r1', threadId: 't1', raw: raw.toString('base64url') };
+    vi.spyOn(api, 'get').mockResolvedValueOnce({ data: { id: 'd1', message } })
+      .mockResolvedValueOnce({ data: { id: 'd2', message } });
+    await expect(gmail.getDraftSnapshot('d1')).resolves.toEqual({ revision: 'r1', threadId: 't1', raw });
+    await expect(gmail.getDraftSnapshot('d1')).rejects.toThrow('Invalid Gmail draft snapshot');
+  });
+
+  it('rejects a replaced draft message before update or deletion', async () => {
+    const gmail = client();
+    const api = (gmail as unknown as { gmail: { users: { drafts: {
+      get: (...args: unknown[]) => unknown; update: (...args: unknown[]) => unknown; delete: (...args: unknown[]) => unknown;
+    } } } }).gmail.users.drafts;
+    const get = vi.spyOn(api, 'get').mockResolvedValueOnce({ data: { id: 'd', message: { id: 'original' } } })
+      .mockResolvedValue({ data: { id: 'd', message: { id: 'replacement' } } });
+    const update = vi.spyOn(api, 'update');
+    const remove = vi.spyOn(api, 'delete');
+    const reviewed = await gmail.getDraftRevision('d');
+    await expect(gmail.updateDraftMessage('d', 'synthetic', reviewed)).rejects.toThrow('revision changed');
+    await expect(gmail.deleteDraftMessage('d', reviewed)).rejects.toThrow('revision changed');
+    expect(get).toHaveBeenCalledWith({ userId: 'me', id: 'd', format: 'minimal', fields: 'id,message/id' });
+    expect(update).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+  });
+
   it('rejects malformed draft IDs without issuing update or delete calls', async () => {
     const gmail = client();
     const api = (gmail as unknown as { gmail: { users: { drafts: { update: (...args: unknown[]) => unknown; delete: (...args: unknown[]) => unknown } } } }).gmail;

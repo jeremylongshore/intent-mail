@@ -1,0 +1,519 @@
+{
+  "version": "notmuch 0.38.3",
+  "count": 100000,
+  "fingerprint": "4ebcb96fa797db8091f2e15cc3ea1d39cb426cdacbb22646dbad8ac465edc8f5",
+  "questions": 100,
+  "indexMs": 95865.456343,
+  "queryMode": "verbatim and token disjunction; default notmuch search ordering; identical message dates",
+  "idControlsPassed": 100,
+  "verbatim": {
+    "recallAt10": 0,
+    "ndcgAt10": 0
+  },
+  "disjunction": {
+    "recallAt10": 0.26,
+    "ndcgAt10": 0.10987905592177334
+  },
+  "ranks": [
+    {
+      "index": 0,
+      "verbatim": null,
+      "disjunction": 1
+    },
+    {
+      "index": 1,
+      "verbatim": null,
+      "disjunction": 2
+    },
+    {
+      "index": 2,
+      "verbatim": null,
+      "disjunction": 3
+    },
+    {
+      "index": 3,
+      "verbatim": null,
+      "disjunction": 4
+    },
+    {
+      "index": 4,
+      "verbatim": null,
+      "disjunction": 5
+    },
+    {
+      "index": 5,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 6,
+      "verbatim": null,
+      "disjunction": 7
+    },
+    {
+      "index": 7,
+      "verbatim": null,
+      "disjunction": 8
+    },
+    {
+      "index": 8,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 9,
+      "verbatim": null,
+      "disjunction": 10
+    },
+    {
+      "index": 10,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 11,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 12,
+      "verbatim": null,
+      "disjunction": 3
+    },
+    {
+      "index": 13,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 14,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 15,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 16,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 17,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 18,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 19,
+      "verbatim": null,
+      "disjunction": 10
+    },
+    {
+      "index": 20,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 21,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 22,
+      "verbatim": null,
+      "disjunction": 3
+    },
+    {
+      "index": 23,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 24,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 25,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 26,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 27,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 28,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 29,
+      "verbatim": null,
+      "disjunction": 10
+    },
+    {
+      "index": 30,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 31,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 32,
+      "verbatim": null,
+      "disjunction": 3
+    },
+    {
+      "index": 33,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 34,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 35,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 36,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 37,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 38,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 39,
+      "verbatim": null,
+      "disjunction": 10
+    },
+    {
+      "index": 40,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 41,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 42,
+      "verbatim": null,
+      "disjunction": 3
+    },
+    {
+      "index": 43,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 44,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 45,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 46,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 47,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 48,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 49,
+      "verbatim": null,
+      "disjunction": 10
+    },
+    {
+      "index": 50,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 51,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 52,
+      "verbatim": null,
+      "disjunction": 3
+    },
+    {
+      "index": 53,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 54,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 55,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 56,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 57,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 58,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 59,
+      "verbatim": null,
+      "disjunction": 10
+    },
+    {
+      "index": 60,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 61,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 62,
+      "verbatim": null,
+      "disjunction": 3
+    },
+    {
+      "index": 63,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 64,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 65,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 66,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 67,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 68,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 69,
+      "verbatim": null,
+      "disjunction": 10
+    },
+    {
+      "index": 70,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 71,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 72,
+      "verbatim": null,
+      "disjunction": 3
+    },
+    {
+      "index": 73,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 74,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 75,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 76,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 77,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 78,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 79,
+      "verbatim": null,
+      "disjunction": 10
+    },
+    {
+      "index": 80,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 81,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 82,
+      "verbatim": null,
+      "disjunction": 3
+    },
+    {
+      "index": 83,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 84,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 85,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 86,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 87,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 88,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 89,
+      "verbatim": null,
+      "disjunction": 10
+    },
+    {
+      "index": 90,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 91,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 92,
+      "verbatim": null,
+      "disjunction": 3
+    },
+    {
+      "index": 93,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 94,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 95,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 96,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 97,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 98,
+      "verbatim": null,
+      "disjunction": null
+    },
+    {
+      "index": 99,
+      "verbatim": null,
+      "disjunction": 10
+    }
+  ]
+}

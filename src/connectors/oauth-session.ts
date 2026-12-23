@@ -6,7 +6,7 @@ import { getMasterKey, encryptToken, decryptToken } from '../storage/token-crypt
 import { createAccount, getAccountById, updateTokens } from '../storage/services/account-storage.js';
 import { hasAccessContext, requireAccess, requireAccount, AccessDeniedError } from '../security/access.js';
 import { OAuthProfileSchema, ConsentError, validateGrantedScopes, type OAuthProvider, type OAuthProfile } from '../security/oauth-consent.js';
-import { EmailProvider, type OAuthTokens } from '../types/account.js';
+import { defaultBackend, EmailProvider, type OAuthTokens } from '../types/account.js';
 import { createGmailOAuth, getGmailOAuthConfigFromEnv } from './gmail/oauth.js';
 import { createOutlookOAuth, getOutlookOAuthConfigFromEnv } from './outlook/oauth.js';
 import { createGmailClient } from './gmail/client.js';
@@ -65,7 +65,7 @@ export async function completeConsentCallback(id: string, state: string, result:
       let accountId: number;
       if (row.account_id !== null) {
         const account = getAccountById(row.account_id);
-        if (!account?.isActive || account.provider !== row.provider || account.email.toLowerCase() !== email.toLowerCase()) throw new AccessDeniedError();
+        if (!account?.isActive || account.provider !== row.provider || account.backend !== defaultBackend(row.provider as EmailProvider) || account.email.toLowerCase() !== email.toLowerCase()) throw new AccessDeniedError();
         accountId = account.id; updateTokens({ accountId, tokens });
       } else {
         accountId = createAccount({ provider: row.provider as EmailProvider, email, displayName: row.display_name ?? undefined, tokens }).id;
@@ -84,7 +84,7 @@ export async function beginConsent(input: z.input<typeof BeginConsentSchema>): P
   const options = BeginConsentSchema.parse(input); const owner = principal(); getMasterKey();
   if (options.accountId !== undefined) {
     const account = getAccountById(options.accountId);
-    if (!account?.isActive || account.provider !== options.provider) throw new AccessDeniedError();
+    if (!account?.isActive || account.provider !== options.provider || account.backend !== defaultBackend(options.provider as EmailProvider)) throw new AccessDeniedError();
   }
   expireSessions(); const db = getDatabase();
   db.prepare('DELETE FROM oauth_sessions WHERE expires_at<?').run(Date.now() - 86400000);

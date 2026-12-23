@@ -1,5 +1,6 @@
+import { sendDigest } from '../storage/services/send-outbox.js';
 /** The CLI/chat-facing account-bound adapter over the same archive as MCP and HTTP. */
-import { assertDraftFromIdentity, type EmailConnector, type Email, type EmailDraft, type EmailThread, type EmailSearchOptions, type EmailSearchResult } from './email-connector.js';
+import { type EmailConnector, type Email, type EmailDraft, type EmailThread, type EmailSearchOptions, type EmailSearchResult } from './email-connector.js';
 import { EmailFlag, type Email as StoredEmail } from '../types/email.js';
 import { AccessDeniedError, requireAccess, requireAccount, withAccessToken } from '../security/access.js';
 import type { ClientAudience } from '../security/content-policy.js';
@@ -15,6 +16,8 @@ import { flagAction, markReadAction, archiveAction } from '../connectors/email-a
 import { getProviderClientForAccount } from '../connectors/provider-client.js';
 import { composeMessage, mailSendTool, MailSendInputSchema } from '../mcp/tools/mail-send.js';
 import { mailListLabelsTool } from '../mcp/tools/mail-list-labels.js';
+import { matchesProviderDraft } from './draft-review.js';
+import { DraftReviewConflictError, draftReviewCheckpoint, recordDraftReview, invalidateDraftReview, invalidateDraftReviewBeforeUpdate, markDraftReviewDeleted, type StoredDraftReview } from '../storage/services/draft-reviews.js';
 import { z } from 'zod';
 
 function localId(id: string): number {
@@ -62,7 +65,7 @@ export class ArchiveEmailConnector implements EmailConnector {
   async getThread(id: string): Promise<EmailThread | null> {
     return this.read(() => {
       const messages = (id.startsWith('message:') ? [getEmailById(localId(id.slice(8)))!]
-        : getEmailsByThreadId(id)).map(asEmail);
+        : getEmailsByThreadId(id, this.session.accountId)).map(asEmail);
       if (!messages.length) return null;
       const participants = new Map(messages.flatMap(e => [e.from, ...e.to]).map(a => [a.email, a]));
       return { id, messages, subject: messages[0].subject, participants: [...participants.values()],
@@ -99,19 +102,30 @@ export class ArchiveEmailConnector implements EmailConnector {
       removeLabels(id, ['INBOX']); addLabels(id, ['TRASH']);
     });
   }
-  async send(draft: EmailDraft): Promise<string> {
+  async reviewSend(draft: EmailDraft, draftId: string): Promise<string> {
+    return this.submission(draft,draftId);
+  }
+  async send(draft: EmailDraft, approvalId?: string, draftId?: string): Promise<string> {
+    if (!approvalId) {
+      return this.session.run(['read','send'], () => { throw new Error('Review the draft before sending'); });
+    }
+    return this.submission(draft,draftId,approvalId);
+  }
+  private async submission(draft: EmailDraft, draftId?: string, approvalId?: string): Promise<string> {
     return this.session.run(['read', 'send'], async () => {
       if (!this.connected) throw new Error('Archive connector is disconnected');
       const reply = draft.replyToMessageId ? getEmailById(localId(draft.replyToMessageId)) : undefined;
       const address = (a: { email: string; name?: string }) => ({ address: a.email, name: a.name });
-      const result = JSON.parse((await mailSendTool.handler({ accountId: this.session.accountId,
+      const result = JSON.parse((await mailSendTool.handler({ accountId: this.session.accountId, draftId, approvalId,
         to: draft.to.map(address), cc: draft.cc?.map(address), bcc: draft.bcc?.map(address), subject: draft.subject,
         bodyText: draft.body, bodyHtml: draft.bodyHtml, threadId: reply?.threadId ?? draft.threadId,
-        inReplyTo: reply?.rawHeaders?.['message-id'], references: reply?.references,
-        attachments: draft.attachments?.map(a => { if (!a.content) throw new Error('Attachment content is required'); return { filename: a.filename, mimeType: a.mimeType, content: a.content }; }),
-      })).content[0].text) as { success: boolean; messageId?: string };
-      if (!result.success || !result.messageId) throw new Error('Provider submission failed');
-      return result.messageId;
+        from:draft.from, inReplyTo: reply?.rawHeaders?.['message-id'],
+        references: [reply?.references,reply?.rawHeaders?.['message-id']].filter(Boolean).join(' ') || undefined,
+        attachments: draft.attachments?.map(a => { if (!a.content) throw new Error('Attachment content is required'); return { filename: a.filename, mimeType: a.mimeType, content: a.content, contentId:a.id }; }),
+      })).content[0].text) as { success: boolean; messageId?: string; approvalId?:string };
+      if (result.success && !approvalId && result.approvalId) return result.approvalId;
+      if (!result.success || !result.approvalId) throw new Error('Provider submission failed');
+      return result.messageId ?? result.approvalId;
     });
   }
   async createLabel(_label: string): Promise<void> { await this.session.run(['read', 'write'], () => unavailable('Creating provider folders')); }
@@ -123,15 +137,19 @@ export class ArchiveEmailConnector implements EmailConnector {
     requireAccess('read', 'draft'); requireAccount(this.session.accountId);
     return client;
   }
-  private validatedDraft(accountId: number, draft: EmailDraft) {
+  private async validatedDraft(accountId: number, draft: EmailDraft, client: Awaited<ReturnType<ArchiveEmailConnector['draftClient']>>) {
     const account = getAccountById(accountId);
     if (!account) throw new AccessDeniedError();
-    assertDraftFromIdentity(draft, account.email);
+    let from = account.email;
+    if (draft.from !== undefined && draft.from.trim().toLowerCase() !== from.toLowerCase()) {
+      if (!client.gmail) throw new Error('Draft From identity is not authorized for this account');
+      from = await client.gmail.verifiedDraftAlias(z.email().parse(draft.from.trim()));
+    }
     const reply = draft.replyToMessageId ? getEmailById(localId(draft.replyToMessageId)) : undefined;
     if (draft.replyToMessageId && !reply) throw new AccessDeniedError();
     const replyMessageId = reply?.rawHeaders?.['message-id'];
     const references = [reply?.references, replyMessageId].filter((value): value is string => Boolean(value)).join(' ');
-    return MailSendInputSchema.parse({ accountId, to: draft.to.map(a => ({ address: a.email, name: a.name })),
+    const normalized = MailSendInputSchema.parse({ accountId, to: draft.to.map(a => ({ address: a.email, name: a.name })),
       cc: draft.cc?.map(a => ({ address: a.email, name: a.name })), bcc: draft.bcc?.map(a => ({ address: a.email, name: a.name })),
       subject: draft.subject, bodyText: draft.body, bodyHtml: draft.bodyHtml, inReplyTo: replyMessageId,
       references: references || undefined, threadId: reply?.threadId ?? draft.threadId, attachments: draft.attachments?.map(a => {
@@ -139,8 +157,9 @@ export class ArchiveEmailConnector implements EmailConnector {
         return { filename: a.filename, mimeType: a.mimeType, content: a.content, contentId: a.id };
       }),
     });
+    return { ...normalized, from, replyToProviderMessageId: reply?.providerMessageId };
   }
-  private graphDraft(draft: ReturnType<ArchiveEmailConnector['validatedDraft']>) {
+  private graphDraft(draft: Awaited<ReturnType<ArchiveEmailConnector['validatedDraft']>>) {
     return {
       subject: draft.subject,
       body: { contentType: draft.bodyHtml ? 'HTML' as const : 'Text' as const, content: draft.bodyHtml ?? draft.bodyText! },
@@ -157,32 +176,76 @@ export class ArchiveEmailConnector implements EmailConnector {
       const account = getAccountById(this.session.accountId);
       if (!account) throw new AccessDeniedError();
       const client = await this.draftClient();
-      const normalized = this.validatedDraft(account.id, draft);
+      const normalized = await this.validatedDraft(account.id, draft, client);
       if (client.outlook) {
+        if (normalized.replyToProviderMessageId) {
+          const raw = composeMessage(normalized.from, normalized);
+          const saved = await client.outlook.createReplyDraftMessage(normalized.replyToProviderMessageId,
+            Buffer.from(raw).toString('base64'));
+          if (!saved.id) throw new Error('Outlook did not return a reply draft ID');
+          return saved.id;
+        }
         const saved = await client.outlook.createDraftMessage(this.graphDraft(normalized));
         if (!saved.id) throw new Error('Outlook did not return a draft ID');
         return saved.id;
       }
-      const raw = composeMessage(account.email, normalized);
-      return client.gmail!.createDraftMessage(Buffer.from(raw).toString('base64url'));
+      const raw = composeMessage(normalized.from, normalized);
+      return client.gmail!.createDraftMessage(Buffer.from(raw).toString('base64url'), normalized.threadId);
     });
   }
-  async updateDraft(id: string, draft: EmailDraft): Promise<void> {
+  /** Persist a content-free immutable review version tied to this account and provider draft. */
+  async reviewDraft(id: string, draft: EmailDraft): Promise<StoredDraftReview> {
+    return this.session.run(['read', 'draft'], async () => {
+      const account = getAccountById(this.session.accountId);
+      if (!account) throw new AccessDeniedError();
+      const reviewed = structuredClone(draft);
+      const client = await this.draftClient();
+      const normalized = await this.validatedDraft(account.id, reviewed, client);
+      const checkpoint = draftReviewCheckpoint(account.id, account.provider, id);
+      const snapshot = await (client.outlook ?? client.gmail!).getDraftSnapshot(id);
+      if ((normalized.threadId && normalized.threadId !== snapshot.threadId) ||
+          !(await matchesProviderDraft(snapshot.raw, reviewed, normalized.from, normalized.inReplyTo, normalized.references))) {
+        throw new DraftReviewConflictError();
+      }
+      const content = MailSendInputSchema.parse(normalized);
+      const digest = sendDigest(account.id,account.provider,normalized.from,content);
+      return recordDraftReview(account.id, account.provider, id, reviewed, snapshot.revision, checkpoint,digest);
+    });
+  }
+  async updateDraft(id: string, draft: EmailDraft, expectedReviewVersion?: number): Promise<void> {
     await this.session.run(['read', 'draft'], async () => {
       const account = getAccountById(this.session.accountId);
       if (!account) throw new AccessDeniedError();
       const client = await this.draftClient();
-      const normalized = this.validatedDraft(account.id, draft);
-      if (client.outlook) { await client.outlook.updateDraftMessage(id, this.graphDraft(normalized)); return; }
-      const raw = composeMessage(account.email, normalized);
-      await client.gmail!.updateDraftMessage(id, Buffer.from(raw).toString('base64url'));
+      const normalized = await this.validatedDraft(account.id, draft, client);
+      const revision = invalidateDraftReviewBeforeUpdate(account.id, account.provider, id, expectedReviewVersion);
+      try {
+        if (client.outlook) await client.outlook.updateDraftMessage(id, this.graphDraft(normalized), revision);
+        else {
+          const raw = composeMessage(normalized.from, normalized);
+          await client.gmail!.updateDraftMessage(id, Buffer.from(raw).toString('base64url'), revision, normalized.threadId);
+        }
+      } finally {
+        // A review recorded during the remote write cannot attest to its outcome.
+        invalidateDraftReview(account.id, account.provider, id);
+      }
     });
   }
-  async deleteDraft(id: string): Promise<void> {
+  async deleteDraft(id: string, expectedReviewVersion?: number): Promise<void> {
     await this.session.run(['read', 'draft'], async () => {
+      const account = getAccountById(this.session.accountId);
+      if (!account) throw new AccessDeniedError();
+      const revision = invalidateDraftReviewBeforeUpdate(account.id, account.provider, id, expectedReviewVersion);
       const client = await this.draftClient();
-      if (client.gmail) await client.gmail.deleteDraftMessage(id);
-      else await client.outlook!.deleteDraftMessage(id);
+      try {
+        if (client.gmail) await client.gmail.deleteDraftMessage(id, revision);
+        else await client.outlook!.deleteDraftMessage(id, revision);
+      } catch (error) {
+        // A transport failure can arrive after the provider applied the deletion.
+        invalidateDraftReview(account.id, account.provider, id);
+        throw error;
+      }
+      markDraftReviewDeleted(account.id, account.provider, id);
     });
   }
 }

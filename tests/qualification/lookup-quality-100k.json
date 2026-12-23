@@ -1,0 +1,624 @@
+{
+  "count": 100000,
+  "questions": 100,
+  "model": "all-minilm:latest",
+  "modelDigest": [
+    "1b226e2802dbb772b5fc32a58f103ca1804ef7501331012de126ab22f67475ef"
+  ],
+  "indexed": 100000,
+  "fingerprint": "4ebcb96fa797db8091f2e15cc3ea1d39cb426cdacbb22646dbad8ac465edc8f5",
+  "lexical": {
+    "recallAt10": 0,
+    "ndcgAt10": 0
+  },
+  "lexicalLeg": {
+    "recallAt10": 0.8,
+    "ndcgAt10": 0.4586404122130064
+  },
+  "hybrid": {
+    "recallAt10": 1,
+    "ndcgAt10": 0.8094698039170237
+  },
+  "ranks": [
+    {
+      "index": 0,
+      "lexicalLeg": 1,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 1,
+      "lexicalLeg": null,
+      "lexical": null,
+      "hybrid": 3
+    },
+    {
+      "index": 2,
+      "lexicalLeg": 6,
+      "lexical": null,
+      "hybrid": 2
+    },
+    {
+      "index": 3,
+      "lexicalLeg": 1,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 4,
+      "lexicalLeg": 3,
+      "lexical": null,
+      "hybrid": 3
+    },
+    {
+      "index": 5,
+      "lexicalLeg": 2,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 6,
+      "lexicalLeg": null,
+      "lexical": null,
+      "hybrid": 3
+    },
+    {
+      "index": 7,
+      "lexicalLeg": 6,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 8,
+      "lexicalLeg": 6,
+      "lexical": null,
+      "hybrid": 2
+    },
+    {
+      "index": 9,
+      "lexicalLeg": 5,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 10,
+      "lexicalLeg": 1,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 11,
+      "lexicalLeg": null,
+      "lexical": null,
+      "hybrid": 2
+    },
+    {
+      "index": 12,
+      "lexicalLeg": 6,
+      "lexical": null,
+      "hybrid": 2
+    },
+    {
+      "index": 13,
+      "lexicalLeg": 1,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 14,
+      "lexicalLeg": 3,
+      "lexical": null,
+      "hybrid": 2
+    },
+    {
+      "index": 15,
+      "lexicalLeg": 2,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 16,
+      "lexicalLeg": null,
+      "lexical": null,
+      "hybrid": 3
+    },
+    {
+      "index": 17,
+      "lexicalLeg": 6,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 18,
+      "lexicalLeg": 6,
+      "lexical": null,
+      "hybrid": 2
+    },
+    {
+      "index": 19,
+      "lexicalLeg": 5,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 20,
+      "lexicalLeg": 1,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 21,
+      "lexicalLeg": null,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 22,
+      "lexicalLeg": 6,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 23,
+      "lexicalLeg": 1,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 24,
+      "lexicalLeg": 3,
+      "lexical": null,
+      "hybrid": 6
+    },
+    {
+      "index": 25,
+      "lexicalLeg": 2,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 26,
+      "lexicalLeg": null,
+      "lexical": null,
+      "hybrid": 3
+    },
+    {
+      "index": 27,
+      "lexicalLeg": 6,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 28,
+      "lexicalLeg": 6,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 29,
+      "lexicalLeg": 5,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 30,
+      "lexicalLeg": 1,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 31,
+      "lexicalLeg": null,
+      "lexical": null,
+      "hybrid": 2
+    },
+    {
+      "index": 32,
+      "lexicalLeg": 6,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 33,
+      "lexicalLeg": 1,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 34,
+      "lexicalLeg": 3,
+      "lexical": null,
+      "hybrid": 3
+    },
+    {
+      "index": 35,
+      "lexicalLeg": 2,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 36,
+      "lexicalLeg": null,
+      "lexical": null,
+      "hybrid": 3
+    },
+    {
+      "index": 37,
+      "lexicalLeg": 6,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 38,
+      "lexicalLeg": 6,
+      "lexical": null,
+      "hybrid": 2
+    },
+    {
+      "index": 39,
+      "lexicalLeg": 5,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 40,
+      "lexicalLeg": 1,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 41,
+      "lexicalLeg": null,
+      "lexical": null,
+      "hybrid": 2
+    },
+    {
+      "index": 42,
+      "lexicalLeg": 6,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 43,
+      "lexicalLeg": 1,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 44,
+      "lexicalLeg": 3,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 45,
+      "lexicalLeg": 2,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 46,
+      "lexicalLeg": null,
+      "lexical": null,
+      "hybrid": 3
+    },
+    {
+      "index": 47,
+      "lexicalLeg": 6,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 48,
+      "lexicalLeg": 6,
+      "lexical": null,
+      "hybrid": 2
+    },
+    {
+      "index": 49,
+      "lexicalLeg": 5,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 50,
+      "lexicalLeg": 1,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 51,
+      "lexicalLeg": null,
+      "lexical": null,
+      "hybrid": 2
+    },
+    {
+      "index": 52,
+      "lexicalLeg": 6,
+      "lexical": null,
+      "hybrid": 2
+    },
+    {
+      "index": 53,
+      "lexicalLeg": 1,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 54,
+      "lexicalLeg": 3,
+      "lexical": null,
+      "hybrid": 3
+    },
+    {
+      "index": 55,
+      "lexicalLeg": 2,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 56,
+      "lexicalLeg": null,
+      "lexical": null,
+      "hybrid": 3
+    },
+    {
+      "index": 57,
+      "lexicalLeg": 6,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 58,
+      "lexicalLeg": 6,
+      "lexical": null,
+      "hybrid": 2
+    },
+    {
+      "index": 59,
+      "lexicalLeg": 5,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 60,
+      "lexicalLeg": 1,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 61,
+      "lexicalLeg": null,
+      "lexical": null,
+      "hybrid": 2
+    },
+    {
+      "index": 62,
+      "lexicalLeg": 6,
+      "lexical": null,
+      "hybrid": 2
+    },
+    {
+      "index": 63,
+      "lexicalLeg": 1,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 64,
+      "lexicalLeg": 3,
+      "lexical": null,
+      "hybrid": 3
+    },
+    {
+      "index": 65,
+      "lexicalLeg": 2,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 66,
+      "lexicalLeg": null,
+      "lexical": null,
+      "hybrid": 4
+    },
+    {
+      "index": 67,
+      "lexicalLeg": 6,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 68,
+      "lexicalLeg": 6,
+      "lexical": null,
+      "hybrid": 2
+    },
+    {
+      "index": 69,
+      "lexicalLeg": 5,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 70,
+      "lexicalLeg": 1,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 71,
+      "lexicalLeg": null,
+      "lexical": null,
+      "hybrid": 2
+    },
+    {
+      "index": 72,
+      "lexicalLeg": 6,
+      "lexical": null,
+      "hybrid": 2
+    },
+    {
+      "index": 73,
+      "lexicalLeg": 1,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 74,
+      "lexicalLeg": 3,
+      "lexical": null,
+      "hybrid": 3
+    },
+    {
+      "index": 75,
+      "lexicalLeg": 2,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 76,
+      "lexicalLeg": null,
+      "lexical": null,
+      "hybrid": 3
+    },
+    {
+      "index": 77,
+      "lexicalLeg": 6,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 78,
+      "lexicalLeg": 6,
+      "lexical": null,
+      "hybrid": 2
+    },
+    {
+      "index": 79,
+      "lexicalLeg": 5,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 80,
+      "lexicalLeg": 1,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 81,
+      "lexicalLeg": null,
+      "lexical": null,
+      "hybrid": 2
+    },
+    {
+      "index": 82,
+      "lexicalLeg": 6,
+      "lexical": null,
+      "hybrid": 2
+    },
+    {
+      "index": 83,
+      "lexicalLeg": 1,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 84,
+      "lexicalLeg": 3,
+      "lexical": null,
+      "hybrid": 3
+    },
+    {
+      "index": 85,
+      "lexicalLeg": 2,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 86,
+      "lexicalLeg": null,
+      "lexical": null,
+      "hybrid": 3
+    },
+    {
+      "index": 87,
+      "lexicalLeg": 6,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 88,
+      "lexicalLeg": 6,
+      "lexical": null,
+      "hybrid": 2
+    },
+    {
+      "index": 89,
+      "lexicalLeg": 5,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 90,
+      "lexicalLeg": 1,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 91,
+      "lexicalLeg": null,
+      "lexical": null,
+      "hybrid": 2
+    },
+    {
+      "index": 92,
+      "lexicalLeg": 6,
+      "lexical": null,
+      "hybrid": 2
+    },
+    {
+      "index": 93,
+      "lexicalLeg": 1,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 94,
+      "lexicalLeg": 3,
+      "lexical": null,
+      "hybrid": 3
+    },
+    {
+      "index": 95,
+      "lexicalLeg": 2,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 96,
+      "lexicalLeg": null,
+      "lexical": null,
+      "hybrid": 5
+    },
+    {
+      "index": 97,
+      "lexicalLeg": 6,
+      "lexical": null,
+      "hybrid": 1
+    },
+    {
+      "index": 98,
+      "lexicalLeg": 6,
+      "lexical": null,
+      "hybrid": 2
+    },
+    {
+      "index": 99,
+      "lexicalLeg": 5,
+      "lexical": null,
+      "hybrid": 1
+    }
+  ]
+}

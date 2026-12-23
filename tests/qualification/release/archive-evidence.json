@@ -1,0 +1,274 @@
+{
+  "schemaVersion": 1,
+  "assessedAt": "2026-12-19T06:27:18.505760+00:00",
+  "sourceCommit": "835e4e1c8c3947d7910698143bc738d5485d5150",
+  "releaseDecision": "hold",
+  "scope": "Read-only archive on main. Proposed branch results have independent commit identifiers.",
+  "sourceFiles": [
+    {
+      "commit": "835e4e1c8c3947d7910698143bc738d5485d5150",
+      "path": "package-lock.json",
+      "sha256": "dc19bc3cdad1e433edb958568b853d2da619bcb149f62ec373b1a9d9f631b02d"
+    },
+    {
+      "commit": "835e4e1c8c3947d7910698143bc738d5485d5150",
+      "path": "deploy/systemd/install.sh",
+      "sha256": "21fccac626f2c9b3fbfd950da2b3f7462d303b6857c95b1405e4516e11104916"
+    },
+    {
+      "commit": "835e4e1c8c3947d7910698143bc738d5485d5150",
+      "path": "000-docs/304-OD-DEPL-ssh-first-systemd-service.md",
+      "sha256": "75ee460d5bbec099f638bdc74d99bc1c46259f711423690d48e549eae8e30906"
+    },
+    {
+      "commit": "835e4e1c8c3947d7910698143bc738d5485d5150",
+      "path": "000-docs/305-OD-OPEN-FORMAT-archive-export.md",
+      "sha256": "d6635f6552b82c31b4895935ccd6bfa456c315a6e95634da01d0afa02981ba3b"
+    },
+    {
+      "commit": "835e4e1c8c3947d7910698143bc738d5485d5150",
+      "path": "000-docs/303-DR-GUID-consistent-private-archive-snapshots.md",
+      "sha256": "ac365adf8cf076f3cc5e568228e49ee08fa0c24dfada73975bc0af58325aca05"
+    }
+  ],
+  "sbom": {
+    "path": "tests/qualification/release/sbom.cdx.json.gz",
+    "sha256": "163b099d5ef6f87a95f772c2897fdb593d5765af74b9494e2541f057acd8a9fc",
+    "lockfileSha256": "dc19bc3cdad1e433edb958568b853d2da619bcb149f62ec373b1a9d9f631b02d",
+    "format": "CycloneDX 1.5",
+    "components": 955,
+    "command": "npm sbom --package-lock-only --sbom-format=cyclonedx --ignore-scripts",
+    "npm": "12.0.1"
+  },
+  "hostedChecks": [
+    {
+      "workflow": "CI",
+      "name": "Hostile mail browser qualification",
+      "url": "https://github.com/jeremylongshore/intent-mail/actions/runs/50438657481/job/155629332164",
+      "conclusion": "success"
+    },
+    {
+      "workflow": "CI",
+      "name": "Synthetic 10k replay (graph)",
+      "url": "https://github.com/jeremylongshore/intent-mail/actions/runs/50438657481/job/155629332311",
+      "conclusion": "success"
+    },
+    {
+      "workflow": "CI",
+      "name": "Lint, Type Check, and Test",
+      "url": "https://github.com/jeremylongshore/intent-mail/actions/runs/50438657481/job/155629332342",
+      "conclusion": "success"
+    },
+    {
+      "workflow": "CI",
+      "name": "Collector recovery after guest reboot",
+      "url": "https://github.com/jeremylongshore/intent-mail/actions/runs/50438657481/job/155629332376",
+      "conclusion": "success"
+    },
+    {
+      "workflow": "CI",
+      "name": "Systemd collector lifecycle (Dovecot)",
+      "url": "https://github.com/jeremylongshore/intent-mail/actions/runs/50438657481/job/155629332412",
+      "conclusion": "success"
+    },
+    {
+      "workflow": "CI",
+      "name": "Read-only IMAP qualification (Dovecot)",
+      "url": "https://github.com/jeremylongshore/intent-mail/actions/runs/50438657481/job/155629332429",
+      "conclusion": "success"
+    },
+    {
+      "workflow": "CI",
+      "name": "Synthetic 10k replay (imap)",
+      "url": "https://github.com/jeremylongshore/intent-mail/actions/runs/50438657481/job/155629332489",
+      "conclusion": "success"
+    },
+    {
+      "workflow": "CI",
+      "name": "Synthetic 10k replay (gmail)",
+      "url": "https://github.com/jeremylongshore/intent-mail/actions/runs/50438657481/job/155629332503",
+      "conclusion": "success"
+    },
+    {
+      "workflow": "Security",
+      "name": "Lockfile dependency audit",
+      "url": "https://github.com/jeremylongshore/intent-mail/actions/runs/50438657519/job/155629332526",
+      "conclusion": "success"
+    },
+    {
+      "workflow": "Security",
+      "name": "Secret scan (gitleaks)",
+      "url": "https://github.com/jeremylongshore/intent-mail/actions/runs/50438657519/job/155629332803",
+      "conclusion": "success"
+    },
+    {
+      "workflow": "Security",
+      "name": "Dependency scan (OSV)",
+      "url": "https://github.com/jeremylongshore/intent-mail/actions/runs/50438657519/job/155629332820",
+      "conclusion": "success"
+    }
+  ],
+  "openHighPriorityBugsAtAssessment": [],
+  "trackerQuery": "bd list --all --limit 0 --json; non-closed bugs with priority 0 or 1",
+  "branchEvidence": [
+    {
+      "pullRequest": 206,
+      "kind": "100k exact search comparison",
+      "files": [
+        {
+          "commit": "f12dbe2349e370ca4b96b1e0cb8d54a2fd9207eb",
+          "path": "tests/qualification/lexical-load-receipt.json",
+          "sha256": "accb60691a698be4629683175953c5b42a7dda1b3b60f4364e4be7d0dac09ced"
+        },
+        {
+          "commit": "f12dbe2349e370ca4b96b1e0cb8d54a2fd9207eb",
+          "path": "tests/qualification/notmuch-load-receipt.json",
+          "sha256": "21e4c068c09791a9f4b9fda75cd9304a7e2920ba05cfa405a071e1bd53837155"
+        }
+      ]
+    },
+    {
+      "pullRequest": 205,
+      "kind": "1000-message lookup quality",
+      "files": [
+        {
+          "commit": "6e1403075b2a2602c9be75d4a53efe1433c36806",
+          "path": "tests/qualification/lookup-quality-1k.json",
+          "sha256": "957185f22102a1bae41d52b9e0d4048d10ab045f88e477d06f66a7fa0bfa8457"
+        }
+      ]
+    },
+    {
+      "pullRequest": 204,
+      "kind": "synthetic snapshot restore and rollback",
+      "files": [
+        {
+          "commit": "bdc3d907a8f83ec7975639f239eddf22832ed446",
+          "path": "000-docs/303-DR-GUID-consistent-private-archive-snapshots.md",
+          "sha256": "c3cbdd2cf1f8284b3d2b93ce1bcf72ec36803c3c0d44361b9756e85b92f89a3d"
+        },
+        {
+          "commit": "986b3632e7aac770336ef1236409cb7ecfa1758e",
+          "path": "tests/qualification/encrypted-recovery.sh",
+          "sha256": "65542b6c16e9abd3ebc83211a28d2130389c004f429808ae535140fa49d5debe"
+        },
+        {
+          "commit": "986b3632e7aac770336ef1236409cb7ecfa1758e",
+          "path": "tests/qualification/systemd-collector.ts",
+          "sha256": "424401e448a939e8be0a2b27919616fc1d92398a669a02b105a63e9a5db617cb"
+        }
+      ],
+      "encryptedReplicaDrill": {
+        "job": "https://github.com/jeremylongshore/intent-mail/actions/runs/50455133666/job/155681879683",
+        "sourceCommit": "986b3632e7aac770336ef1236409cb7ecfa1758e",
+        "receipt": {
+          "state": "restored",
+          "snapshotTime": "2026-12-19T06:37:00.771Z",
+          "manifestSha256": "06f4f3812d4410831c0770d6950b50d5d3dbc8b2be569c640557e9fc38f9d2d4",
+          "databaseSha256": "b32c626993ec4b1baef8f8ccf0f97aa771c80ca6bcac0ab2744ff53512ee57a7",
+          "counts": {
+            "accounts": 1,
+            "messages": 4,
+            "folders": 2,
+            "cursors": 1
+          },
+          "blobs": 4,
+          "attachments": 0,
+          "elapsedMs": 21,
+          "ciphertextSha256": "eee0f33fef561466107ccabd91479819e7145878aa7fc9b5bc7a49c168288580",
+          "replicaLocation": "same-host synthetic copy",
+          "backupKeySource": "separate fixture key directory",
+          "resumedUid": 5,
+          "keySource": "separately installed synthetic systemd credentials"
+        }
+      }
+    },
+    {
+      "pullRequest": 210,
+      "kind": "100,000-message synthetic retrieval qualification on Linux x64",
+      "files": [
+        {
+          "commit": "4a1b72984991c48c581ca42db69cf2dc594b1e3b",
+          "path": "tests/qualification/lookup-quality-100k.json",
+          "sha256": "0c46ddcece226ad829a3a5dcd1c568de7e1d69c5ab03cb026a672b0e3d1a94ea"
+        },
+        {
+          "commit": "4a1b72984991c48c581ca42db69cf2dc594b1e3b",
+          "path": "tests/qualification/notmuch-lookup-100k.json",
+          "sha256": "1631374e87a43a2f5c0a322f17f4de7db140bd0bc12ad48db7d9732e13da4705"
+        },
+        {
+          "commit": "4a1b72984991c48c581ca42db69cf2dc594b1e3b",
+          "path": "tests/qualification/hybrid-load-100k-overlap.json",
+          "sha256": "71fd5d669f44d356251d2873ffafb56c3fe66c74d546d98370f85818c9280d43"
+        },
+        {
+          "commit": "4a1b72984991c48c581ca42db69cf2dc594b1e3b",
+          "path": "tests/qualification/hybrid-load-100k.json",
+          "sha256": "198d890884c57421c3e3850d26c20ebfa367ba245aeb70f64c08a8fc2e615227"
+        },
+        {
+          "commit": "4a1b72984991c48c581ca42db69cf2dc594b1e3b",
+          "path": "tests/qualification/hybrid-load-100k-native.json",
+          "sha256": "b248d50811bbbac69b2e972f264d339b1b0692965ddcb2d2fec67d0844c3e6c5"
+        },
+        {
+          "commit": "4a1b72984991c48c581ca42db69cf2dc594b1e3b",
+          "path": "tests/qualification/hybrid-load-100k-native-repeat.json",
+          "sha256": "e888940d34093b5c86becf9c0d5025698e6bbfba324c1beb0e744cfa9034486c"
+        }
+      ],
+      "summary": {
+        "questions": 100,
+        "hybridRecallAt10": 1,
+        "lexicalDisjunctionRecallAt10": 0.8,
+        "notmuchDisjunctionRecallAt10": 0.26,
+        "hybridNdcgAt10": 0.8094698039170237,
+        "warmP95TargetMs": 2000,
+        "nativeWarmP95Ms": [
+          1740.5,
+          1906.0
+        ],
+        "previousWarmP95Ms": [
+          3126.9,
+          2874.4
+        ],
+        "readers": 4,
+        "archiveClientCpus": 4,
+        "archiveClientMemoryMaxBytes": 8589934592,
+        "inference": "Loopback model service outside the client memory limit"
+      },
+      "sbom": {
+        "path": "tests/qualification/release/sbom-pr210.cdx.json.gz",
+        "sha256": "4bd19411ec8f4426d0e84cb3db4fab715019d5b0126e2cbb087b5af1e873a561",
+        "lockfileSha256": "2a950c680709b6676cc25904421a1d277f0be9e7f0305903cd5a69b9ae9bf9f4",
+        "format": "CycloneDX 1.5",
+        "components": 961,
+        "command": "npm sbom --package-lock-only --sbom-format=cyclonedx --ignore-scripts",
+        "npm": "12.0.1",
+        "sourceCommit": "4a1b72984991c48c581ca42db69cf2dc594b1e3b"
+      }
+    }
+  ],
+  "unmetGates": [
+    "Seven-day unattended pilot with independently counted selected-message losses, observed freshness, exclusions and operator interventions",
+    "Offsite encrypted restore with separately held keys and recorded pilot RPO/RTO",
+    "Live search parity against the current Workspace mailbox",
+    "Held-out answer accuracy and abstention with resolvable citations",
+    "Qualification and integration of child Beads on the release revision"
+  ],
+  "optionalWriteMode": "Implementation qualified on synthetic sinks in PR #210. Write-mode enablement on the release revision remains pending.",
+  "operatorWorkflowComparison": {
+    "scope": "Synthetic two-account offline retrieval and three-message portable restore",
+    "files": [
+      {
+        "path": "tests/qualification/release/compare-offline.mjs",
+        "sha256": "665af8d95f139b2123b9278baf9f1fc44c66bd029a3c29dbf25193387cadf5b8"
+      },
+      {
+        "path": "tests/qualification/release/operator-comparison.md",
+        "sha256": "681a45478118bced8197546c77ea4b933b468bcda7ab5e342e37ad9574269348"
+      }
+    ]
+  }
+}

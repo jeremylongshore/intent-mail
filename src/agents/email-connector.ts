@@ -154,13 +154,15 @@ export interface EmailConnector {
   createDraft(draft: EmailDraft): Promise<string>;
 
   /** Update a draft */
-  updateDraft(draftId: string, draft: EmailDraft): Promise<void>;
+  /** Replacement-based providers return the new draft ID. In-place updates retain the original ID. */
+  updateDraft(draftId: string, draft: EmailDraft): Promise<void | string>;
 
   /** Delete a draft */
   deleteDraft(draftId: string): Promise<void>;
 
   /** Send an email */
-  send(draft: EmailDraft): Promise<string>;
+  reviewSend?(draft: EmailDraft, draftId: string): Promise<string>;
+  send(draft: EmailDraft, approvalId?: string, draftId?: string): Promise<string>;
 
   // ---- Modification Operations ----
 

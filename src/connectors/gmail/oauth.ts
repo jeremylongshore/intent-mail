@@ -1,3 +1,4 @@
+import { readPrivateText } from '../../security/secret-source.js';
 /**
  * Gmail OAuth 2.0 Handler
  *
@@ -218,7 +219,8 @@ export function createGmailOAuth(config: GmailOAuthConfig): GmailOAuth {
  */
 export function getGmailOAuthConfigFromEnv(profile: OAuthProfile = 'archive'): GmailOAuthConfig {
   const clientId = process.env.GMAIL_CLIENT_ID;
-  const clientSecret = process.env.GMAIL_CLIENT_SECRET;
+  const secretFile = process.env.GMAIL_CLIENT_SECRET_FILE;
+  const clientSecret = secretFile ? readPrivateText(secretFile).trimEnd() : process.env.GMAIL_CLIENT_SECRET;
   const redirectUri = process.env.GMAIL_REDIRECT_URI || 'http://localhost:3000/oauth/callback';
 
   if (!clientId || !clientSecret) {

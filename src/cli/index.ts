@@ -116,6 +116,22 @@ archive.command('snapshot <destination>').description('Create a private consiste
         blobs: manifest.blobs.length, attachments: manifest.attachments.length, counts: manifest.counts }));
     } finally { closeDatabase(); }
   });
+archive.command('restore-pre-upgrade <manifest> <destination>').description('Restore a pre-upgrade database for a matching older application')
+  .requiredOption('--schema <version>', 'Exact database schema required by the older application')
+  .action(async (manifest: string, destination: string, options: { schema: string }) => {
+    const { restorePreUpgradeDatabase } = await import('../storage/services/archive-snapshot.js');
+    console.log(JSON.stringify(restorePreUpgradeDatabase(manifest, destination, Number(options.schema))));
+  });
+archive.command('restore-snapshot <directory> <destination>').description('Restore a verified decrypted bundle into a new offline archive directory')
+  .action(async (directory: string, destination: string) => {
+    const { restoreArchiveSnapshot } = await import('../storage/services/archive-snapshot.js');
+    console.log(JSON.stringify(restoreArchiveSnapshot(directory, destination)));
+  });
+archive.command('verify-snapshot <directory>').description('Verify a decrypted snapshot against its SQLite records and artifact hashes')
+  .action(async (directory: string) => {
+    const { verifyArchiveSnapshot } = await import('../storage/services/archive-snapshot.js');
+    console.log(JSON.stringify(verifyArchiveSnapshot(directory)));
+  });
 archive.command('purge-list <accountId>').description('Find interrupted purge jobs after restart; defaults to purging state')
   .option('--state <state>', 'preview, purging, or complete', 'purging').option('--after-id <id>', 'Continue after this plan ID')
   .option('--limit <count>', 'Plans to list, 1–100', '20')
@@ -169,6 +185,21 @@ archive.command('group <emailId>').requiredOption('--kind <kind>', 'duplicates o
     if (options.kind !== 'duplicates' && options.kind !== 'thread') throw new Error('Group kind must be duplicates or thread');
     await grouping({ action: 'read', emailId: Number(emailId), kind: options.kind, accountIds: options.accounts?.split(',').map(Number) });
   });
+archive.command('rebuild-embeddings <accountId>').description('Rebuild the selected account’s local embedding index from archived mail')
+  .action(async (account: string) => {
+    if (!/^[1-9]\d*$/.test(account) || !Number.isSafeInteger(Number(account))) throw new Error('Invalid account ID');
+    const { readAccessTokenFile } = await import('../security/credential-file.js');
+    const { withAccessToken } = await import('../security/access.js');
+    const { initDatabase, closeDatabase } = await import('../storage/database.js');
+    const { runMigrations } = await import('../storage/migrations.js');
+    const { rebuildLocalEmbeddings } = await import('../ai/local-embedding-search.js');
+    const token = readAccessTokenFile();
+    await initDatabase();
+    try {
+      runMigrations();
+      console.log(JSON.stringify(await withAccessToken(token, () => rebuildLocalEmbeddings(Number(account)))));
+    } finally { closeDatabase(); }
+  });
 archive.command('rebuild-groups <accountId>').option('--limit <count>', 'Local messages to index this turn, 1–500', '100')
   .option('--refresh-email <id>', 'Requeue one account-owned email after repairing its preserved source')
   .action(async (accountId: string, options: { limit: string; refreshEmail?: string }) => {
@@ -195,6 +226,11 @@ archive.command('read-source <accountId> <sourceId>').option('--offset <bytes>',
   .action(async (accountId: string, sourceId: string, options: { offset: string; limit: string }) => {
     const { originals } = await import('./commands/originals.js');
     await originals(Number(accountId), { offset: Number(options.offset), limit: Number(options.limit) }, Number(sourceId));
+  });
+sync.command('collect-oauth <accountId>').description('Collect one bounded Gmail or Microsoft Graph batch')
+  .action(async (accountId: string) => {
+    const { collectOAuthAccount } = await import('./commands/oauth-sync.js');
+    await collectOAuthAccount(Number(accountId));
   });
 sync.command('failures <accountId>').option('--after-id <id>', 'Continue after this failure ID', '0')
   .option('--limit <count>', 'Page size, 1–500', '100').option('--include-resolved', 'Include resolved failures')
