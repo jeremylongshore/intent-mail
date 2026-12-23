@@ -227,6 +227,11 @@ archive.command('read-source <accountId> <sourceId>').option('--offset <bytes>',
     const { originals } = await import('./commands/originals.js');
     await originals(Number(accountId), { offset: Number(options.offset), limit: Number(options.limit) }, Number(sourceId));
   });
+sync.command('collect-oauth <accountId>').description('Collect one bounded Gmail or Microsoft Graph batch')
+  .action(async (accountId: string) => {
+    const { collectOAuthAccount } = await import('./commands/oauth-sync.js');
+    await collectOAuthAccount(Number(accountId));
+  });
 sync.command('failures <accountId>').option('--after-id <id>', 'Continue after this failure ID', '0')
   .option('--limit <count>', 'Page size, 1–500', '100').option('--include-resolved', 'Include resolved failures')
   .action(async (accountId: string, options: { afterId: string; limit: string; includeResolved?: boolean }) => {

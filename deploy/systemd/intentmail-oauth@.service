@@ -1,0 +1,49 @@
+[Unit]
+Description=IntentMail private OAuth collector for account %i
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+User=intentmail
+Group=intentmail
+UMask=0077
+StateDirectory=intentmail
+StateDirectoryMode=0700
+WorkingDirectory=/opt/intentmail
+Environment=HOME=/var/lib/intentmail
+Environment=INTENTMAIL_DB_PATH=/var/lib/intentmail/intentmail.db
+Environment=INTENTMAIL_ACCESS_TOKEN_FILE=%d/access-token
+Environment=INTENTMAIL_MASTER_KEY_FILE=%d/master-key
+Environment=INTENTMAIL_MIN_FREE_BYTES=1073741824
+LoadCredential=access-token:/etc/intentmail/credentials/account-%i.token
+LoadCredential=master-key:/etc/intentmail/credentials/master.key
+EnvironmentFile=/etc/intentmail/credentials/account-%i.oauth.env
+LoadCredential=client-secret:/etc/intentmail/credentials/account-%i.client-secret
+Environment=GMAIL_CLIENT_SECRET_FILE=%d/client-secret
+Environment=OUTLOOK_CLIENT_SECRET_FILE=%d/client-secret
+ExecStartPre=/usr/bin/node /opt/intentmail/dist/cli/index.js disk-preflight
+ExecStart=/usr/bin/node /opt/intentmail/dist/cli/index.js sync collect-oauth %i
+TimeoutStartSec=15min
+TimeoutStopSec=45
+KillMode=control-group
+CPUQuota=200%
+MemoryMax=1536M
+TasksMax=128
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+LimitCORE=0

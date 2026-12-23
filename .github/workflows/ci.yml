@@ -99,6 +99,8 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y age
           sudo install -m 0644 tests/qualification/encrypted-recovery.sh /opt/intentmail/
+          sudo systemd-analyze verify intentmail-oauth@1.service intentmail-oauth@1.timer
+          test "$(systemctl is-enabled intentmail-oauth@1.timer)" = disabled
           sudo install -m 0644 tests/qualification/systemd-worker.cjs /opt/intentmail/
           sudo install -d /etc/systemd/system/intentmail-imap@1.service.d
           echo -e '[Service]\nEnvironment=NODE_OPTIONS=--require=/opt/intentmail/systemd-worker.cjs' | sudo tee /etc/systemd/system/intentmail-imap@1.service.d/qualification.conf
@@ -110,7 +112,7 @@ jobs:
       - name: Verify uninstall preserves the synthetic archive
         run: |
           sudo systemctl disable intentmail-imap@1.service
-          sudo rm /etc/systemd/system/intentmail-imap@.service /etc/sysusers.d/intentmail.conf
+          sudo rm /etc/systemd/system/intentmail-{imap@.service,oauth@.service,oauth@.timer} /etc/sysusers.d/intentmail.conf
           sudo systemctl daemon-reload
           test "$(sudo -u intentmail sqlite3 -readonly /var/lib/intentmail/restored/intentmail.db 'SELECT count(*) FROM emails')" = 5
       - name: Collector status on failure
