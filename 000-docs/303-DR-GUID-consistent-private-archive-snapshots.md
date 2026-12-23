@@ -14,7 +14,7 @@ The current implementation includes the SQLite database, FTS state, original arc
 intentmail archive snapshot /private-backups/intentmail/$(date -u +%Y%m%dT%H%M%SZ)
 ```
 
-Review the emitted manifest summary and keep the output path private. The snapshot's `manifest.json` gives exact relative artifact paths and SHA-256 values for verification. For restore, verify every listed hash and the SQLite integrity result before installing the database and files. Restore into a stopped, clean archive directory; retain the token-encryption key separately. Never pair a database snapshot with WAL sidecars from another database state.
+Review the emitted manifest summary and keep the output path private. Compare `counts.attachmentRecords` (all attachment metadata rows) with `attachments` in the CLI receipt (verified cache files). A difference counts rows without a cached file. Originals in the blob store are counted separately and may contain MIME attachments. Verification also calculates the metadata count for older v1 bundles. The snapshot's `manifest.json` gives exact relative artifact paths and SHA-256 values for verification. For restore, verify every listed hash and the SQLite integrity result before installing the database and files. Restore into a stopped, clean archive directory; retain the token-encryption key separately. Never pair a database snapshot with WAL sidecars from another database state.
 
 The SQLite Online Backup API provides a consistent database snapshot even while writes occur; this implementation additionally holds the writer reservation while copying external referenced blobs so a purge cannot invalidate the cross-file set. See [SQLite Backup API](https://sqlite.org/backup.html) and [SQLite WAL](https://sqlite.org/wal.html).
 
