@@ -10,6 +10,8 @@ Multi-surface email platform with MCP server, Discord bot, and web dashboard. AI
 
 [![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/U5S225PTME)
 
+[Master build blueprint and release criteria](000-docs/308-PP-PROD-master-build-blueprint.md)
+
 ## What This Is
 
 A complete email management platform:

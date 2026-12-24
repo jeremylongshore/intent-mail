@@ -1,5 +1,7 @@
 # IntentMail upgrade documentation
 
+**Current build direction.** The [master build blueprint](308-PP-PROD-master-build-blueprint.md) defines the SSH-first Workspace archive, release gates and comparative study. Its [qualification register](309-TQ-CASE-master-build-qualification.md) maps each gate to Beads.
+
 **2026-12-07 update:** [Current market research and expanded product direction](275-RA-ANLY-private-mail-market-research.md) records the refreshed primary-source comparison and proposed evidence gates. The executable programme is `intent-mail-3lb`; Beads is the sole task authority. Documents 264–274 below are dated design inputs, not a parallel tracker or current PR status report.
 
 Draft suite for the agreed local-mailbox upgrade. Written 7 Dec 2026 (afternoon America/Chicago) from the schema-backed templates in [jeremylongshore/intent-blueprint-docs](https://github.com/jeremylongshore/intent-blueprint-docs) catalog version 3.0.0 (schema 1.0.0). Each file below is one filled template. None of these files is an approval.
