@@ -49,6 +49,77 @@ function emails(accountId: number) {
 // TLS IMAP fixtures exercise full sync turns and can exceed the global five-second
 // budget when this suite runs beside native SQLite/DuckDB tests on shared hosts.
 describe('read-only incremental IMAP archive', { timeout: 30_000 }, () => {
+  it.each([
+    { shape: 'direct delivery', routes: ['direct'], reason: null },
+    { shape: 'single forward', routes: ['forward'], reason: null },
+    { shape: 'double delivery', routes: ['direct', 'forward'], reason: 'message-id-and-content' },
+    { shape: 'two folder views', routes: ['direct', 'second-folder'], reason: 'identical-original' },
+    { shape: 'colliding Message-ID', routes: ['direct', 'conflict'], reason: null },
+    { shape: 'missing Message-ID', routes: ['anonymous', 'anonymous'], reason: 'identical-original' },
+  ])('preserves $shape across two IMAP cursor replays', async ({ shape, routes, reason }) => {
+    const { getMessageGroup, setMessageGrouping } = await import('../storage/services/message-groups.js');
+    const { listMessageSources } = await import('../storage/services/folder-state.js');
+    const { server, account } = await setup();
+    const originals = routes.map(route => {
+      const folderId = route === 'second-folder' ? 'Sent' : 'INBOX';
+      const headers = [
+        'From: sender@example.invalid', 'Subject: Synthetic delivery',
+        'Date: Mon, 07 Dec 2026 10:00:00 +0000', 'Content-Type: text/plain',
+      ];
+      if (route !== 'anonymous') headers.push('Message-ID: <delivery@example.invalid>');
+      if (route === 'forward') headers.push('X-Forwarded-To: archive@example.invalid');
+      const body = route === 'conflict' ? 'conflicting original' : 'synthetic';
+      const bytes = Buffer.from([...headers, '', body].join('\r\n'));
+      const { uid } = server.append(folderId, 'Synthetic delivery', new Date(), bytes);
+      return { folderId, remoteId: String(uid), bytes };
+    });
+    expect(await syncImapAccount(account.id)).toMatchObject({ caughtUp: true, messagesAdded: routes.length });
+    const ids = () => (emails(account.id) as { id: number }[]).map(row => row.id);
+    const initialIds = ids();
+    expect(initialIds).toHaveLength(routes.length);
+    const initialSources = listSourceArchives(account.id).items;
+    function verifyArchive() {
+      expect(ids()).toEqual(initialIds);
+      const sources = listSourceArchives(account.id).items;
+      expect(sources).toHaveLength(originals.length);
+      expect(sources.map(s => s.id)).toEqual(initialSources.map(s => s.id));
+      const memberships = initialIds.flatMap(id => listMessageSources(account.id, id).filter(row => row.present));
+      expect(memberships).toHaveLength(originals.length);
+      for (const { folderId, remoteId, bytes } of originals) {
+        const source = sources.find(row => row.folderId === folderId && row.remoteId === remoteId)!;
+        expect(readOriginal(account.id, source.id)).toEqual(bytes);
+        expect(memberships).toContainEqual(expect.objectContaining({ folderId, remoteId, epoch: source.epoch }));
+      }
+      for (const id of initialIds) {
+        const group = getMessageGroup(id, 'duplicates');
+        expect(group.memberIds).toEqual(reason ? initialIds : [id]);
+        expect(group.links.map(link => link.reason)).toEqual(reason ? [reason] : []);
+        if (shape === 'colliding Message-ID') {
+          expect(group.warnings).toContainEqual({ emailId: id, codes: ['CONFLICTING_MESSAGE_ID'] });
+        }
+      }
+    }
+    verifyArchive();
+    for (let replay = 0; replay < 2; replay++) {
+      // Simulate loss of local progress while retaining all committed originals.
+      getDatabase().prepare('DELETE FROM sync_cursors WHERE account_id=?').run(account.id);
+      getDatabase().prepare('DELETE FROM imap_sync_jobs WHERE account_id=?').run(account.id);
+      expect(await syncImapAccount(account.id)).toMatchObject({ caughtUp: true, messagesAdded: 0, messagesDeleted: 0 });
+      for (const folder of new Set(originals.map(item => item.folderId))) {
+        const lastUid = originals.filter(item => item.folderId === folder).length;
+        expect(getFolderCursor(account.id, folder)?.cursor).toMatchObject({ lastUid });
+      }
+      verifyArchive();
+    }
+    const commands = server.commands.length;
+    setMessageGrouping(initialIds[0], { expectedRevision: 0, duplicatesEnabled: false, threadsEnabled: true });
+    expect(getMessageGroup(initialIds[0], 'duplicates').memberIds).toEqual([initialIds[0]]);
+    setMessageGrouping(initialIds[0], { expectedRevision: 1, duplicatesEnabled: true, threadsEnabled: true });
+    verifyArchive();
+    expect(server.commands).toHaveLength(commands);
+    expect(server.commands.some(c => /SELECT|STORE|MOVE|COPY|APPEND|EXPUNGE|CLOSE/.test(c.verb))).toBe(false);
+  });
+
   it('advances over a purged UID after cursor reset while retaining the provider copy and unrelated mail', async () => {
     const { purgeFixtureArchive } = await import('../../tests/helpers/archive-purge.js');
     const { server, account } = await setup(); server.append('INBOX', 'purged'); server.append('INBOX', 'retained');
