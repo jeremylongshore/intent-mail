@@ -200,6 +200,21 @@ archive.command('rebuild-embeddings <accountId>').description('Rebuild the selec
       console.log(JSON.stringify(await withAccessToken(token, () => rebuildLocalEmbeddings(Number(account)))));
     } finally { closeDatabase(); }
   });
+archive.command('rebuild-html-text <accountId>').description('Make the bodies of already archived HTML-only messages searchable')
+  .action(async (account: string) => {
+    if (!/^[1-9]\d*$/.test(account) || !Number.isSafeInteger(Number(account))) throw new Error('Invalid account ID');
+    const { readAccessTokenFile } = await import('../security/credential-file.js');
+    const { withAccessToken } = await import('../security/access.js');
+    const { initDatabase, closeDatabase } = await import('../storage/database.js');
+    const { runMigrations } = await import('../storage/migrations.js');
+    const { rebuildHtmlText } = await import('../storage/services/email-storage.js');
+    const token = readAccessTokenFile();
+    await initDatabase();
+    try {
+      runMigrations();
+      console.log(JSON.stringify(await withAccessToken(token, () => rebuildHtmlText(Number(account)))));
+    } finally { closeDatabase(); }
+  });
 archive.command('rebuild-groups <accountId>').option('--limit <count>', 'Local messages to index this turn, 1–500', '100')
   .option('--refresh-email <id>', 'Requeue one account-owned email after repairing its preserved source')
   .action(async (accountId: string, options: { limit: string; refreshEmail?: string }) => {

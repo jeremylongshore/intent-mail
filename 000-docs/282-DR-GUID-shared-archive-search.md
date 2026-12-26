@@ -101,6 +101,12 @@ retrieval benchmark workstream.
 A fifth multi-page search replaces that grant's oldest snapshot, whose cursor then
 reports `INVALID_CURSOR`. One-page searches use no snapshot slot.
 
+A message with only an HTML body is searched through plain text derived from that
+HTML when it is stored. The HTML itself is unchanged. For messages archived before
+this behavior, run `intentmail archive rebuild-html-text <accountId>` with a
+`read,sync` grant. It never replaces an existing text body and can be rerun; the
+next semantic search re-embeds the updated messages.
+
 HTTP returns constant errors: `INVALID_QUERY`/`INVALID_CURSOR` with 400,
 `SEARCH_BUDGET_EXCEEDED` with 429. Credentials remain subject to the existing
 transport rate and request limits. HTTP exact filters include addresses, subject,

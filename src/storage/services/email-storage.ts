@@ -15,6 +15,7 @@ import {
   EmailSearchFilters,
   EmailUpsertInput,
 } from '../../types/email.js';
+import { htmlToSearchText } from '../html-text.js';
 import { compileSearch } from '../../search/filter-to-sql.js';
 
 /**
@@ -95,6 +96,9 @@ export function upsertEmail(input: EmailUpsertInput): Email {
   // Serialize flags to comma-separated string
   const flags = input.flags ? input.flags.join(',') : '';
 
+  // HTML-only mail would otherwise be searchable by subject and sender alone.
+  const bodyText = input.bodyText?.trim() ? input.bodyText : htmlToSearchText(input.bodyHtml) ?? input.bodyText;
+
   const stmt = db.prepare(`
     INSERT INTO emails (
       account_id, provider_message_id, thread_id,
@@ -149,9 +153,9 @@ export function upsertEmail(input: EmailUpsertInput): Email {
       ccAddresses,
       bccAddresses,
       input.subject,
-      input.bodyText || null,
+      bodyText || null,
       input.bodyHtml || null,
-      input.snippet || null,
+      input.snippet || (input.bodyText?.trim() ? null : bodyText?.slice(0, 200)) || null,
       input.date,
       input.receivedAt || null,
       flags,
@@ -176,6 +180,35 @@ export function upsertEmail(input: EmailUpsertInput): Email {
       'EMAIL_SAVE_ERROR',
       error
     );
+  }
+}
+
+/**
+ * Derive searchable text for HTML-only messages stored before upserts did so.
+ * Each batch commits separately; existing text is never replaced, so the command can be rerun.
+ */
+export function rebuildHtmlText(accountId: number): { accountId: number; updated: number; withoutText: number } {
+  guardAccount(accountId); guardStorageCapability('sync');
+  const db = getDatabase();
+  const empty = "trim(COALESCE(body_text,''), ' ' || char(9,10,13)) = ''";
+  const pending = db.prepare(`SELECT id, body_html AS html FROM emails
+    WHERE account_id=? AND id>? AND ${empty} AND COALESCE(body_html,'') <> '' ORDER BY id LIMIT 50`);
+  // Full-text and embedding triggers follow this column.
+  const save = db.prepare(`UPDATE emails SET body_text=?, snippet=COALESCE(NULLIF(snippet,''),?), updated_at=datetime('now')
+    WHERE id=? AND account_id=? AND ${empty}`);
+  let after = 0; let updated = 0; let withoutText = 0;
+  for (;;) {
+    const rows = pending.all(accountId, after) as Array<{ id: number; html: string }>;
+    if (!rows.length) return { accountId, updated, withoutText };
+    guardAccount(accountId); guardStorageCapability('sync');
+    db.transaction(() => {
+      for (const row of rows) {
+        const text = htmlToSearchText(row.html);
+        if (text) updated += save.run(text, text.slice(0, 200), row.id, accountId).changes;
+        else withoutText++;
+      }
+    }).immediate();
+    after = rows[rows.length - 1].id;
   }
 }
 
