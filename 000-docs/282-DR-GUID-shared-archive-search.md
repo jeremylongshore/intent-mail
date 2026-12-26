@@ -93,12 +93,24 @@ offset reads with a 10,000-item maximum.
 There are at most four outstanding snapshots per grant, 32 globally and
 128 MiB of serialized cached metadata globally. These are payload limits, not
 an exact bound on process RSS or database/WAL size. Snapshot construction uses
-a bounded in-memory metadata buffer. Capacity is checked before a new search,
-including searches that would fit on one page. One-page captures are removed
-after the response; continuations remain retryable until expiry. Expired and
+a bounded in-memory metadata buffer. Slot capacity is checked only
+when a search spans more than one page; continuations remain retryable until expiry. Expired and
 revoked snapshots are cleaned lazily on subsequent searches. There is no hard
 SQLite wall-clock query deadline; scale/latency qualification remains in the
 retrieval benchmark workstream.
+A fifth multi-page search replaces that grant's oldest snapshot, whose cursor then
+reports `INVALID_CURSOR`. One-page searches use no snapshot slot.
+
+When a `mail_search` first page matches nothing, `closestMatches` adds up to ten
+suggestions ranked by relevance. Any query word may match, and a name may stand in
+for a full address. Negations, dates, folders, labels, flags and full addresses
+still apply. `emails` and `total` keep reporting the exact result.
+
+A message with only an HTML body is searched through plain text derived from that
+HTML when it is stored. The HTML itself is unchanged. For messages archived before
+this behavior, run `intentmail archive rebuild-html-text <accountId>` with a
+`read,sync` grant. It never replaces an existing text body and can be rerun; the
+next semantic search re-embeds the updated messages.
 
 HTTP returns constant errors: `INVALID_QUERY`/`INVALID_CURSOR` with 400,
 `SEARCH_BUDGET_EXCEEDED` with 429. Credentials remain subject to the existing

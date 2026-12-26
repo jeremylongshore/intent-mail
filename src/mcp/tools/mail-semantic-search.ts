@@ -188,9 +188,7 @@ Modes:
                     totalMatches: results.totalMatches,
                     executionTimeMs: results.executionTimeMs,
                     suggestions: results.suggestions,
-                  },
-                  null,
-                  2
+                  }
                 ),
               },
             ],
@@ -224,9 +222,7 @@ Modes:
                     })),
                     totalMatches: results.totalMatches,
                     executionTimeMs: results.executionTimeMs,
-                  },
-                  null,
-                  2
+                  }
                 ),
               },
             ],
@@ -257,9 +253,7 @@ Modes:
                       labels: parsed.labels,
                     },
                     confidence: parsed.confidence,
-                  },
-                  null,
-                  2
+                  }
                 ),
               },
             ],
@@ -279,9 +273,7 @@ Modes:
                     mode: 'suggest',
                     partialQuery: input.partialQuery,
                     suggestions,
-                  },
-                  null,
-                  2
+                  }
                 ),
               },
             ],

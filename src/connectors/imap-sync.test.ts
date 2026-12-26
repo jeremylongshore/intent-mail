@@ -438,6 +438,19 @@ describe('read-only incremental IMAP archive', { timeout: 30_000 }, () => {
       .toEqual([{ filename: 'fixture.txt', size_bytes: 7 }]);
   });
 
+  it('archives a complete message whose server understates its size and still rejects a short body', async () => {
+    const { server, account } = await setup();
+    const understated = server.append('INBOX', 'understated'); understated.reportedSize = understated.raw.length - 12;
+    server.append('INBOX', 'following');
+    expect(await syncImapAccount(account.id)).toMatchObject({ caughtUp: true, messagesAdded: 2 });
+    expect(listSyncFailures(account.id).items).toEqual([]);
+    const stored = listSourceArchives(account.id).items.find(item => item.remoteId === String(understated.uid))!;
+    expect(readOriginal(account.id, stored.id).equals(understated.raw)).toBe(true);
+    const short = server.append('INBOX', 'short body'); short.reportedSize = short.raw.length + 1;
+    expect((await syncImapAccount(account.id)).caughtUp).toBe(false);
+    expect(listSyncFailures(account.id).items).toEqual([expect.objectContaining({ remoteId: String(short.uid), reason: 'TRUNCATED_MESSAGE' })]);
+  });
+
   it('refuses profile identity changes, inactive accounts, deselected folders and overlapping syncs', async () => {
     const { server, account, connection } = await setup();
     expect(() => saveImapProfile(account.id, { ...connection, user: 'another@example.test' })).toThrow('identity');

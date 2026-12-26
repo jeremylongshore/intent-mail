@@ -1,7 +1,7 @@
 import { buildApplicationTask, type ApplicationTask } from './application-task.js';
 import { MAIL_DATA_POLICY } from '../security/untrusted-content.js';
 import { safeDiagnostic } from '../security/diagnostics.js';
-import { google } from 'googleapis';
+import { googleLibrary } from '../connectors/google-library.js';
 import { requireModelPolicy, rethrowDisclosure } from '../security/content-policy.js';
 import { modelFetch } from '../security/model-transport.js';
 import type {
@@ -32,7 +32,7 @@ interface VertexConfig {
 export class VertexAIProvider implements AIProvider {
   readonly name = 'vertex';
   readonly model: string;
-  private auth = new google.auth.GoogleAuth({ scopes: ['https://www.googleapis.com/auth/cloud-platform'] });
+  private auth = new (googleLibrary().auth.GoogleAuth)({ scopes: ['https://www.googleapis.com/auth/cloud-platform'] });
   private endpoint: string;
 
   constructor(config: VertexConfig) {

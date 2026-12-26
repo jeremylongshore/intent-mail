@@ -48,9 +48,11 @@ function addresses(input?: AddressObject | AddressObject[]): EmailAddress[] {
 async function parseMessage(message: FetchMessageObject, accountId: number, folderId: string, epoch: string, maxBytes: number) {
   if (!message.source || !message.uid || !message.internalDate) fail('INCOMPLETE_MESSAGE');
   if (message.source.length > maxBytes || (message.size ?? 0) > maxBytes) fail('MESSAGE_TOO_LARGE');
-  if (message.size !== undefined && message.source.length !== message.size) fail('TRUNCATED_MESSAGE');
+  // Some servers (observed on Gmail) understate RFC822.SIZE. The IMAP literal carries its own exact length and the
+  // byte limit is checked above, so only a short body proves truncation.
+  if (message.size !== undefined && message.source.length < message.size) fail('TRUNCATED_MESSAGE');
   const archiveId = await captureOriginal({ accountId, folderId, epoch, remoteId: String(message.uid) }, [message.source],
-    { expectedSize: message.size, maxBytes });
+    { expectedSize: message.size === undefined ? undefined : message.source.length, maxBytes });
   let mail: Awaited<ReturnType<typeof simpleParser>>;
   try { mail = await simpleParser(message.source, { skipHtmlToText: true, skipTextToHtml: true, skipImageLinks: true, skipTextLinks: true }); }
   catch {

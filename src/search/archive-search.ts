@@ -54,9 +54,14 @@ function createSnapshot(input: ArchiveSearchInput, account: number, grant: strin
   const compiled = compileSearch({ ...input, accountId: account, limit: input.limit ?? 50, offset: 0 });
   const db = getDatabase();
   const collect = db.transaction((probe: boolean) => {
-    const count = db.prepare('SELECT COUNT(*) AS total, SUM(CASE WHEN grant_id=? THEN 1 ELSE 0 END) AS own, COALESCE(SUM(bytes),0) AS bytes FROM search_snapshots')
-      .get(grant) as { total: number; own: number; bytes: number };
-    if (count.total >= SNAPSHOT_LIMITS.total || count.own >= SNAPSHOT_LIMITS.perGrant) failure('Search snapshot capacity reached; retry after expiry');
+    // A new search replaces this grant's oldest continuations instead of failing until they expire. An evicted cursor
+    // reports INVALID_CURSOR. If collection fails, the transaction rolls back and every earlier cursor survives.
+    if (!probe) db.prepare(`DELETE FROM search_snapshots WHERE id IN (SELECT id FROM search_snapshots WHERE grant_id=?
+      ORDER BY created_at DESC,rowid DESC LIMIT -1 OFFSET ?)`).run(grant, SNAPSHOT_LIMITS.perGrant - 1);
+    const count = db.prepare('SELECT COUNT(*) AS total, COALESCE(SUM(bytes),0) AS bytes FROM search_snapshots')
+      .get() as { total: number; bytes: number };
+    // A one-page probe stores nothing, so only a durable snapshot needs a slot.
+    if (!probe && count.total >= SNAPSHOT_LIMITS.total) failure('Search snapshot capacity reached; retry after expiry');
     const freshness = db.prepare(`SELECT last_sync_at AS lastSyncAt,
       (SELECT COUNT(*) FROM sync_cursors WHERE account_id=accounts.id) AS observedFolders,
       (SELECT COUNT(*) FROM mail_folders WHERE account_id=accounts.id AND selected=1) AS selectedFolders
