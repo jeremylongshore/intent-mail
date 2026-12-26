@@ -5,7 +5,7 @@ import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
-export interface TestMessage { uid: number; raw: Buffer; date: Date; flags: string[] }
+export interface TestMessage { uid: number; raw: Buffer; date: Date; flags: string[]; reportedSize?: number }
 export interface TestMailbox { epoch: number; next: number; messages: TestMessage[]; specialUse?: string; flags?: string[]; deny?: boolean }
 export function rawMessage(subject: string, body = 'Synthetic body', date = new Date()): Buffer {
   return Buffer.from(`From: Synthetic <sender@example.test>\r\nTo: owner@example.test\r\nSubject: ${subject}\r\nDate: ${date.toUTCString()}\r\nMessage-ID: <${subject.replace(/\W/g, '')}@example.test>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${body}\r\n`);
@@ -87,7 +87,7 @@ export async function imapServer(credentials: { key: Buffer; cert: Buffer }, sup
               const source = message.raw.subarray(0, max);
               const d = message.date;
               const internalDate = `${String(d.getUTCDate()).padStart(2, '0')}-${['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.getUTCMonth()]}-${d.getUTCFullYear()} 12:00:00 +0000`;
-              socket.write(`* ${box.messages.indexOf(message) + 1} FETCH (UID ${uid} FLAGS (${message.flags.join(' ')}) INTERNALDATE "${internalDate}" RFC822.SIZE ${message.raw.length} BODY[]<0> {${source.length}}\r\n`);
+              socket.write(`* ${box.messages.indexOf(message) + 1} FETCH (UID ${uid} FLAGS (${message.flags.join(' ')}) INTERNALDATE "${internalDate}" RFC822.SIZE ${message.reportedSize ?? message.raw.length} BODY[]<0> {${source.length}}\r\n`);
               socket.write(source); socket.write(')\r\n');
             }
             ok(); break;
@@ -107,7 +107,7 @@ export async function imapServer(credentials: { key: Buffer; cert: Buffer }, sup
     port: (server.address() as AddressInfo).port, boxes, commands, failures, connections: () => peers.size,
     failNextFetch: (uid: number) => { failUid = uid; }, removeBeforeFetch: (uid: number) => { removeUid = uid; },
     append: (folder: string, subject: string, date = new Date(), raw?: Buffer) => {
-      const box = boxes.get(folder)!; const message = { uid: box.next++, raw: raw ?? rawMessage(subject), date, flags: [] };
+      const box = boxes.get(folder)!; const message: TestMessage = { uid: box.next++, raw: raw ?? rawMessage(subject), date, flags: [] };
       box.messages.push(message);
       for (const peer of peers) if (peer.folder === folder && peer.idleTag) peer.socket.write(`* ${box.messages.length} EXISTS\r\n`);
       return message;
