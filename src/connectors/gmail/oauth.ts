@@ -6,7 +6,8 @@ import { readPrivateText } from '../../security/secret-source.js';
  */
 
 import { randomBytes, createHash } from 'crypto';
-import { google } from 'googleapis';
+import type { google } from 'googleapis';
+import { googleLibrary } from '../google-library.js';
 import { GmailOAuthConfig, GmailTokens } from './types.js';
 import { consentScopes, ConsentError, type OAuthProfile } from '../../security/oauth-consent.js';
 import { guardOAuthRequest } from '../../security/provider-policy.js';
@@ -47,7 +48,7 @@ export class GmailOAuth {
   private accountRefresh?: () => Promise<GmailTokens>;
 
   constructor(private config: GmailOAuthConfig) {
-    this.oauth2Client = new google.auth.OAuth2(
+    this.oauth2Client = new (googleLibrary().auth.OAuth2)(
       config.clientId,
       config.clientSecret,
       config.redirectUri

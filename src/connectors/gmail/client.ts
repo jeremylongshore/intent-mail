@@ -4,7 +4,8 @@
  * Wrapper around Google APIs client for Gmail operations.
  */
 
-import { google, gmail_v1 } from 'googleapis';
+import type { gmail_v1 } from 'googleapis';
+import { googleLibrary } from '../google-library.js';
 import { GmailOAuth } from './oauth.js';
 import { guardProviderRequest } from '../../security/provider-policy.js';
 import { currentSyncSignal } from '../../sync/account-lease.js';
@@ -47,7 +48,7 @@ export class GmailClient {
         maxElapsedMs: retryOptions.maxElapsedMs,
         onRetry: observer ? (error, waitMs) => observer(error as Parameters<typeof observer>[0], waitMs) : undefined });
     };
-    this.gmail = google.gmail({ version: 'v1', auth });
+    this.gmail = googleLibrary().gmail({ version: 'v1', auth });
   }
 
   /**
