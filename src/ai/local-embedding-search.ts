@@ -29,7 +29,7 @@ async function embed(inputs: string[], endpoint: string) {
     throw new DisclosureDeniedError();
   }
   const response = await call(endpoint + '/api/embed', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model: embeddingModel, input: inputs, truncate: true, options: { num_thread: 2 } }) });
+    body: JSON.stringify({ model: embeddingModel, input: inputs, truncate: true, keep_alive: '30m', options: { num_thread: 2 } }) });
   if (!response.ok) throw new Error('Local embedding request failed');
   const { embeddings } = vectors.parse(await response.json());
   if (embeddings.length !== inputs.length) throw new Error('Incomplete embedding batch');

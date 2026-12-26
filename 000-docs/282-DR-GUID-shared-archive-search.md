@@ -101,6 +101,11 @@ retrieval benchmark workstream.
 A fifth multi-page search replaces that grant's oldest snapshot, whose cursor then
 reports `INVALID_CURSOR`. One-page searches use no snapshot slot.
 
+When a `mail_search` first page matches nothing, `closestMatches` adds up to ten
+suggestions ranked by relevance. Any query word may match, and a name may stand in
+for a full address. Negations, dates, folders, labels, flags and full addresses
+still apply. `emails` and `total` keep reporting the exact result.
+
 A message with only an HTML body is searched through plain text derived from that
 HTML when it is stored. The HTML itself is unchanged. For messages archived before
 this behavior, run `intentmail archive rebuild-html-text <accountId>` with a

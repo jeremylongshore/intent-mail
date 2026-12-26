@@ -20,16 +20,17 @@ export async function traceStage<T>(name: 'index' | 'embed' | 'rank', work: () =
 
 const id = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
 /** Reads only result counts and integer IDs from the two search response shapes. */
-function searchResult(result: unknown): { results?: number; total?: number; ids?: number[] } {
+function searchResult(result: unknown): { results?: number; total?: number; closest?: number; ids?: number[] } {
   try {
     const text = (result as { content?: Array<{ text?: unknown }> }).content?.[0]?.text;
     if (typeof text !== 'string') return {};
-    const body = JSON.parse(text) as { emails?: unknown; results?: unknown; total?: unknown; totalMatches?: unknown };
+    const body = JSON.parse(text) as { emails?: unknown; results?: unknown; total?: unknown; totalMatches?: unknown; closestMatches?: unknown };
     const rows = Array.isArray(body.emails) ? body.emails : Array.isArray(body.results) ? body.results : undefined;
     if (!rows) return {};
     const total = body.total ?? body.totalMatches;
-    return { results: rows.length, total: Number.isSafeInteger(total) ? total as number : undefined,
-      ids: rows.map(row => (row as { id?: unknown } | null)?.id).filter(id).slice(0, MAX_IDS) };
+    const closest = Array.isArray(body.closestMatches) ? body.closestMatches : undefined;
+    return { results: rows.length, closest: closest?.length, total: Number.isSafeInteger(total) ? total as number : undefined,
+      ids: (rows.length ? rows : closest ?? []).map(row => (row as { id?: unknown } | null)?.id).filter(id).slice(0, MAX_IDS) };
   } catch { return {}; }
 }
 function opened(args: unknown): number | undefined {
