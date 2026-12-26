@@ -99,6 +99,8 @@ after the response; continuations remain retryable until expiry. Expired and
 revoked snapshots are cleaned lazily on subsequent searches. There is no hard
 SQLite wall-clock query deadline; scale/latency qualification remains in the
 retrieval benchmark workstream.
+A fifth multi-page search replaces that grant's oldest snapshot, whose cursor then
+reports `INVALID_CURSOR`. One-page searches use no snapshot slot.
 
 HTTP returns constant errors: `INVALID_QUERY`/`INVALID_CURSOR` with 400,
 `SEARCH_BUDGET_EXCEEDED` with 429. Credentials remain subject to the existing

@@ -91,16 +91,26 @@ describe('durable grant-bound search snapshots', () => {
       expect(page.nextCursor).toBeUndefined();
     } finally { writer.exec('ROLLBACK'); writer.close(); }
   });
-  it('limits outstanding snapshots atomically and does not retain one-page searches', async () => {
+  it('replaces the oldest snapshot at the per-grant limit and does not retain one-page searches', async () => {
     const f = fixture();
     const before = (getDatabase().prepare('SELECT COUNT(*) AS n FROM search_snapshots').get() as { n: number }).n;
     for (let i=0; i<8; i++) await withAccessToken(f.token, () => searchArchivePage({ query: f.group, limit: 100 }));
     expect((getDatabase().prepare('SELECT COUNT(*) AS n FROM search_snapshots').get() as { n: number }).n).toBe(before);
     const cursors: string[] = [];
     for (let i=0; i<SNAPSHOT_LIMITS.perGrant; i++) cursors.push((await withAccessToken(f.token, () => searchArchivePage(f.query))).nextCursor!);
-    await expect(withAccessToken(f.token, () => searchArchivePage(f.query))).rejects.toMatchObject({ code: 'SEARCH_BUDGET_EXCEEDED' });
+    const other = fixture(); const kept = (await withAccessToken(other.token, () => searchArchivePage(other.query))).nextCursor!;
+    // One-page searches still work at the limit and evict nothing.
+    await withAccessToken(f.token, () => searchArchivePage({ query: f.group, limit: 100 }));
     expect((await withAccessToken(f.token, () => searchArchivePage({ cursor: cursors[0] }))).emails.map(e => e.id)).toEqual(f.ids.slice(2,4));
-    revokeAccessGrant(f.grant.id); cleanupSearchSnapshots();
+    const newest = (await withAccessToken(f.token, () => searchArchivePage(f.query))).nextCursor!;
+    await expect(withAccessToken(f.token, () => searchArchivePage({ cursor: cursors[0] }))).rejects.toMatchObject({ code: 'INVALID_CURSOR' });
+    for (const cursor of [...cursors.slice(1), newest]) {
+      expect((await withAccessToken(f.token, () => searchArchivePage({ cursor }))).emails.map(e => e.id)).toEqual(f.ids.slice(2,4));
+    }
+    expect((getDatabase().prepare('SELECT COUNT(*) AS n FROM search_snapshots WHERE grant_id=?').get(f.grant.id) as { n: number }).n).toBe(SNAPSHOT_LIMITS.perGrant);
+    // Eviction never reaches another grant's continuation.
+    expect((await withAccessToken(other.token, () => searchArchivePage({ cursor: kept }))).emails).toHaveLength(2);
+    revokeAccessGrant(other.grant.id); revokeAccessGrant(f.grant.id); cleanupSearchSnapshots();
   });
   it('rejects excessive source membership without silently truncating provenance', async () => {
     const f = fixture(1); const db = getDatabase();
