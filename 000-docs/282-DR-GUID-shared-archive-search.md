@@ -93,9 +93,8 @@ offset reads with a 10,000-item maximum.
 There are at most four outstanding snapshots per grant, 32 globally and
 128 MiB of serialized cached metadata globally. These are payload limits, not
 an exact bound on process RSS or database/WAL size. Snapshot construction uses
-a bounded in-memory metadata buffer. Capacity is checked before a new search,
-including searches that would fit on one page. One-page captures are removed
-after the response; continuations remain retryable until expiry. Expired and
+a bounded in-memory metadata buffer. Slot capacity is checked only
+when a search spans more than one page; continuations remain retryable until expiry. Expired and
 revoked snapshots are cleaned lazily on subsequent searches. There is no hard
 SQLite wall-clock query deadline; scale/latency qualification remains in the
 retrieval benchmark workstream.

@@ -6,6 +6,7 @@ import { embeddingPolicy, modelFetch } from '../security/model-transport.js';
 import { requireAccount, withAccount } from '../security/access.js';
 import { getDatabase } from '../storage/database.js';
 import { getEmailById } from '../storage/services/email-storage.js';
+import { traceStage } from '../mcp/trace.js';
 import { closestMessages, fuseMessageRanks } from './local-ranking.js';
 import type { SemanticSearchResults } from './semantic-search.js';
 
@@ -105,11 +106,11 @@ export function localEmbeddingSearch(query: string, accountId: number, limit: nu
     const started = Date.now();
     const endpoint = embeddingPolicy().endpoint;
     const db = getDatabase();
-    await indexMessages(accountId, endpoint, false);
-    const [q] = await embed([query], endpoint);
+    await traceStage('index', () => indexMessages(accountId, endpoint, false));
+    const [q] = await traceStage('embed', () => embed([query], endpoint));
     requireAccount(accountId);
     const terms = query.match(/[\p{L}\p{N}]+/gu)?.slice(0,32) ?? [];
-    return db.transaction(() => {
+    return traceStage('rank', () => db.transaction(() => {
       const lexical = terms.length ? db.prepare(`SELECT e.id FROM emails_fts JOIN emails e ON e.id=emails_fts.rowid
         WHERE emails_fts MATCH ? AND e.account_id=? ORDER BY rank,e.id LIMIT 50`).pluck()
         .all(terms.map(word => '"' + word + '"').join(' OR '), accountId) as number[] : [];
@@ -123,6 +124,6 @@ export function localEmbeddingSearch(query: string, accountId: number, limit: nu
       });
       return { parsedQuery: { originalQuery: query, intent: 'general_search' as const, topics: [], keywords: terms, confidence: 0 },
         results, totalMatches: results.length, executionTimeMs: Date.now()-started };
-    })();
+    })());
   });
 }

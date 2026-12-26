@@ -18,6 +18,7 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { SERVER_NAME, SERVER_VERSION } from './config.js';
 import { allTools } from './mcp/registry.js';
+import { createCallTracer } from './mcp/trace.js';
 import { canDiscoverTool } from './security/tool-policy.js';
 import { withAccessToken, requireAccess } from './security/access.js';
 import { readAccessTokenFile } from './security/credential-file.js';
@@ -56,12 +57,14 @@ export async function startServer(): Promise<void> {
   }), 'mcp'));
 
   // Register tool call handler
+  const trace = createCallTracer();
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const { name, arguments: args } = request.params;
 
     const tool = allTools.find((t) => t.definition.name === name);
     if (tool) {
-      return await withAccessToken(readAccessTokenFile(), () => tool.handler(args), 'mcp');
+      return await trace(name, args, server.getClientVersion()?.name,
+        async () => withAccessToken(readAccessTokenFile(), () => tool.handler(args), 'mcp'));
     }
 
     throw new Error('Unknown tool');

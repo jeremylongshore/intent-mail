@@ -65,6 +65,16 @@ The Vite proxy connects to the loopback API on port 4787. Set
 `INTENTMAIL_WEB_ORIGIN` to the exact browser origin if using another port or
 origin. It defaults to `http://localhost:3000`; wildcards are rejected.
 
+### Optional local call trace
+
+Set `INTENTMAIL_TRACE_FILE` to a private file outside Git to record one JSON line
+per MCP tool call: time, session, client name, tool, duration, search stage
+durations, response bytes, result count, local message IDs and the message ID a
+call opened. It never records queries, addresses, subjects, mail text or error
+messages. Tracing is off by default and nothing is sent anywhere. The file is
+created with mode `0600`; at 10 MiB it is renamed to `.1`, replacing the earlier
+one. A trace failure prints one warning and does not affect the tool result.
+
 Every API data route requires a bearer credential. Cookies are not accepted as
 authentication. Non-loopback API binds are refused. The API checks Host and
 Origin, accepts only JSON POST bodies up to 1 MiB, limits request rates and

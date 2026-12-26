@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -26,10 +26,10 @@ beforeAll(async () => {
 });
 afterAll(() => { closeDatabase(); process.umask(oldMask); rmSync(root, { recursive: true, force: true }); });
 
-function connection(file: string) {
+function connection(file: string, extra: Record<string, string> = {}) {
   const transport = new StdioClientTransport({
     command: process.execPath, args: ['--import', 'tsx', 'src/index.ts'], stderr: 'pipe',
-    env: { PATH: process.env.PATH ?? '', HOME: root, INTENTMAIL_DB_PATH: join(root, 'mail.db'), INTENTMAIL_ACCESS_TOKEN_FILE: file },
+    env: { PATH: process.env.PATH ?? '', HOME: root, INTENTMAIL_DB_PATH: join(root, 'mail.db'), INTENTMAIL_ACCESS_TOKEN_FILE: file, ...extra },
   });
   let stderr = '';
   transport.stderr?.on('data', chunk => { stderr += String(chunk); });
@@ -74,6 +74,24 @@ describe('real MCP stdio authorization', () => {
     const { client, transport } = connection(file);
     try { await expect(client.connect(transport)).rejects.toThrow(); }
     finally { await client.close(); writeContentPolicy(1, { externalClients: ['mcp'] }); }
+  }, 30_000);
+  it('traces calls to a private file without query or mail text', async () => {
+    const file = join(root, 'traced.token'); const traceFile = join(root, 'trace', 'calls.jsonl');
+    writeAccessTokenFile(file, issueAccessGrant({ label: 'trace fixture', accountIds: [1] }).token);
+    const { client, transport } = connection(file, { INTENTMAIL_TRACE_FILE: traceFile });
+    try {
+      await client.connect(transport);
+      await client.callTool({ name: 'mail_search', arguments: { query: 'fixture', limit: 5 } });
+      await client.callTool({ name: 'mail_preview', arguments: { emailId: 11 } });
+      await expect(client.callTool({ name: 'mail_search', arguments: { accountId: 2 } })).rejects.toThrow('Access denied');
+    } finally { await client.close(); }
+    const raw = readFileSync(traceFile, 'utf8'); const lines = raw.trim().split('\n').map(line => JSON.parse(line));
+    expect(lines).toMatchObject([
+      { v: 1, call: 1, client: 'synthetic-authorization-test', tool: 'mail_search', ok: true, results: 1, total: 1, ids: [11] },
+      { call: 2, tool: 'mail_preview', ok: true, openedId: 11 }, { call: 3, tool: 'mail_search', ok: false }]);
+    expect(lines[0].ms).toBeGreaterThan(0); expect(lines[0].bytes).toBeGreaterThan(0);
+    for (const text of ['fixture', 'example.invalid', 'first account']) expect(raw).not.toContain(text);
+    expect(statSync(traceFile).mode & 0o777).toBe(0o600);
   }, 30_000);
   it('refuses to start without a private credential file', async () => {
     const { client, transport } = connection('');
